@@ -10,11 +10,12 @@ mod standing;
 mod state;
 
 pub use model::{
-    Access, Assignment, AssignmentSummary, ConditionInput, ConditionKind, ContentModule,
-    ContentSubModule, ContentTitle, DraftItem, FactScope, Hit, HitKind, Item, ItemFacts, ItemKind,
-    ItemPatch, ItemStatus, ItemSummary, ModelError, Module, ModulePatch, ModuleStatus,
-    NextDeadline, OnDeadline, OpenAssignment, OpenedAssignment, SettingProblem, SettingsPatch,
-    SourceFact, Standing, SubmissionSettings, TemplateCounts, Unmet,
+    Access, Assignment, AssignmentSummary, CompletionPolicyInput, CompletionPolicyKind,
+    ConditionInput, ConditionKind, ContentModule, ContentSubModule, ContentTitle, DraftItem,
+    FactScope, Hit, HitKind, Item, ItemFacts, ItemKind, ItemPatch, ItemStatus, ItemSummary,
+    ModelError, Module, ModulePatch, ModuleStatus, NextDeadline, OnDeadline, OpenAssignment,
+    OpenedAssignment, SettingProblem, SettingsPatch, SourceFact, Standing, SubmissionSettings,
+    TemplateCounts, Unmet,
 };
 pub use repo::CopiedIds;
 pub use routes::{api_item, item_patch, new_item, router, under_assignment};

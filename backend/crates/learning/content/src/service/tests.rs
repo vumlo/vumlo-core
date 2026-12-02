@@ -776,3 +776,782 @@ async fn deleting_the_item_deletes_its_facts() {
     })
     .await;
 }
+
+// -----------------------------------------------------------------------------------------
+// Per-item completion policies, rule guards, marked assignments, and row retention (ADR-0099)
+// -----------------------------------------------------------------------------------------
+
+use crate::model::{CompletionPolicyInput, CompletionPolicyKind, ConditionInput, ConditionKind};
+use crate::routes::under_assignment;
+use access::CourseRole;
+use activity::types::no_submission;
+
+fn policy_input(kind: CompletionPolicyKind, points: Option<&str>) -> CompletionPolicyInput {
+    CompletionPolicyInput {
+        kind,
+        points: points.map(str::to_owned),
+    }
+}
+
+fn no_sub(points: &str) -> Assignment {
+    Assignment {
+        assignment_type: kind(no_submission::ID),
+        config: Map::new(),
+        max_points: MaxPoints::parse(points).unwrap(),
+        is_bonus: false,
+        settings: Default::default(),
+        class_on: None,
+    }
+}
+
+fn assert_422_field(error: ContentError, expected_field: &str) {
+    let api = ApiError::from(error);
+    match &api {
+        ApiError::Unprocessable { errors, .. } => {
+            assert_eq!(errors[0].field, expected_field, "{errors:?}");
+        }
+        other => panic!("expected 422 Unprocessable on {expected_field}, got {other:?}"),
+    }
+    assert_eq!(
+        api.into_response().status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+async fn create_with_policy(
+    conn: &mut PgConnection,
+    owner: &Actor,
+    module_id: Uuid,
+    input: NewItemInput,
+) -> Result<Item, ContentError> {
+    let creation = begin_create_item(conn, owner, rules(), module_id, input).await?;
+    finish_create_item(conn, owner, creation, &FileVerdict::default()).await
+}
+
+#[tokio::test]
+async fn create_and_update_item_validates_policy_capabilities_and_score_at_least() {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let mut tx = course.pool.begin().await.unwrap();
+
+        // Defaults by activity type.
+        let default_lecture = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("Lec"), lecture(), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(default_lecture.completion_policy, CompletionPolicy::Marked);
+
+        let default_no_sub = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("InClass"), None, no_sub("10")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(default_no_sub.completion_policy, CompletionPolicy::Graded);
+
+        let default_text = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("Essay"), None, text("10", false)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            default_text.completion_policy,
+            CompletionPolicy::SubmittedOrGraded
+        );
+
+        // Rejects `submitted` / `graded` / `score_at_least` on `lecture` with 422 on `completion_policy`.
+        for kind in [
+            CompletionPolicyKind::Submitted,
+            CompletionPolicyKind::Graded,
+            CompletionPolicyKind::ScoreAtLeast,
+        ] {
+            let input = NewItemInput::resource(title("BadLec"), lecture(), None)
+                .with_completion_policy(Some(policy_input(
+                    kind,
+                    (kind == CompletionPolicyKind::ScoreAtLeast).then_some("5"),
+                )));
+            let err = begin_create_item(&mut tx, &course.owner, rules(), course.module, input)
+                .await
+                .unwrap_err();
+            assert_422_field(err, "completion_policy");
+        }
+
+        // Rejects points on non-score_at_least policy with 422 on `completion_policy.points`.
+        let err = begin_create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            NewItemInput::resource(title("PointsOnMarked"), lecture(), None)
+                .with_completion_policy(Some(policy_input(
+                    CompletionPolicyKind::Marked,
+                    Some("1"),
+                ))),
+        )
+        .await
+        .unwrap_err();
+        assert_422_field(err, "completion_policy.points");
+
+        // Rejects `submitted` on `no_submission` with 422 on `completion_policy`.
+        let err = begin_create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            NewItemInput::assignment(title("BadNoSub"), None, no_sub("10"))
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::Submitted, None))),
+        )
+        .await
+        .unwrap_err();
+        assert_422_field(err, "completion_policy");
+
+        // Rejects `score_at_least` > `max_points` with 422 on `completion_policy.points` (and `under_assignment` keeps top-level field).
+        let err = begin_create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            NewItemInput::assignment(title("TooHigh"), None, text("10", false))
+                .with_completion_policy(Some(policy_input(
+                    CompletionPolicyKind::ScoreAtLeast,
+                    Some("11"),
+                ))),
+        )
+        .await
+        .unwrap_err();
+        match under_assignment(err) {
+            ApiError::Unprocessable { errors, .. } => {
+                assert_eq!(errors[0].field, "completion_policy.points");
+            }
+            other => panic!("expected 422 on completion_policy.points, got {other:?}"),
+        }
+
+        // Rejects 0, negative/malformed, > 2 decimals, and missing points on `score_at_least`.
+        for bad in [None, Some("0"), Some("1.234"), Some("-1"), Some("abc")] {
+            let err = begin_create_item(
+                &mut tx,
+                &course.owner,
+                rules(),
+                course.module,
+                NewItemInput::assignment(title("BadPts"), None, text("10", false))
+                    .with_completion_policy(Some(policy_input(
+                        CompletionPolicyKind::ScoreAtLeast,
+                        bad,
+                    ))),
+            )
+            .await
+            .unwrap_err();
+            assert_422_field(err, "completion_policy.points");
+        }
+
+        // Accepts valid `score_at_least` <= `max_points`.
+        let threshold_item = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("Scored"), None, text("10", false))
+                .with_completion_policy(Some(policy_input(
+                    CompletionPolicyKind::ScoreAtLeast,
+                    Some("7.5"),
+                ))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            threshold_item.completion_policy,
+            CompletionPolicy::ScoreAtLeast(Decimal::new(750, 2))
+        );
+
+        // Update rejects invalid policy on lecture.
+        let err = course
+            .patch(
+                &mut tx,
+                default_lecture.id,
+                ItemPatch {
+                    completion_policy: Some(policy_input(CompletionPolicyKind::Submitted, None)),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_422_field(err, "completion_policy");
+
+        // Update rejects `score_at_least` > current `max_points`.
+        let err = course
+            .patch(
+                &mut tx,
+                threshold_item.id,
+                ItemPatch {
+                    completion_policy: Some(policy_input(
+                        CompletionPolicyKind::ScoreAtLeast,
+                        Some("10.01"),
+                    )),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_422_field(err, "completion_policy.points");
+
+        // Rejects lowering `max_points` below stored `completion_min_score` with 422 on `max_points`.
+        let err = course
+            .patch(&mut tx, threshold_item.id, points("5"))
+            .await
+            .unwrap_err();
+        assert_422_field(err, "max_points");
+
+        // Lowering `max_points` while also updating `completion_policy` to fit succeeds.
+        let updated = course
+            .patch(
+                &mut tx,
+                threshold_item.id,
+                ItemPatch {
+                    max_points: Some(MaxPoints::parse("5").unwrap()),
+                    completion_policy: Some(policy_input(
+                        CompletionPolicyKind::ScoreAtLeast,
+                        Some("4.5"),
+                    )),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            updated.completion_policy,
+            CompletionPolicy::ScoreAtLeast(Decimal::new(450, 2))
+        );
+        assert_eq!(updated.assignment.unwrap().max_points.to_string(), "5.00");
+
+        tx.commit().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn setting_policy_none_when_access_rule_waits_returns_409_and_rule_targeting_none_returns_422()
+ {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let mut tx = course.pool.begin().await.unwrap();
+
+        let a = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("A"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let b = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("B"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let none_item = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("Optional"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+
+        // Adding Completed(Item(none_item)) returns 422 on `access_rule.all[0].item_id`.
+        let err = course
+            .patch(
+                &mut tx,
+                b.id,
+                ItemPatch {
+                    access_rule: Some(vec![ConditionInput {
+                        kind: ConditionKind::Completed,
+                        item_id: Some(none_item.id),
+                        module_id: None,
+                        points: None,
+                    }]),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_422_field(err, "access_rule.all[0].item_id");
+
+        // Adding Completed(Item(a)) succeeds; then setting `a`'s policy to `none` returns 409 Conflict.
+        course
+            .patch(
+                &mut tx,
+                b.id,
+                ItemPatch {
+                    access_rule: Some(vec![ConditionInput {
+                        kind: ConditionKind::Completed,
+                        item_id: Some(a.id),
+                        module_id: None,
+                        points: None,
+                    }]),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = course.pool.begin().await.unwrap();
+        let err = course
+            .patch(
+                &mut tx,
+                a.id,
+                ItemPatch {
+                    completion_policy: Some(policy_input(CompletionPolicyKind::None, None)),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ContentError::RuleDependsOnCompletion),
+            "{err:?}"
+        );
+        assert_eq!(
+            ApiError::from(err).into_response().status(),
+            StatusCode::CONFLICT
+        );
+        tx.rollback().await.unwrap();
+
+        // Removing the rule lets `a` become `none`.
+        let mut tx = course.pool.begin().await.unwrap();
+        course
+            .patch(
+                &mut tx,
+                b.id,
+                ItemPatch {
+                    access_rule: Some(vec![]),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap();
+        let updated = course
+            .patch(
+                &mut tx,
+                a.id,
+                ItemPatch {
+                    completion_policy: Some(policy_input(CompletionPolicyKind::None, None)),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.completion_policy, CompletionPolicy::None);
+        tx.commit().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn mark_done_allowed_on_assignment_with_marked_policy_and_refused_on_lecture_with_none_policy()
+ {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let student_id = student(&course.pool).await;
+        let student_actor = Actor::for_tests(student_id, Role::Student, Uuid::now_v7());
+
+        let mut tx = course.pool.begin().await.unwrap();
+        let course_id = sqlx::query_scalar!(
+            r#"SELECT course_id FROM content.modules WHERE id = $1"#,
+            course.module
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        teaching::put_member(
+            &mut tx,
+            &course.owner,
+            course_id,
+            student_id,
+            CourseRole::Student,
+        )
+        .await
+        .unwrap();
+        teaching::publish_course(&mut tx, &course.owner, course_id)
+            .await
+            .unwrap();
+
+        let marked_assign = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("SelfCheckTask"), None, text("10", false))
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::Marked, None))),
+        )
+        .await
+        .unwrap();
+
+        let none_lec = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("OptionalRead"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+
+        let submitted_assign = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("Homework"),
+            None,
+            Some(text("10", false)),
+        )
+        .await
+        .unwrap();
+
+        publish_module(&mut tx, &course.owner, course.module, true)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = course.pool.begin().await.unwrap();
+        mark_done(&mut tx, &student_actor, marked_assign.id)
+            .await
+            .unwrap();
+        let facts = repo::facts(&mut tx, course_id, student_id).await.unwrap();
+        assert!(facts.done_items.contains(&marked_assign.id));
+
+        unmark_done(&mut tx, &student_actor, marked_assign.id)
+            .await
+            .unwrap();
+        let facts = repo::facts(&mut tx, course_id, student_id).await.unwrap();
+        assert!(!facts.done_items.contains(&marked_assign.id));
+
+        let err = mark_done(&mut tx, &student_actor, none_lec.id)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ContentError::CompletesItself), "{err:?}");
+        assert_eq!(
+            ApiError::from(err).into_response().status(),
+            StatusCode::CONFLICT
+        );
+
+        let err = mark_done(&mut tx, &student_actor, submitted_assign.id)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ContentError::CompletesItself), "{err:?}");
+        tx.commit().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copy_course_content_copies_completion_policy_and_min_score() {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let mut tx = course.pool.begin().await.unwrap();
+        let from_course_id = sqlx::query_scalar!(
+            r#"SELECT course_id FROM content.modules WHERE id = $1"#,
+            course.module
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+        let none_lec = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("Optional"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+        let marked_assign = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("Practice"), None, text("10", false))
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::Marked, None))),
+        )
+        .await
+        .unwrap();
+        let scored_assign = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("Threshold"), None, text("20", false))
+                .with_completion_policy(Some(policy_input(
+                    CompletionPolicyKind::ScoreAtLeast,
+                    Some("12.5"),
+                ))),
+        )
+        .await
+        .unwrap();
+
+        let target = teaching::create_course(
+            &mut tx,
+            &course.owner,
+            CourseTitle::parse("Target").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let copied = copy_course_content(&mut tx, from_course_id, target.id)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let find_copy = |old: Uuid| {
+            copied
+                .items
+                .iter()
+                .find(|&&(o, _)| o == old)
+                .map(|&(_, new)| new)
+                .unwrap()
+        };
+        let mut conn = course.pool.acquire().await.unwrap();
+        assert_eq!(
+            get_item(&mut conn, &course.owner, find_copy(none_lec.id))
+                .await
+                .unwrap()
+                .item
+                .completion_policy,
+            CompletionPolicy::None
+        );
+        assert_eq!(
+            get_item(&mut conn, &course.owner, find_copy(marked_assign.id))
+                .await
+                .unwrap()
+                .item
+                .completion_policy,
+            CompletionPolicy::Marked
+        );
+        assert_eq!(
+            get_item(&mut conn, &course.owner, find_copy(scored_assign.id))
+                .await
+                .unwrap()
+                .item
+                .completion_policy,
+            CompletionPolicy::ScoreAtLeast(Decimal::new(1250, 2))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn unmark_done_and_clear_source_facts_retain_rows_when_completed_announced_at_is_set() {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let student_id = student(&course.pool).await;
+        let mut tx = course.pool.begin().await.unwrap();
+
+        let lec_marked_announced = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("Announced"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let lec_marked_unannounced = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("Unannounced"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let assign_announced = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("SubmittedAnnounced"),
+            None,
+            Some(text("10", false)),
+        )
+        .await
+        .unwrap();
+
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, marked_at, completed_at, completed_announced_at)
+             VALUES ($1, $2, now(), now(), now())",
+            lec_marked_announced.id,
+            student_id
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, marked_at, completed_at)
+             VALUES ($1, $2, now(), now())",
+            lec_marked_unannounced.id,
+            student_id
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, submitted_at, published_score, completed_at, completed_announced_at)
+             VALUES ($1, $2, now(), 8.00, now(), now())",
+            assign_announced.id,
+            student_id
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+        repo::unmark_done(&mut tx, lec_marked_announced.id, student_id)
+            .await
+            .unwrap();
+        repo::unmark_done(&mut tx, lec_marked_unannounced.id, student_id)
+            .await
+            .unwrap();
+        repo::clear_source_facts(
+            &mut tx,
+            &FactScope::Pair {
+                item_id: assign_announced.id,
+                student_id,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Row with completed_announced_at is retained with marked_at and completed_at cleared.
+        let retained_marked = sqlx::query!(
+            "SELECT marked_at, completed_at, completed_announced_at FROM content.facts
+             WHERE item_id = $1 AND student_id = $2",
+            lec_marked_announced.id,
+            student_id
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert!(retained_marked.marked_at.is_none());
+        assert!(retained_marked.completed_at.is_none());
+        assert!(retained_marked.completed_announced_at.is_some());
+
+        // Row without completed_announced_at is deleted.
+        assert!(fact(&course.pool, lec_marked_unannounced.id, student_id).await.is_none());
+
+        // Source facts cleared, row with completed_announced_at retained.
+        let retained_assign = sqlx::query!(
+            "SELECT submitted_at, published_score, completed_announced_at FROM content.facts
+             WHERE item_id = $1 AND student_id = $2",
+            assign_announced.id,
+            student_id
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert!(retained_assign.submitted_at.is_none());
+        assert!(retained_assign.published_score.is_none());
+        assert!(retained_assign.completed_announced_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn facts_evaluates_stored_completion_policy_for_done_items() {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let student_id = student(&course.pool).await;
+        let mut tx = course.pool.begin().await.unwrap();
+        let course_id = sqlx::query_scalar!(
+            r#"SELECT course_id FROM content.modules WHERE id = $1"#,
+            course.module
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+        let scored = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("Min8"), None, text("10", false))
+                .with_completion_policy(Some(policy_input(
+                    CompletionPolicyKind::ScoreAtLeast,
+                    Some("8"),
+                ))),
+        )
+        .await
+        .unwrap();
+
+        let none_lec = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("NoneLec"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+
+        replace_source_facts(
+            &mut tx,
+            &FactScope::Pair {
+                item_id: scored.id,
+                student_id,
+            },
+            &[source(scored.id, student_id, true, Some("7.99"))],
+        )
+        .await
+        .unwrap();
+        repo::mark_done(&mut tx, none_lec.id, student_id)
+            .await
+            .unwrap();
+        let facts = repo::facts(&mut tx, course_id, student_id).await.unwrap();
+        assert!(!facts.done_items.contains(&scored.id));
+        assert!(!facts.done_items.contains(&none_lec.id));
+
+        replace_source_facts(
+            &mut tx,
+            &FactScope::Pair {
+                item_id: scored.id,
+                student_id,
+            },
+            &[source(scored.id, student_id, true, Some("8.00"))],
+        )
+        .await
+        .unwrap();
+        let facts = repo::facts(&mut tx, course_id, student_id).await.unwrap();
+        assert!(facts.done_items.contains(&scored.id));
+        tx.commit().await.unwrap();
+    })
+    .await;
+}

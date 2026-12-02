@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT marked_at, completed_at, completed_announced_at FROM content.facts\n             WHERE item_id = $1 AND student_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "marked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "content.facts",
+            "name": "marked_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "content.facts",
+            "name": "completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "completed_announced_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "content.facts",
+            "name": "completed_announced_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c1f912428651a06f34b7b82675a209261b8321780a4bc44ea38172fda6781bab"
+}

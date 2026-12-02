@@ -28,10 +28,10 @@ fn course() -> Course {
     structure.add_module(top, None);
     structure.add_module(sub, Some(top));
     structure.add_module(other, None);
-    structure.add_item(a, top);
-    structure.add_item(b, top);
-    structure.add_item(c, sub);
-    structure.add_item(d, other);
+    structure.add_item(a, top, true);
+    structure.add_item(b, top, true);
+    structure.add_item(c, sub, true);
+    structure.add_item(d, other, true);
     Course {
         structure,
         top,
@@ -240,4 +240,72 @@ fn a_module_that_waits_for_another_module_is_not_a_cycle() {
         vec![Condition::Completed(Node::Module(c.top))],
     );
     assert!(!has_cycle(&c.structure, &rules));
+}
+
+#[test]
+fn module_completion_ignores_none_policy_items() {
+    let mut c = course();
+    let untracked_top = id();
+    let untracked_sub = id();
+    c.structure.add_item(untracked_top, c.top, false);
+    c.structure.add_item(untracked_sub, c.sub, false);
+
+    assert!(!is_done(
+        Node::Module(c.top),
+        &c.structure,
+        &done(&[c.a, c.b])
+    ));
+    assert!(is_done(
+        Node::Module(c.top),
+        &c.structure,
+        &done(&[c.a, c.b, c.c])
+    ));
+    assert!(is_done(Node::Module(c.sub), &c.structure, &done(&[c.c])));
+
+    // Untracked items remain in structure.nodes() so access rules can still lock them.
+    let nodes: HashSet<Node> = c.structure.nodes().collect();
+    assert!(nodes.contains(&Node::Item(untracked_top)));
+    assert!(nodes.contains(&Node::Item(untracked_sub)));
+    let rules = rule(
+        Node::Item(untracked_top),
+        vec![Condition::Completed(Node::Item(c.a))],
+    );
+    assert_eq!(
+        unmet(Node::Item(untracked_top), &rules, &c.structure, &done(&[])),
+        [Condition::Completed(Node::Item(c.a))]
+    );
+    assert!(
+        unmet(
+            Node::Item(untracked_top),
+            &rules,
+            &c.structure,
+            &done(&[c.a])
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn module_with_only_none_items_is_not_done() {
+    let mut c = course();
+    let only_none = id();
+    let sub_only_none = id();
+    let item_top = id();
+    let item_sub = id();
+    c.structure.add_module(only_none, None);
+    c.structure.add_module(sub_only_none, Some(only_none));
+    c.structure.add_item(item_top, only_none, false);
+    c.structure.add_item(item_sub, sub_only_none, false);
+
+    assert!(!is_done(Node::Module(only_none), &c.structure, &done(&[])));
+    assert!(!is_done(
+        Node::Module(only_none),
+        &c.structure,
+        &done(&[item_top, item_sub])
+    ));
+    assert!(!is_done(
+        Node::Module(sub_only_none),
+        &c.structure,
+        &done(&[item_sub])
+    ));
 }

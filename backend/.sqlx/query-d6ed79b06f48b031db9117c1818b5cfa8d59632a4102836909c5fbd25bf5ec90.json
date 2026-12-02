@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM content.facts f\n         USING content.items i\n         WHERE i.id = f.item_id\n           AND f.item_id = $1\n           AND f.student_id = $2\n           AND f.submitted_at IS NULL\n           AND f.published_score IS NULL\n           AND f.completed_announced_at IS NULL\n           AND (f.completed_at IS NULL OR i.completion_policy = 'marked')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d6ed79b06f48b031db9117c1818b5cfa8d59632a4102836909c5fbd25bf5ec90"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE content.items\n           SET title = COALESCE($2::text, title),\n               body = COALESCE($3::jsonb, body),\n               publish_at = CASE WHEN $4 THEN $5::timestamptz ELSE publish_at END,\n               updated_at = now()\n           WHERE id = $1\n           RETURNING id, module_id, course_id, position, kind AS \"kind: ItemKind\",\n                     type AS \"item_type: activity::Kind\", title,\n                     body AS \"body: Body\", status AS \"status: ItemStatus\", publish_at,\n                     published_title, published_body AS \"published_body?: Body\",\n                     last_published_at, created_at, updated_at",
+  "query": "UPDATE content.items\n           SET title = COALESCE($2::text, title),\n               body = COALESCE($3::jsonb, body),\n               publish_at = CASE WHEN $4 THEN $5::timestamptz ELSE publish_at END,\n               completion_policy = CASE WHEN $6 THEN COALESCE($7::text, completion_policy) ELSE completion_policy END,\n               completion_min_score = CASE WHEN $6 THEN $8::numeric ELSE completion_min_score END,\n               updated_at = now()\n           WHERE id = $1\n           RETURNING id, module_id, course_id, position, kind AS \"kind: ItemKind\",\n                     type AS \"item_type: activity::Kind\", title,\n                     body AS \"body: Body\", status AS \"status: ItemStatus\", publish_at,\n                     completion_policy, completion_min_score,\n                     published_title, published_body AS \"published_body?: Body\",\n                     last_published_at, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -115,6 +115,28 @@
       },
       {
         "ordinal": 10,
+        "name": "completion_policy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content.items",
+            "name": "completion_policy"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "completion_min_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "content.items",
+            "name": "completion_min_score"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "published_title",
         "type_info": "Text",
         "origin": {
@@ -125,7 +147,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "published_body?: Body",
         "type_info": "Jsonb",
         "origin": {
@@ -136,7 +158,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "last_published_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +169,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 15,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -158,7 +180,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 16,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -175,7 +197,10 @@
         "Text",
         "Jsonb",
         "Bool",
-        "Timestamptz"
+        "Timestamptz",
+        "Bool",
+        "Text",
+        "Numeric"
       ]
     },
     "nullable": [
@@ -189,6 +214,8 @@
       false,
       false,
       true,
+      false,
+      true,
       true,
       true,
       true,
@@ -196,5 +223,5 @@
       false
     ]
   },
-  "hash": "356a815512e136627eab7554ea3d97dc74d20a23ed4cdf236c909688f7a15b68"
+  "hash": "535dbf0b02139dccf7ea70b18f4262bab1cc256cbd85d8674c93507f0923d990"
 }

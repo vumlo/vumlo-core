@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use sqlx::types::Decimal;
 
-use activity::{Kind, MaxPoints};
+use activity::{CompletionPolicy, Kind, MaxPoints};
 
 use super::model::{
     Access, Assignment, AssignmentSummary, DraftItem, FactScope, Item, ItemKind, ItemStatus,
@@ -70,6 +70,34 @@ impl From<RawModule> for Module {
     }
 }
 
+fn decode_completion_policy(
+    kind: &str,
+    min_score: Option<Decimal>,
+) -> Result<CompletionPolicy, sqlx::Error> {
+    match (kind, min_score) {
+        ("none", None) => Ok(CompletionPolicy::None),
+        ("marked", None) => Ok(CompletionPolicy::Marked),
+        ("submitted", None) => Ok(CompletionPolicy::SubmittedOrGraded),
+        ("graded", None) => Ok(CompletionPolicy::Graded),
+        ("score_at_least", Some(points)) if points > Decimal::ZERO => {
+            Ok(CompletionPolicy::ScoreAtLeast(points))
+        }
+        _ => Err(sqlx::Error::Decode(
+            "an item completion policy breaks its constraints".into(),
+        )),
+    }
+}
+
+fn encode_completion_policy(policy: CompletionPolicy) -> (&'static str, Option<Decimal>) {
+    match policy {
+        CompletionPolicy::None => ("none", None),
+        CompletionPolicy::Marked => ("marked", None),
+        CompletionPolicy::SubmittedOrGraded => ("submitted", None),
+        CompletionPolicy::Graded => ("graded", None),
+        CompletionPolicy::ScoreAtLeast(points) => ("score_at_least", Some(points)),
+    }
+}
+
 struct RawItem {
     id: Uuid,
     module_id: Uuid,
@@ -81,6 +109,8 @@ struct RawItem {
     body: Body,
     status: ItemStatus,
     publish_at: Option<DateTime<Utc>>,
+    completion_policy: String,
+    completion_min_score: Option<Decimal>,
     published_title: Option<String>,
     published_body: Option<Body>,
     last_published_at: Option<DateTime<Utc>>,
@@ -101,9 +131,13 @@ fn published_slot(
     })
 }
 
-impl From<RawItem> for Item {
-    fn from(raw: RawItem) -> Self {
-        Self {
+impl TryFrom<RawItem> for Item {
+    type Error = sqlx::Error;
+
+    fn try_from(raw: RawItem) -> Result<Self, Self::Error> {
+        let completion_policy =
+            decode_completion_policy(&raw.completion_policy, raw.completion_min_score)?;
+        Ok(Self {
             id: raw.id,
             module_id: raw.module_id,
             course_id: raw.course_id,
@@ -114,6 +148,7 @@ impl From<RawItem> for Item {
             body: raw.body.0,
             status: raw.status,
             publish_at: raw.publish_at,
+            completion_policy,
             assignment: None,
             published: published_slot(
                 raw.published_title,
@@ -123,7 +158,7 @@ impl From<RawItem> for Item {
             created_at: raw.created_at,
             updated_at: raw.updated_at,
             access: Access::default(),
-        }
+        })
     }
 }
 
@@ -387,13 +422,14 @@ pub async fn publish_draft_items_below(
            RETURNING id, module_id, course_id, position, kind AS "kind: ItemKind",
                      type AS "item_type: activity::Kind", title,
                      body AS "body: Body", status AS "status: ItemStatus", publish_at,
+                     completion_policy, completion_min_score,
                      published_title, published_body AS "published_body?: Body",
                      last_published_at, created_at, updated_at"#,
         module_id
     )
     .fetch_all(conn)
     .await?;
-    Ok(raws.into_iter().map(Item::from).collect())
+    raws.into_iter().map(Item::try_from).collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -402,6 +438,7 @@ pub async fn publish_draft_items_below(
 
 /// Inserts an item as the last of its module. It is an assignment when its type has points, a
 /// resource otherwise.
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_item(
     conn: &mut PgConnection,
     id: Uuid,
@@ -410,21 +447,26 @@ pub async fn insert_item(
     item_type: Kind,
     title: &str,
     body: &Map<String, Value>,
+    completion_policy: CompletionPolicy,
 ) -> Result<Item, sqlx::Error> {
     let kind = if item_type.graded().is_some() {
         ItemKind::Assignment
     } else {
         ItemKind::Resource
     };
+    let (policy_kind, min_score) = encode_completion_policy(completion_policy);
     let raw = sqlx::query_as!(
         RawItem,
-        r#"INSERT INTO content.items (id, module_id, course_id, position, kind, type, title, body)
+        r#"INSERT INTO content.items
+               (id, module_id, course_id, position, kind, type, title, body,
+                completion_policy, completion_min_score)
            VALUES ($1, $2, $3,
                    COALESCE((SELECT max(position) FROM content.items WHERE module_id = $2), 0) + 1,
-                   $4, $7, $5, $6)
+                   $4, $7, $5, $6, $8, $9)
            RETURNING id, module_id, course_id, position, kind AS "kind: ItemKind",
                      type AS "item_type: activity::Kind", title,
                      body AS "body: Body", status AS "status: ItemStatus", publish_at,
+                     completion_policy, completion_min_score,
                      published_title, published_body AS "published_body?: Body",
                      last_published_at, created_at, updated_at"#,
         id,
@@ -433,11 +475,13 @@ pub async fn insert_item(
         kind.as_str(),
         title,
         Json(body) as Json<&Map<String, Value>>,
-        item_type.id()
+        item_type.id(),
+        policy_kind,
+        min_score
     )
     .fetch_one(conn)
     .await?;
-    Ok(raw.into())
+    raw.try_into()
 }
 
 pub async fn find_item(conn: &mut PgConnection, id: Uuid) -> Result<Option<ItemRow>, sqlx::Error> {
@@ -445,6 +489,7 @@ pub async fn find_item(conn: &mut PgConnection, id: Uuid) -> Result<Option<ItemR
         r#"SELECT i.id, i.module_id, i.course_id, i.position, i.kind AS "kind: ItemKind",
                   i.type AS "item_type: activity::Kind", i.title,
                   i.body AS "body: Body", i.status AS "status: ItemStatus", i.publish_at,
+                  i.completion_policy, i.completion_min_score,
                   i.published_title, i.published_body AS "published_body?: Body",
                   i.last_published_at,
                   i.created_at, i.updated_at,
@@ -470,51 +515,75 @@ pub async fn find_item(conn: &mut PgConnection, id: Uuid) -> Result<Option<ItemR
     )
     .fetch_optional(conn)
     .await?;
-    Ok(row.map(|row| ItemRow {
-        item: Item {
-            id: row.id,
-            module_id: row.module_id,
-            course_id: row.course_id,
-            position: row.position,
-            kind: row.kind,
-            item_type: row.item_type,
-            title: row.title,
-            body: row.body.0,
-            status: row.status,
-            publish_at: row.publish_at,
-            assignment: JoinedAssignment {
-                assignment_type: row.assignment_type,
-                config: row.assignment_config,
-                max_points: row.assignment_max_points,
-                is_bonus: row.assignment_is_bonus,
-                settings: SubmissionSettings {
-                    due_at: row.assignment_due_at,
-                    on_deadline: row.assignment_on_deadline,
-                    accept_late: row.assignment_accept_late,
-                    late_until: row.assignment_late_until,
-                    max_attempts: row.assignment_max_attempts,
-                },
-                class_on: row.assignment_class_on,
-            }
-            .full(),
-            published: published_slot(
-                row.published_title,
-                row.published_body,
-                row.last_published_at,
-            ),
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            access: Access::default(),
-        },
-        module: Release {
-            published: row.module_status == ModuleStatus::Published,
-            publish_at: row.module_publish_at,
-        },
-        module_parent: release(row.parent_status, row.parent_publish_at),
-    }))
+    row.map(|row| {
+        let completion_policy =
+            decode_completion_policy(&row.completion_policy, row.completion_min_score)?;
+        Ok(ItemRow {
+            item: Item {
+                id: row.id,
+                module_id: row.module_id,
+                course_id: row.course_id,
+                position: row.position,
+                kind: row.kind,
+                item_type: row.item_type,
+                title: row.title,
+                body: row.body.0,
+                status: row.status,
+                publish_at: row.publish_at,
+                completion_policy,
+                assignment: JoinedAssignment {
+                    assignment_type: row.assignment_type,
+                    config: row.assignment_config,
+                    max_points: row.assignment_max_points,
+                    is_bonus: row.assignment_is_bonus,
+                    settings: SubmissionSettings {
+                        due_at: row.assignment_due_at,
+                        on_deadline: row.assignment_on_deadline,
+                        accept_late: row.assignment_accept_late,
+                        late_until: row.assignment_late_until,
+                        max_attempts: row.assignment_max_attempts,
+                    },
+                    class_on: row.assignment_class_on,
+                }
+                .full(),
+                published: published_slot(
+                    row.published_title,
+                    row.published_body,
+                    row.last_published_at,
+                ),
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                access: Access::default(),
+            },
+            module: Release {
+                published: row.module_status == ModuleStatus::Published,
+                publish_at: row.module_publish_at,
+            },
+            module_parent: release(row.parent_status, row.parent_publish_at),
+        })
+    })
+    .transpose()
 }
 
-/// `title` and `body` are kept when `None`; `publish_at` is changed only when `set_publish_at`.
+/// Reads the current completion policy of an item (used after taking a row lock so READ COMMITTED
+/// callers see the latest committed policy).
+pub async fn item_completion_policy(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<CompletionPolicy>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT completion_policy, completion_min_score FROM content.items WHERE id = $1",
+        id
+    )
+    .fetch_optional(conn)
+    .await?;
+    row.map(|row| decode_completion_policy(&row.completion_policy, row.completion_min_score))
+        .transpose()
+}
+
+/// `title`, `body`, and `completion_policy` are kept when `None`; `publish_at` is changed only
+/// when `set_publish_at`.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_item(
     conn: &mut PgConnection,
     id: Uuid,
@@ -522,29 +591,43 @@ pub async fn update_item(
     body: Option<&Map<String, Value>>,
     set_publish_at: bool,
     publish_at: Option<DateTime<Utc>>,
+    completion_policy: Option<CompletionPolicy>,
 ) -> Result<Option<Item>, sqlx::Error> {
+    let (set_policy, policy_kind, min_score) = match completion_policy {
+        Some(policy) => {
+            let (kind, score) = encode_completion_policy(policy);
+            (true, Some(kind), score)
+        }
+        None => (false, None, None),
+    };
     let raw = sqlx::query_as!(
         RawItem,
         r#"UPDATE content.items
            SET title = COALESCE($2::text, title),
                body = COALESCE($3::jsonb, body),
                publish_at = CASE WHEN $4 THEN $5::timestamptz ELSE publish_at END,
+               completion_policy = CASE WHEN $6 THEN COALESCE($7::text, completion_policy) ELSE completion_policy END,
+               completion_min_score = CASE WHEN $6 THEN $8::numeric ELSE completion_min_score END,
                updated_at = now()
            WHERE id = $1
            RETURNING id, module_id, course_id, position, kind AS "kind: ItemKind",
                      type AS "item_type: activity::Kind", title,
                      body AS "body: Body", status AS "status: ItemStatus", publish_at,
+                     completion_policy, completion_min_score,
                      published_title, published_body AS "published_body?: Body",
                      last_published_at, created_at, updated_at"#,
         id,
         title,
         body.map(Json) as Option<Json<&Map<String, Value>>>,
         set_publish_at,
-        publish_at
+        publish_at,
+        set_policy,
+        policy_kind,
+        min_score
     )
     .fetch_optional(conn)
     .await?;
-    Ok(raw.map(Item::from))
+    raw.map(Item::try_from).transpose()
 }
 
 pub async fn delete_item(conn: &mut PgConnection, id: Uuid) -> Result<u64, sqlx::Error> {
@@ -593,13 +676,14 @@ pub async fn publish_item(conn: &mut PgConnection, id: Uuid) -> Result<Option<It
            RETURNING id, module_id, course_id, position, kind AS "kind: ItemKind",
                      type AS "item_type: activity::Kind", title,
                      body AS "body: Body", status AS "status: ItemStatus", publish_at,
+                     completion_policy, completion_min_score,
                      published_title, published_body AS "published_body?: Body",
                      last_published_at, created_at, updated_at"#,
         id
     )
     .fetch_optional(conn)
     .await?;
-    Ok(raw.map(Item::from))
+    raw.map(Item::try_from).transpose()
 }
 
 /// Marks the published assignments that students can see at `now` and that were never announced,
@@ -656,13 +740,14 @@ pub async fn publish_revision(
            RETURNING id, module_id, course_id, position, kind AS "kind: ItemKind",
                      type AS "item_type: activity::Kind", title,
                      body AS "body: Body", status AS "status: ItemStatus", publish_at,
+                     completion_policy, completion_min_score,
                      published_title, published_body AS "published_body?: Body",
                      last_published_at, created_at, updated_at"#,
         id
     )
     .fetch_optional(conn)
     .await?;
-    Ok(raw.map(Item::from))
+    raw.map(Item::try_from).transpose()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -691,6 +776,8 @@ pub async fn tree(
                       AS "item_title?",
                   i.status AS "item_status?: ItemStatus", i.publish_at AS item_publish_at,
                   i.position AS "item_position?",
+                  i.completion_policy AS "item_completion_policy?",
+                  i.completion_min_score AS item_completion_min_score,
                   CASE WHEN a.item_id IS NOT NULL THEN i.type END
                       AS "assignment_type?: activity::GradedKind",
                   a.max_points AS "assignment_max_points?: MaxPoints",
@@ -718,60 +805,72 @@ pub async fn tree(
     )
     .fetch_all(conn)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| TreeRow {
-            module: Module {
-                id: row.id,
-                course_id: row.course_id,
-                parent_id: row.parent_id,
-                position: row.position,
-                title: row.title,
-                status: row.status,
-                publish_at: row.publish_at,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-                access: Access::default(),
-            },
-            parent: release(row.parent_status, row.parent_publish_at),
-            item: match (
+    rows.into_iter()
+        .map(|row| {
+            let item = match (
                 row.item_id,
                 row.item_kind,
                 row.item_type,
                 row.item_title,
                 row.item_status,
+                row.item_completion_policy,
             ) {
-                (Some(id), Some(kind), Some(item_type), Some(title), Some(status)) => {
-                    Some(ItemSummary {
-                        id,
-                        kind,
-                        item_type,
-                        title,
-                        status,
-                        publish_at: row.item_publish_at,
-                        position: row.item_position.unwrap_or_default(),
-                        assignment: JoinedAssignment {
-                            assignment_type: row.assignment_type,
-                            config: None,
-                            max_points: row.assignment_max_points,
-                            is_bonus: row.assignment_is_bonus,
-                            settings: SubmissionSettings {
-                                due_at: row.assignment_due_at,
-                                on_deadline: row.assignment_on_deadline,
-                                accept_late: row.assignment_accept_late,
-                                late_until: row.assignment_late_until,
-                                max_attempts: row.assignment_max_attempts,
-                            },
-                            class_on: None,
-                        }
-                        .summary(),
-                        access: Access::default(),
-                    })
-                }
+                (
+                    Some(id),
+                    Some(kind),
+                    Some(item_type),
+                    Some(title),
+                    Some(status),
+                    Some(policy_kind),
+                ) => Some(ItemSummary {
+                    id,
+                    kind,
+                    item_type,
+                    title,
+                    status,
+                    publish_at: row.item_publish_at,
+                    position: row.item_position.unwrap_or_default(),
+                    completion_policy: decode_completion_policy(
+                        &policy_kind,
+                        row.item_completion_min_score,
+                    )?,
+                    assignment: JoinedAssignment {
+                        assignment_type: row.assignment_type,
+                        config: None,
+                        max_points: row.assignment_max_points,
+                        is_bonus: row.assignment_is_bonus,
+                        settings: SubmissionSettings {
+                            due_at: row.assignment_due_at,
+                            on_deadline: row.assignment_on_deadline,
+                            accept_late: row.assignment_accept_late,
+                            late_until: row.assignment_late_until,
+                            max_attempts: row.assignment_max_attempts,
+                        },
+                        class_on: None,
+                    }
+                    .summary(),
+                    access: Access::default(),
+                }),
                 _ => None,
-            },
+            };
+            Ok(TreeRow {
+                module: Module {
+                    id: row.id,
+                    course_id: row.course_id,
+                    parent_id: row.parent_id,
+                    position: row.position,
+                    title: row.title,
+                    status: row.status,
+                    publish_at: row.publish_at,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                    access: Access::default(),
+                },
+                parent: release(row.parent_status, row.parent_publish_at),
+                item,
+            })
         })
-        .collect())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1083,8 +1182,10 @@ pub async fn copy_course(
              RETURNING id),
          new_items AS (
              INSERT INTO content.items
-                 (id, module_id, course_id, position, kind, type, title, body, status)
-             SELECT im.new_id, mm.new_id, $1, i.position, i.kind, i.type, i.title, i.body, 'draft'
+                 (id, module_id, course_id, position, kind, type, title, body, status,
+                  completion_policy, completion_min_score)
+             SELECT im.new_id, mm.new_id, $1, i.position, i.kind, i.type, i.title, i.body, 'draft',
+                    i.completion_policy, i.completion_min_score
              FROM content.items i
              JOIN item_map im ON im.old_id = i.id
              JOIN module_map mm ON mm.old_id = i.module_id
@@ -1570,10 +1671,25 @@ pub async fn replace_rule(
     Ok(())
 }
 
-/// What the student has done in the course, from the facts `content` keeps (ADR-0093). An item is
-/// done when the completion policy of its type is met by the row (ADR-0097, ADR-0098): graded or
-/// submitted for an assignment, marked by the student for a lecture or a shared file. The
-/// published scores are the ones the rows hold.
+/// Whether any access rule in the course requires `Completed(Item(item_id))`.
+pub async fn has_completed_rule_for_item(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM content.access_conditions
+               WHERE kind = 'completed' AND target_item_id = $1
+           ) AS "exists!""#,
+        item_id
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// What the student has done in the course, from the facts `content` keeps (ADR-0093, ADR-0099).
+/// An item is done when its stored completion policy is met by the row. The published scores are
+/// the ones the rows hold.
 pub async fn facts(
     conn: &mut PgConnection,
     course_id: Uuid,
@@ -1581,7 +1697,7 @@ pub async fn facts(
 ) -> Result<Facts, sqlx::Error> {
     let rows = sqlx::query!(
         r#"SELECT f.item_id, f.submitted_at, f.published_score AS "score: Decimal", f.marked_at,
-                  i.type AS "item_type: activity::Kind"
+                  i.completion_policy, i.completion_min_score
            FROM content.facts f
            JOIN content.items i ON i.id = f.item_id
            WHERE i.course_id = $1 AND f.student_id = $2"#,
@@ -1590,19 +1706,19 @@ pub async fn facts(
     )
     .fetch_all(conn)
     .await?;
-    let done_items = rows
-        .iter()
-        .filter(|row| {
-            let progress = activity::Progress {
-                submitted: row.submitted_at.is_some(),
-                graded: row.score.is_some(),
-                marked: row.marked_at.is_some(),
-                published_score: row.score,
-            };
-            row.item_type.default_completion().is_met(progress)
-        })
-        .map(|row| row.item_id)
-        .collect();
+    let mut done_items = std::collections::HashSet::with_capacity(rows.len());
+    for row in &rows {
+        let policy = decode_completion_policy(&row.completion_policy, row.completion_min_score)?;
+        let progress = activity::Progress {
+            submitted: row.submitted_at.is_some(),
+            graded: row.score.is_some(),
+            marked: row.marked_at.is_some(),
+            published_score: row.score,
+        };
+        if policy.is_met(progress) {
+            done_items.insert(row.item_id);
+        }
+    }
     Ok(Facts {
         done_items,
         scores: rows
@@ -1630,24 +1746,36 @@ pub async fn mark_done(
     Ok(())
 }
 
-/// Takes the student's mark off the item; a row that held nothing else goes with it. With no mark
-/// it does nothing.
+/// Takes the student's mark off the item; a row that held nothing else (and was never announced)
+/// goes with it. With no mark it does nothing.
 pub async fn unmark_done(
     conn: &mut PgConnection,
     item_id: Uuid,
     student_id: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "DELETE FROM content.facts
-         WHERE item_id = $1 AND student_id = $2
-           AND submitted_at IS NULL AND published_score IS NULL",
+        "DELETE FROM content.facts f
+         USING content.items i
+         WHERE i.id = f.item_id
+           AND f.item_id = $1
+           AND f.student_id = $2
+           AND f.submitted_at IS NULL
+           AND f.published_score IS NULL
+           AND f.completed_announced_at IS NULL
+           AND (f.completed_at IS NULL OR i.completion_policy = 'marked')",
         item_id,
         student_id
     )
     .execute(&mut *conn)
     .await?;
     sqlx::query!(
-        "UPDATE content.facts SET marked_at = NULL WHERE item_id = $1 AND student_id = $2",
+        "UPDATE content.facts f
+         SET marked_at = NULL,
+             completed_at = CASE WHEN i.completion_policy = 'marked' THEN NULL ELSE f.completed_at END
+         FROM content.items i
+         WHERE i.id = f.item_id
+           AND f.item_id = $1
+           AND f.student_id = $2",
         item_id,
         student_id
     )
@@ -1683,8 +1811,9 @@ pub async fn lock_facts(conn: &mut PgConnection, scope: &FactScope) -> Result<()
     Ok(())
 }
 
-/// Forgets what the sources said inside the scope. A row with no mark of the student's own is
-/// deleted, a row with one keeps it: the mark is not a copy of anything.
+/// Forgets what the sources said inside the scope. A row with no mark, completion, or announcement
+/// is deleted; otherwise only the source columns are cleared so monotonic announcement history is
+/// preserved.
 pub async fn clear_source_facts(
     conn: &mut PgConnection,
     scope: &FactScope,
@@ -1693,6 +1822,8 @@ pub async fn clear_source_facts(
     sqlx::query!(
         "DELETE FROM content.facts
          WHERE marked_at IS NULL
+           AND completed_at IS NULL
+           AND completed_announced_at IS NULL
            AND ($1::uuid IS NULL OR item_id = $1) AND ($2::uuid IS NULL OR student_id = $2)
            AND ($3::uuid IS NULL OR item_id IN (SELECT id FROM content.items WHERE course_id = $3))",
         item,

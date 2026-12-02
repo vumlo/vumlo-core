@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::rules::Condition;
 use access::{CourseAccess, Release};
-use activity::{ConfigError, GradedKind, Kind, MaxPoints, PointsError};
+use activity::{CompletionPolicy, ConfigError, GradedKind, Kind, MaxPoints, PointsError};
 use common::text_enum;
 
 const TITLE_MAX_LEN: usize = 200;
@@ -368,6 +368,30 @@ pub enum ConditionKind {
 }
 text_enum!(ConditionKind { Completed => "completed", ScoreAtLeast => "score_at_least" });
 
+/// How a client asks to set an item's completion policy (ADR-0099). Checked by the service
+/// against the item type's capabilities and the assignment's `max_points`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionPolicyInput {
+    pub kind: CompletionPolicyKind,
+    pub points: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionPolicyKind {
+    None,
+    Marked,
+    Submitted,
+    Graded,
+    ScoreAtLeast,
+}
+text_enum!(CompletionPolicyKind {
+    None => "none",
+    Marked => "marked",
+    Submitted => "submitted",
+    Graded => "graded",
+    ScoreAtLeast => "score_at_least"
+});
+
 /// A top-level module (`parent_id` is `None`) or a sub-module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
@@ -408,6 +432,7 @@ pub struct Item {
     pub body: Map<String, Value>,
     pub status: ItemStatus,
     pub publish_at: Option<DateTime<Utc>>,
+    pub completion_policy: CompletionPolicy,
     /// Present exactly for items of kind `assignment`.
     pub assignment: Option<Assignment>,
     /// What students read; `None` until the item is published first (ADR-0049). `title` and `body`
@@ -461,6 +486,7 @@ pub struct ItemSummary {
     pub status: ItemStatus,
     pub publish_at: Option<DateTime<Utc>>,
     pub position: i32,
+    pub completion_policy: CompletionPolicy,
     pub assignment: Option<AssignmentSummary>,
     pub access: Access,
 }
@@ -516,6 +542,8 @@ pub struct ItemPatch {
     pub settings: SettingsPatch,
     /// `Some(None)` clears the class day. Only an in-class assignment has one.
     pub class_on: Option<Option<NaiveDate>>,
+    /// `None` keeps the current policy; `Some` replaces it after validation.
+    pub completion_policy: Option<CompletionPolicyInput>,
     /// `None` leaves the rule, `Some` replaces it with these conditions, `Some(vec![])` removes it.
     pub access_rule: Option<Vec<ConditionInput>>,
 }
@@ -525,6 +553,7 @@ impl ItemPatch {
         self.title.is_none()
             && self.body.is_none()
             && self.publish_at.is_none()
+            && self.completion_policy.is_none()
             && self.access_rule.is_none()
             && !self.touches_assignment()
     }

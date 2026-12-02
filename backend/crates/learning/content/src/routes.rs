@@ -106,12 +106,18 @@ impl From<ContentError> for ApiError {
                 Self::Conflict("work was submitted: the questions or fields can no longer change")
             }
             ContentError::Rule { ref field, message } => Self::invalid_field(field, message),
+            ContentError::CompletionPolicy { field, message } => {
+                Self::invalid_field(field, message)
+            }
+            ContentError::RuleDependsOnCompletion => Self::Conflict(
+                "an access rule depends on this item's completion; remove the rule before setting completion policy to none",
+            ),
             ContentError::Locked => {
                 Self::Conflict("the item is locked until its conditions are met")
             }
-            ContentError::CompletesItself => Self::Conflict(
-                "an assignment is done when it is submitted or graded, not when it is marked",
-            ),
+            ContentError::CompletesItself => {
+                Self::Conflict("this item is not completed by marking done")
+            }
             ContentError::Teaching(e) => e.into(),
             ContentError::Events(e) => e.into(),
             ContentError::Db(e) => Self::from_db("content", &e),
@@ -280,6 +286,19 @@ fn api_completion_policy(policy: CompletionPolicy) -> CompletionPolicyDto {
     }
 }
 
+fn domain_completion_policy(dto: CompletionPolicyDto) -> model::CompletionPolicyInput {
+    model::CompletionPolicyInput {
+        kind: match dto.kind {
+            CompletionPolicyKind::None => model::CompletionPolicyKind::None,
+            CompletionPolicyKind::Marked => model::CompletionPolicyKind::Marked,
+            CompletionPolicyKind::Submitted => model::CompletionPolicyKind::Submitted,
+            CompletionPolicyKind::Graded => model::CompletionPolicyKind::Graded,
+            CompletionPolicyKind::ScoreAtLeast => model::CompletionPolicyKind::ScoreAtLeast,
+        },
+        points: dto.points,
+    }
+}
+
 /// An item as the API shows it; the flows above `content` that answer with one use it too.
 pub fn api_item(mut item: model::Item) -> Item {
     let (access_rule, standing) = api_access(item.access);
@@ -291,7 +310,7 @@ pub fn api_item(mut item: model::Item) -> Item {
             assignment.config.clear();
         }
     }
-    let completion_policy = api_completion_policy(item.item_type.default_completion());
+    let completion_policy = api_completion_policy(item.completion_policy);
     Item {
         unavailable,
         id: item.id,
@@ -315,7 +334,7 @@ pub fn api_item(mut item: model::Item) -> Item {
 
 fn api_summary(item: model::ItemSummary) -> ItemSummary {
     let (access_rule, standing) = api_access(item.access);
-    let completion_policy = api_completion_policy(item.item_type.default_completion());
+    let completion_policy = api_completion_policy(item.completion_policy);
     ItemSummary {
         unavailable: item.item_type.is_missing(),
         id: item.id,
@@ -439,13 +458,14 @@ fn domain_assignment(new: NewAssignment) -> Result<model::Assignment, ApiError> 
 
 /// A 422 about the assignment part of a create request names its field under `assignment.`.
 pub fn under_assignment(error: ContentError) -> ApiError {
-    // The document, and the file of a `file` item, are the item's own `body`, not part of the
-    // assignment object.
+    // The document, the file of a `file` item, and `completion_policy` are top-level fields on
+    // `CreateItemRequest`, not part of the `assignment` object.
     if matches!(
         error,
         ContentError::Document(_)
             | ContentError::FileUnusable { .. }
             | ContentError::NotAnImage { .. }
+            | ContentError::CompletionPolicy { .. }
     ) {
         return error.into();
     }
@@ -652,6 +672,7 @@ async fn publish_module(
 /// that has no points.
 pub fn new_item(request: CreateItemRequest) -> Result<NewItemInput, ApiError> {
     let title = title(&request.title)?;
+    let completion_policy = request.completion_policy.map(domain_completion_policy);
     if let Some(new) = request.assignment {
         if request.item_type.is_some() {
             return Err(ApiError::invalid_field(
@@ -660,7 +681,8 @@ pub fn new_item(request: CreateItemRequest) -> Result<NewItemInput, ApiError> {
             ));
         }
         let assignment = domain_assignment(new)?;
-        return Ok(NewItemInput::assignment(title, request.body, assignment));
+        return Ok(NewItemInput::assignment(title, request.body, assignment)
+            .with_completion_policy(completion_policy));
     }
     let id = request
         .item_type
@@ -682,7 +704,8 @@ pub fn new_item(request: CreateItemRequest) -> Result<NewItemInput, ApiError> {
             "a type that has points needs an assignment object",
         ));
     }
-    Ok(NewItemInput::resource(title, item_type, request.body))
+    Ok(NewItemInput::resource(title, item_type, request.body)
+        .with_completion_policy(completion_policy))
 }
 
 /// Sets the order of the items of a module. `ids` must be exactly the current items, each once.
@@ -743,6 +766,7 @@ pub fn item_patch(request: UpdateItemRequest) -> Result<ItemPatch, ApiError> {
             max_attempts: request.max_attempts,
         },
         class_on: request.class_on,
+        completion_policy: request.completion_policy.map(domain_completion_policy),
         access_rule: request.access_rule.map(domain_rule),
     })
 }

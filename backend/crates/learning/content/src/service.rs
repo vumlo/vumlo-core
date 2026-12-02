@@ -16,10 +16,11 @@ use uuid::Uuid;
 use activity::MaxPoints;
 
 use super::model::{
-    Access, Assignment, ContentModule, ContentSubModule, ContentTitle, DraftItem, FactScope, Hit,
-    HitKind, Item, ItemFacts, ItemKind, ItemPatch, ItemStatus, ItemSummary, ModelError, Module,
-    ModulePatch, NextDeadline, OnDeadline, OpenAssignment, OpenedAssignment, Revision,
-    SettingProblem, SettingsPatch, SourceFact, Standing, SubmissionSettings, TemplateCounts,
+    Access, Assignment, CompletionPolicyInput, CompletionPolicyKind, ContentModule,
+    ContentSubModule, ContentTitle, DraftItem, FactScope, Hit, HitKind, Item, ItemFacts, ItemKind,
+    ItemPatch, ItemStatus, ItemSummary, ModelError, Module, ModulePatch, NextDeadline, OnDeadline,
+    OpenAssignment, OpenedAssignment, Revision, SettingProblem, SettingsPatch, SourceFact,
+    Standing, SubmissionSettings, TemplateCounts,
 };
 use super::repo::{self, CopiedIds, ItemRow, ModuleRow};
 use super::rules::Node;
@@ -92,11 +93,21 @@ pub enum ContentError {
         field: String,
         message: &'static str,
     },
+    /// A completion policy or its threshold is invalid for this item (ADR-0099).
+    #[error("{message}")]
+    CompletionPolicy {
+        field: &'static str,
+        message: &'static str,
+    },
+    /// An access rule waits on this item's completion, so its policy cannot be set to `none`
+    /// (ADR-0099).
+    #[error("an access rule depends on this item's completion")]
+    RuleDependsOnCompletion,
     /// A rule keeps the student from this item until they have done what it asks (ADR-0092).
     #[error("the item is locked until its conditions are met")]
     Locked,
-    /// An assignment is done by being submitted or graded, so it takes no mark (ADR-0092).
-    #[error("an assignment is done when it is submitted or graded, not when it is marked")]
+    /// The item's completion policy is not `marked`, so manual marking is refused (ADR-0099).
+    #[error("this item is not completed by marking done")]
     CompletesItself,
     /// The settings break a rule once the change is applied (ADR-0035); one entry per field.
     #[error("the settings are invalid")]
@@ -965,6 +976,77 @@ async fn sync_published_files(conn: &mut PgConnection, item: &Item) -> Result<()
     Ok(())
 }
 
+/// Validates and resolves a requested completion policy against the activity type's capabilities
+/// and (when graded) the assignment's `max_points` (ADR-0099).
+fn resolve_completion_policy(
+    item_type: Kind,
+    effective_max_points: Option<Decimal>,
+    input: &CompletionPolicyInput,
+) -> Result<CompletionPolicy, ContentError> {
+    if item_type.is_missing() {
+        return Err(ContentError::CompletionPolicy {
+            field: "completion_policy",
+            message: "the module that provides this activity type is not enabled",
+        });
+    }
+    let cap = item_type.capabilities();
+    let allowed = match input.kind {
+        CompletionPolicyKind::None => CompletionPolicy::None.allows(cap),
+        CompletionPolicyKind::Marked => CompletionPolicy::Marked.allows(cap),
+        CompletionPolicyKind::Submitted => CompletionPolicy::SubmittedOrGraded.allows(cap),
+        CompletionPolicyKind::Graded => CompletionPolicy::Graded.allows(cap),
+        CompletionPolicyKind::ScoreAtLeast => {
+            CompletionPolicy::ScoreAtLeast(Decimal::ZERO).allows(cap)
+        }
+    };
+    if !allowed {
+        return Err(ContentError::CompletionPolicy {
+            field: "completion_policy",
+            message: "this activity type does not support this completion policy",
+        });
+    }
+    if input.kind != CompletionPolicyKind::ScoreAtLeast {
+        if input.points.is_some() {
+            return Err(ContentError::CompletionPolicy {
+                field: "completion_policy.points",
+                message: "points are only used with score_at_least",
+            });
+        }
+        return Ok(match input.kind {
+            CompletionPolicyKind::None => CompletionPolicy::None,
+            CompletionPolicyKind::Marked => CompletionPolicy::Marked,
+            CompletionPolicyKind::Submitted => CompletionPolicy::SubmittedOrGraded,
+            CompletionPolicyKind::Graded => CompletionPolicy::Graded,
+            CompletionPolicyKind::ScoreAtLeast => unreachable!(),
+        });
+    }
+    let Some(worth) = effective_max_points else {
+        return Err(ContentError::CompletionPolicy {
+            field: "completion_policy",
+            message: "this activity type does not support this completion policy",
+        });
+    };
+    let Some(raw) = input.points.as_deref() else {
+        return Err(ContentError::CompletionPolicy {
+            field: "completion_policy.points",
+            message: "score_at_least requires points",
+        });
+    };
+    let Some(points) = activity::parse_decimal(raw) else {
+        return Err(ContentError::CompletionPolicy {
+            field: "completion_policy.points",
+            message: "must be above 0 and at most what the assignment is worth, with at most two decimals",
+        });
+    };
+    if points <= Decimal::ZERO || points.scale() > 2 || points > worth {
+        return Err(ContentError::CompletionPolicy {
+            field: "completion_policy.points",
+            message: "must be above 0 and at most what the assignment is worth",
+        });
+    }
+    Ok(CompletionPolicy::ScoreAtLeast(points))
+}
+
 /// What a new draft item is made of (ADR-0021, ADR-0024, ADR-0098): an assignment (its type is the
 /// type of its `assignment` part) or a resource of a type that has no points (`lecture`, or
 /// `shared_file`, whose body is `{file_id?, description?}`: the file is uploaded after the item
@@ -975,6 +1057,7 @@ pub struct NewItemInput {
     pub(crate) item_type: Kind,
     pub(crate) body: Option<Value>,
     pub(crate) assignment: Option<Assignment>,
+    pub(crate) completion_policy: Option<CompletionPolicyInput>,
 }
 
 impl NewItemInput {
@@ -985,6 +1068,7 @@ impl NewItemInput {
             item_type: assignment.assignment_type.kind(),
             body,
             assignment: Some(assignment),
+            completion_policy: None,
         }
     }
 
@@ -996,7 +1080,14 @@ impl NewItemInput {
             item_type,
             body,
             assignment: None,
+            completion_policy: None,
         }
+    }
+
+    /// Sets an explicit completion policy instead of the activity type's default (ADR-0099).
+    pub fn with_completion_policy(mut self, policy: Option<CompletionPolicyInput>) -> Self {
+        self.completion_policy = policy;
+        self
     }
 }
 
@@ -1011,6 +1102,7 @@ pub struct ItemCreation {
     item_type: Kind,
     title: ContentTitle,
     body: Map<String, Value>,
+    completion_policy: CompletionPolicy,
     assignment: Option<Assignment>,
     files: Vec<FileRef>,
 }
@@ -1042,6 +1134,7 @@ pub async fn begin_create_item(
         item_type,
         body,
         mut assignment,
+        completion_policy,
     } = input;
     let (row, access) = manage_module(conn, actor, module_id).await?;
     let course_id = row.module.course_id;
@@ -1061,6 +1154,14 @@ pub async fn begin_create_item(
     if let Some(assignment) = &assignment {
         check_points(rules.scale, assignment.max_points.value(), "max_points")?;
     }
+    let completion_policy = match &completion_policy {
+        Some(policy) => resolve_completion_policy(
+            item_type,
+            assignment.as_ref().map(|a| a.max_points.value()),
+            policy,
+        )?,
+        None => item_type.default_completion(),
+    };
     let body = body.unwrap_or_else(|| item_type.default_body());
     let files = item_file_refs(
         item_type,
@@ -1076,6 +1177,7 @@ pub async fn begin_create_item(
         item_type,
         title,
         body,
+        completion_policy,
         assignment,
         files,
     })
@@ -1097,6 +1199,7 @@ pub async fn finish_create_item(
         item_type,
         title,
         body,
+        completion_policy,
         assignment,
         files: refs,
     } = creation;
@@ -1109,6 +1212,7 @@ pub async fn finish_create_item(
         item_type,
         title.as_str(),
         &body,
+        completion_policy,
     )
     .await?;
     if let Some(assignment) = &assignment {
@@ -1665,6 +1769,7 @@ pub struct ItemUpdate {
     patch: ItemPatch,
     is_assignment: bool,
     body: Option<Map<String, Value>>,
+    completion_policy: Option<CompletionPolicy>,
     settings: Option<SubmissionSettings>,
     /// The deadline before this update, when the update can change it.
     was_due: Option<Option<DateTime<Utc>>>,
@@ -1725,6 +1830,7 @@ pub async fn begin_update_item(
             patch,
             is_assignment: false,
             body: None,
+            completion_policy: None,
             settings: None,
             was_due: None,
             changes_structure: false,
@@ -1756,13 +1862,14 @@ pub async fn begin_update_item(
     if let Some(body) = &body {
         files = item_file_refs(row.item.item_type, body, None, "config")?;
     }
+    let mut completion_policy = None;
     let mut settings = None;
     // The deadline before this update, when the update can change it.
     let mut was_due = None;
     let mut changes_structure = false;
     let mut lowered_to = None;
     let mut raised_to = None;
-    if is_assignment && patch.touches_assignment() {
+    if is_assignment && (patch.touches_assignment() || patch.completion_policy.is_some()) {
         let points_change = patch.max_points.is_some() || patch.is_bonus.is_some();
         // The current values are the ones in the locked row.
         let current = repo::lock_assignment(conn, id)
@@ -1788,6 +1895,7 @@ pub async fn begin_update_item(
                 message: "only an in-class assignment has a class day".to_owned(),
             }]));
         }
+        let effective_max_points = patch.max_points.unwrap_or(current.max_points);
         if patch.config.is_some() || patch.max_points.is_some() {
             let kind = current.assignment_type;
             let config = patch.config.as_ref().unwrap_or(&current.config);
@@ -1802,20 +1910,46 @@ pub async fn begin_update_item(
                         }),
                 );
             }
-            check_points_total(kind, config, patch.max_points.unwrap_or(current.max_points))?;
+            check_points_total(kind, config, effective_max_points)?;
             // The structure is frozen once work was submitted (ADR-0023); the assignment row is
             // locked, so no submit slips in between the flow's check and the write.
             changes_structure =
                 patch.config.is_some() && kind.structure(&current.config) != kind.structure(config);
         }
-        if points_change {
-            let points = patch.max_points.unwrap_or(current.max_points);
-            if points.value() < current.max_points.value() {
-                lowered_to = Some(points);
-            } else if points.value() > current.max_points.value() {
-                raised_to = Some(points);
+        if let Some(policy_input) = &patch.completion_policy {
+            completion_policy = Some(resolve_completion_policy(
+                row.item.item_type,
+                Some(effective_max_points.value()),
+                policy_input,
+            )?);
+        } else if let Some(new_max_points) = patch.max_points {
+            let stored_policy = repo::item_completion_policy(conn, id)
+                .await?
+                .ok_or(ContentError::ItemNotFound)?;
+            if let CompletionPolicy::ScoreAtLeast(min_score) = stored_policy
+                && new_max_points.value() < min_score
+            {
+                return Err(ContentError::PointsLimit {
+                    field: "max_points",
+                    message: format!(
+                        "cannot be lowered below completion threshold ({min_score:.2})"
+                    ),
+                });
             }
         }
+        if points_change {
+            if effective_max_points.value() < current.max_points.value() {
+                lowered_to = Some(effective_max_points);
+            } else if effective_max_points.value() > current.max_points.value() {
+                raised_to = Some(effective_max_points);
+            }
+        }
+    } else if let Some(policy_input) = &patch.completion_policy {
+        completion_policy = Some(resolve_completion_policy(
+            row.item.item_type,
+            None,
+            policy_input,
+        )?);
     }
     Ok(ItemUpdate {
         id,
@@ -1826,6 +1960,7 @@ pub async fn begin_update_item(
         patch,
         is_assignment,
         body,
+        completion_policy,
         settings,
         was_due,
         changes_structure,
@@ -1855,6 +1990,7 @@ pub async fn finish_update_item(
         patch,
         is_assignment,
         body,
+        completion_policy,
         settings,
         was_due,
         changes_structure,
@@ -1880,6 +2016,12 @@ pub async fn finish_update_item(
     if let Some(points) = raised_to {
         check_points(scale, points.value(), "max_points")?;
     }
+    if matches!(completion_policy, Some(CompletionPolicy::None)) {
+        repo::lock_rules(conn, course_id).await?;
+        if repo::has_completed_rule_for_item(conn, id).await? {
+            return Err(ContentError::RuleDependsOnCompletion);
+        }
+    }
     let mut item = repo::update_item(
         conn,
         id,
@@ -1887,6 +2029,7 @@ pub async fn finish_update_item(
         body.as_ref(),
         patch.publish_at.is_some(),
         patch.publish_at.flatten(),
+        completion_policy,
     )
     .await?
     .ok_or(ContentError::ItemNotFound)?;
@@ -2142,10 +2285,9 @@ pub async fn publish_item(
     Ok(item)
 }
 
-/// The student marks an item done (ADR-0092). Marking it again changes nothing. Only an item whose
-/// type is completed by marking takes a mark (a lecture, a shared file): an assignment is done by
-/// what the student submits or is graded, and an item that a rule still keeps closed cannot be
-/// marked, because the student has not read it.
+/// The student marks an item done (ADR-0092, ADR-0099). Marking it again changes nothing. Only an
+/// item whose stored `completion_policy` is `marked` takes a mark, and an item that a rule still
+/// keeps closed cannot be marked, because the student has not read it.
 pub async fn mark_done(
     conn: &mut PgConnection,
     actor: &Actor,
@@ -2153,7 +2295,7 @@ pub async fn mark_done(
 ) -> Result<(), ContentError> {
     let (row, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
-    if row.item.item_type.default_completion() != CompletionPolicy::Marked {
+    if row.item.completion_policy != CompletionPolicy::Marked {
         return Err(ContentError::CompletesItself);
     }
     if is_locked(conn, actor, access, row.item.course_id, id).await? {
