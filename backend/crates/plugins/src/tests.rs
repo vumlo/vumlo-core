@@ -109,13 +109,19 @@ fn the_events_a_plugin_may_subscribe_to_are_events_that_exist_and_hold_ids_only(
             "enrollment.changed",
             "attempt.autograded",
             "announcement.published",
+            "activity.completed",
+            "course.completed",
         ]
     );
 }
 
 #[test]
 fn an_internal_event_is_not_one_a_plugin_may_ask_for() {
-    for internal in ["grade.publication_changed", "group.members_changed"] {
+    for internal in [
+        "grade.publication_changed",
+        "group.members_changed",
+        "course.progress_recheck",
+    ] {
         assert!(!SUBSCRIBABLE.contains(&internal), "{internal}");
     }
 }

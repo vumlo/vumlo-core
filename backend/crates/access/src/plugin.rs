@@ -38,6 +38,8 @@ pub enum Scope {
     /// Send plain-text mail, in the institution's name, to people of the courses it reaches
     /// (ADR-0085). It never sees an address.
     MailSend,
+    /// Read whether learners have completed an activity or a course (ADR-0099).
+    ProgressRead,
 }
 text_enum!(Scope {
     SubmissionsRead => "submissions:read",
@@ -50,10 +52,11 @@ text_enum!(Scope {
     UsersContact => "users:contact",
     AnnouncementsRead => "announcements:read",
     MailSend => "mail:send",
+    ProgressRead => "progress:read",
 });
 
 impl Scope {
-    pub const ALL: [Scope; 10] = [
+    pub const ALL: [Scope; 11] = [
         Scope::SubmissionsRead,
         Scope::ReportsWrite,
         Scope::SettingsRead,
@@ -64,6 +67,7 @@ impl Scope {
         Scope::UsersContact,
         Scope::AnnouncementsRead,
         Scope::MailSend,
+        Scope::ProgressRead,
     ];
 }
 

@@ -18,7 +18,7 @@ use crate::settings::SettingSpec;
 /// `plugin.settings.changed` is sent only to the plugin whose setting changed (ADR-0072). The events
 /// that name a course (all but that one) are sent only to a plugin that may reach the course
 /// (ADR-0074). A plugin gets only the events it subscribed to: nothing is sent by default.
-pub const SUBSCRIBABLE: [&str; 9] = [
+pub const SUBSCRIBABLE: [&str; 11] = [
     "submission.submitted",
     "grade.published",
     SETTINGS_CHANGED,
@@ -28,6 +28,8 @@ pub const SUBSCRIBABLE: [&str; 9] = [
     "enrollment.changed",
     "attempt.autograded",
     "announcement.published",
+    "activity.completed",
+    "course.completed",
 ];
 
 /// The event type that says an administrator changed a setting of the plugin.
