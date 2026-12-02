@@ -31,7 +31,7 @@ fn a_body_that_is_not_a_document_has_no_reading_time() {
 fn a_lecture_is_a_full_document_with_no_points_and_is_marked_by_hand() {
     assert_eq!(Lecture.id(), "lecture");
     assert!(Lecture.graded().is_none());
-    assert_eq!(Lecture.completion(), CompletionPolicy::Marked);
+    assert_eq!(Lecture.default_completion(), CompletionPolicy::Marked);
     let capabilities = Lecture.capabilities();
     assert!(!capabilities.graded && !capabilities.submissions && !capabilities.auto_graded);
     // The body it starts with is a document it accepts.

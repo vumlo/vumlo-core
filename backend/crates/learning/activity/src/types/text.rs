@@ -106,7 +106,7 @@ impl ActivityType for Text {
         ID
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::SubmittedOrGraded
     }
 

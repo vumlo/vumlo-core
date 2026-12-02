@@ -83,8 +83,8 @@ impl GradedKind {
         self.graded.submissions()
     }
 
-    pub fn completion(&self) -> CompletionPolicy {
-        self.kind.completion()
+    pub fn default_completion(&self) -> CompletionPolicy {
+        self.kind.default_completion()
     }
 
     pub fn capabilities(&self) -> Capabilities {

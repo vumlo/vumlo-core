@@ -47,25 +47,44 @@ pub struct Progress {
     pub graded: bool,
     /// The student marked it done by hand. Only the policy `Marked` reads it.
     pub marked: bool,
+    pub published_score: Option<Decimal>,
 }
 
-/// What makes an activity complete for a type.
+/// What makes an activity complete for a student (ADR-0099).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionPolicy {
+    /// Never completed and not tracked for completion.
+    None,
+    /// The student marks it done by hand: a lecture, a shared file (ADR-0092).
+    Marked,
     /// A submission or a grade completes it.
     SubmittedOrGraded,
     /// Only a grade completes it.
     Graded,
-    /// The student marks it done by hand: a lecture, a shared file (ADR-0092).
-    Marked,
+    /// A published score of at least this threshold completes it.
+    ScoreAtLeast(Decimal),
 }
 
 impl CompletionPolicy {
     pub fn is_met(self, progress: Progress) -> bool {
         match self {
+            Self::None => false,
+            Self::Marked => progress.marked,
             Self::SubmittedOrGraded => progress.submitted || progress.graded,
             Self::Graded => progress.graded,
-            Self::Marked => progress.marked,
+            Self::ScoreAtLeast(min) => progress.published_score.is_some_and(|score| score >= min),
+        }
+    }
+
+    pub fn is_tracked(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn allows(self, cap: Capabilities) -> bool {
+        match self {
+            Self::None | Self::Marked => true,
+            Self::SubmittedOrGraded => cap.submissions,
+            Self::Graded | Self::ScoreAtLeast(_) => cap.graded,
         }
     }
 }
@@ -76,8 +95,8 @@ pub trait ActivityType: Send + Sync {
     /// The text stored in the database for this type, for example `quiz`.
     fn id(&self) -> &'static str;
 
-    /// What makes an activity of this type complete for a student.
-    fn completion(&self) -> CompletionPolicy;
+    /// What makes an activity of this type complete for a student by default.
+    fn default_completion(&self) -> CompletionPolicy;
 
     /// The graded tier, or `None` for an activity that has no points. Every type answers, and
     /// a type that implements [`Graded`] returns `Some(self)`.

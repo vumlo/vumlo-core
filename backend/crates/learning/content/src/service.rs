@@ -2153,7 +2153,7 @@ pub async fn mark_done(
 ) -> Result<(), ContentError> {
     let (row, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
-    if row.item.item_type.completion() != CompletionPolicy::Marked {
+    if row.item.item_type.default_completion() != CompletionPolicy::Marked {
         return Err(ContentError::CompletesItself);
     }
     if is_locked(conn, actor, access, row.item.course_id, id).await? {

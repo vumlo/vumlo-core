@@ -89,5 +89,5 @@ fn a_shared_file_needs_a_file_before_it_is_published() {
     assert_eq!(SharedFile.default_body(), Map::new());
     assert_eq!(SharedFile.id(), "shared_file");
     assert!(SharedFile.graded().is_none());
-    assert_eq!(SharedFile.completion(), CompletionPolicy::Marked);
+    assert_eq!(SharedFile.default_completion(), CompletionPolicy::Marked);
 }

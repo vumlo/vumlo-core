@@ -1597,8 +1597,9 @@ pub async fn facts(
                 submitted: row.submitted_at.is_some(),
                 graded: row.score.is_some(),
                 marked: row.marked_at.is_some(),
+                published_score: row.score,
             };
-            row.item_type.completion().is_met(progress)
+            row.item_type.default_completion().is_met(progress)
         })
         .map(|row| row.item_id)
         .collect();

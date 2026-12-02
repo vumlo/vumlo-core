@@ -15,6 +15,7 @@ fn completion_policy_table() {
             submitted: bits & 1 != 0,
             graded: bits & 2 != 0,
             marked: bits & 4 != 0,
+            published_score: None,
         };
         assert_eq!(
             CompletionPolicy::SubmittedOrGraded.is_met(progress),
@@ -40,6 +41,86 @@ fn marking_alone_meets_no_policy() {
 }
 
 #[test]
+fn completion_policies_evaluate_progress() {
+    let threshold = Decimal::from(75);
+    assert!(!CompletionPolicy::None.is_tracked());
+    assert!(CompletionPolicy::Marked.is_tracked());
+    assert!(CompletionPolicy::SubmittedOrGraded.is_tracked());
+    assert!(CompletionPolicy::Graded.is_tracked());
+    assert!(CompletionPolicy::ScoreAtLeast(threshold).is_tracked());
+
+    for bits in 0..8u8 {
+        for score in [None, Some(74), Some(75), Some(80)] {
+            let progress = Progress {
+                submitted: bits & 1 != 0,
+                graded: bits & 2 != 0,
+                marked: bits & 4 != 0,
+                published_score: score.map(Decimal::from),
+            };
+            assert!(!CompletionPolicy::None.is_met(progress), "{progress:?}");
+            assert_eq!(
+                CompletionPolicy::Marked.is_met(progress),
+                progress.marked,
+                "{progress:?}"
+            );
+            assert_eq!(
+                CompletionPolicy::SubmittedOrGraded.is_met(progress),
+                progress.submitted || progress.graded,
+                "{progress:?}"
+            );
+            assert_eq!(
+                CompletionPolicy::Graded.is_met(progress),
+                progress.graded,
+                "{progress:?}"
+            );
+            assert_eq!(
+                CompletionPolicy::ScoreAtLeast(threshold).is_met(progress),
+                matches!(score, Some(75 | 80)),
+                "{progress:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn completion_policies_check_capabilities() {
+    let min_score = CompletionPolicy::ScoreAtLeast(Decimal::from(75));
+
+    let resource = Capabilities {
+        graded: false,
+        submissions: false,
+        auto_graded: false,
+    };
+    assert!(CompletionPolicy::None.allows(resource));
+    assert!(CompletionPolicy::Marked.allows(resource));
+    assert!(!CompletionPolicy::SubmittedOrGraded.allows(resource));
+    assert!(!CompletionPolicy::Graded.allows(resource));
+    assert!(!min_score.allows(resource));
+
+    let graded_only = Capabilities {
+        graded: true,
+        submissions: false,
+        auto_graded: false,
+    };
+    assert!(CompletionPolicy::None.allows(graded_only));
+    assert!(CompletionPolicy::Marked.allows(graded_only));
+    assert!(!CompletionPolicy::SubmittedOrGraded.allows(graded_only));
+    assert!(CompletionPolicy::Graded.allows(graded_only));
+    assert!(min_score.allows(graded_only));
+
+    let graded_with_submissions = Capabilities {
+        graded: true,
+        submissions: true,
+        auto_graded: false,
+    };
+    assert!(CompletionPolicy::None.allows(graded_with_submissions));
+    assert!(CompletionPolicy::Marked.allows(graded_with_submissions));
+    assert!(CompletionPolicy::SubmittedOrGraded.allows(graded_with_submissions));
+    assert!(CompletionPolicy::Graded.allows(graded_with_submissions));
+    assert!(min_score.allows(graded_with_submissions));
+}
+
+#[test]
 fn a_config_error_displays_its_text() {
     assert_eq!(ConfigError::new("x").to_string(), "x");
 }
@@ -52,7 +133,7 @@ impl ActivityType for Minimal {
         "minimal"
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::Graded
     }
 

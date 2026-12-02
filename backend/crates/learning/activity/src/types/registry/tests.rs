@@ -83,7 +83,7 @@ fn built_in_table() {
         let kind = types.get(id).unwrap();
         assert_eq!(kind.id(), id);
         assert_eq!(kind.capabilities(), capabilities, "{id}");
-        assert_eq!(kind.completion(), completion, "{id}");
+        assert_eq!(kind.default_completion(), completion, "{id}");
     }
 }
 
