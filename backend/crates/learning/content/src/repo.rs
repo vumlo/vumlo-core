@@ -2028,8 +2028,10 @@ pub async fn evaluate_item_completion(
 }
 
 /// Recomputes `completed_at` for every fact row in `scope` and silently stamps
-/// `completed_announced_at = COALESCE(completed_announced_at, completed_at)` without emitting
-/// events. Unmet rows whose 5 nullable columns are all `NULL` are deleted to obey `facts_check`.
+/// `completed_announced_at = COALESCE(completed_announced_at, completed_at, now())` only when the
+/// item is visible to students in a regular published course and the user is an active student,
+/// without emitting events. Unmet rows whose 5 nullable columns are all `NULL` are deleted to obey
+/// `facts_check`.
 pub async fn rebuild_item_completions(
     conn: &mut PgConnection,
     scope: &FactScope,
@@ -2048,9 +2050,24 @@ pub async fn rebuild_item_completions(
                      OR (i.completion_policy = 'graded' AND f.published_score IS NOT NULL)
                      OR (i.completion_policy = 'score_at_least'
                          AND f.published_score IS NOT NULL
-                         AND f.published_score >= i.completion_min_score)) AS now_met
+                         AND f.published_score >= i.completion_min_score)) AS now_met,
+                    (c.kind = 'regular'
+                     AND c.status = 'published'
+                     AND i.status = 'published' AND (i.publish_at IS NULL OR i.publish_at <= now())
+                     AND m.status = 'published' AND (m.publish_at IS NULL OR m.publish_at <= now())
+                     AND (p.id IS NULL
+                          OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= now())))
+                     AND EXISTS (
+                         SELECT 1 FROM teaching.effective_members em
+                         WHERE em.course_id = i.course_id
+                           AND em.user_id = f.student_id
+                           AND em.role = 'student'
+                     )) AS announce_eligible
              FROM content.facts f
              JOIN content.items i ON i.id = f.item_id
+             JOIN content.modules m ON m.id = i.module_id
+             LEFT JOIN content.modules p ON p.id = m.parent_id
+             JOIN teaching.course_list c ON c.id = i.course_id
              WHERE ($1::uuid IS NULL OR f.item_id = $1)
                AND ($2::uuid IS NULL OR f.student_id = $2)
                AND ($3::uuid IS NULL OR i.course_id = $3)
@@ -2064,12 +2081,14 @@ pub async fn rebuild_item_completions(
          UPDATE content.facts f
          SET completed_at = CASE WHEN e.now_met THEN COALESCE(f.completed_at, now()) ELSE NULL END,
              completed_announced_at = CASE
-                 WHEN e.now_met THEN COALESCE(f.completed_announced_at, f.completed_at, now())
+                 WHEN e.now_met AND e.announce_eligible
+                 THEN COALESCE(f.completed_announced_at, f.completed_at, now())
                  ELSE f.completed_announced_at
              END
          FROM evaluated e
          WHERE f.item_id = e.item_id AND f.student_id = e.student_id
-           AND ((e.now_met AND (f.completed_at IS NULL OR f.completed_announced_at IS NULL))
+           AND ((e.now_met AND (f.completed_at IS NULL
+                                OR (e.announce_eligible AND f.completed_announced_at IS NULL)))
                 OR (NOT e.now_met AND NOT e.empty_without_completed AND f.completed_at IS NOT NULL))",
         item,
         student,

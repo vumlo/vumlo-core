@@ -1715,6 +1715,20 @@ async fn rebuild_item_completions_recomputes_and_cleans_unmet_rows_without_event
         let course = course(pool).await;
         let title = |s| ContentTitle::parse(s).unwrap();
         let student_id = student(&course.pool).await;
+        let outsider_id = auth::create_user_unaudited_for_tests(
+            &mut course.pool.acquire().await.unwrap(),
+            NewUser {
+                email: Email::parse("outsider-rebuild@x.edu").unwrap(),
+                name: PersonName::name("Out").unwrap(),
+                surname: PersonName::surname("Rebuild").unwrap(),
+                role: Role::Student,
+            },
+            auth::hash_password("irrelevant").await.unwrap(),
+        )
+        .await
+        .unwrap()
+        .id;
+
         let mut tx = course.pool.begin().await.unwrap();
         let course_id = sqlx::query_scalar!(
             r#"SELECT course_id FROM content.modules WHERE id = $1"#,
@@ -1723,13 +1737,36 @@ async fn rebuild_item_completions_recomputes_and_cleans_unmet_rows_without_event
         .fetch_one(&mut *tx)
         .await
         .unwrap();
+        teaching::put_member(
+            &mut tx,
+            &course.owner,
+            course_id,
+            student_id,
+            CourseRole::Student,
+        )
+        .await
+        .unwrap();
+        teaching::publish_course(&mut tx, &course.owner, course_id)
+            .await
+            .unwrap();
 
-        let marked = create_item(
+        let visible_marked = create_item(
             &mut tx,
             &course.owner,
             rules(),
             course.module,
-            title("Marked"),
+            title("VisibleMarked"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let future_marked = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("FutureMarked"),
             None,
             None,
         )
@@ -1753,11 +1790,86 @@ async fn rebuild_item_completions_recomputes_and_cleans_unmet_rows_without_event
         )
         .await
         .unwrap();
+        publish_module(&mut tx, &course.owner, course.module, true)
+            .await
+            .unwrap();
 
+        let future = Utc::now() + chrono::Duration::days(1);
+        let update = begin_update_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            future_marked.id,
+            ItemPatch {
+                publish_at: Some(Some(future)),
+                ..ItemPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        finish_update_item(
+            &mut tx,
+            &course.owner,
+            update,
+            AssignmentFacts::default(),
+            &FileVerdict::default(),
+        )
+        .await
+        .unwrap();
+
+        // Draft item created after publish_module stays a draft.
+        let draft_marked = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("DraftMarked"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let draft_already_announced = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("DraftAnnounced"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        for item_id in [visible_marked.id, future_marked.id, draft_marked.id] {
+            sqlx::query!(
+                "INSERT INTO content.facts (item_id, student_id, marked_at) VALUES ($1, $2, now())",
+                item_id,
+                student_id
+            )
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
         sqlx::query!(
             "INSERT INTO content.facts (item_id, student_id, marked_at) VALUES ($1, $2, now())",
-            marked.id,
-            student_id
+            visible_marked.id,
+            outsider_id
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let kept_announced = chrono::DateTime::from_timestamp(
+            (Utc::now() - chrono::Duration::hours(3)).timestamp(),
+            0,
+        )
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, marked_at, completed_announced_at)
+             VALUES ($1, $2, now(), $3)",
+            draft_already_announced.id,
+            student_id,
+            kept_announced
         )
         .execute(&mut *tx)
         .await
@@ -1785,17 +1897,56 @@ async fn rebuild_item_completions_recomputes_and_cleans_unmet_rows_without_event
             .unwrap();
         tx.commit().await.unwrap();
 
-        let marked_row = sqlx::query!(
+        // Active student + visible published item: completed_at and completed_announced_at stamped.
+        let visible_row = sqlx::query!(
             "SELECT completed_at, completed_announced_at FROM content.facts
              WHERE item_id = $1 AND student_id = $2",
-            marked.id,
+            visible_marked.id,
             student_id
         )
         .fetch_one(&course.pool)
         .await
         .unwrap();
-        assert!(marked_row.completed_at.is_some());
-        assert_eq!(marked_row.completed_announced_at, marked_row.completed_at);
+        assert!(visible_row.completed_at.is_some());
+        assert_eq!(visible_row.completed_announced_at, visible_row.completed_at);
+
+        // Draft, future, and non-student rows: completed_at set, completed_announced_at left NULL.
+        for (item_id, user_id, label) in [
+            (draft_marked.id, student_id, "draft item"),
+            (future_marked.id, student_id, "future item"),
+            (visible_marked.id, outsider_id, "non-student"),
+        ] {
+            let row = sqlx::query!(
+                "SELECT completed_at, completed_announced_at FROM content.facts
+                 WHERE item_id = $1 AND student_id = $2",
+                item_id,
+                user_id
+            )
+            .fetch_one(&course.pool)
+            .await
+            .unwrap();
+            assert!(
+                row.completed_at.is_some(),
+                "{label} should set completed_at"
+            );
+            assert!(
+                row.completed_announced_at.is_none(),
+                "{label} must not prematurely set completed_announced_at"
+            );
+        }
+
+        // Already-set completed_announced_at on a now-draft item is preserved.
+        let preserved = sqlx::query!(
+            "SELECT completed_at, completed_announced_at FROM content.facts
+             WHERE item_id = $1 AND student_id = $2",
+            draft_already_announced.id,
+            student_id
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert!(preserved.completed_at.is_some());
+        assert_eq!(preserved.completed_announced_at, Some(kept_announced));
 
         assert!(
             fact(&course.pool, none_empty.id, student_id)

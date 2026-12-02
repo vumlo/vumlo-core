@@ -2326,8 +2326,8 @@ pub async fn evaluate_item_completion(
 }
 
 /// Recomputes `completed_at` for every fact row in `scope` and silently stamps
-/// `completed_announced_at = COALESCE(completed_announced_at, completed_at)` without emitting
-/// events (ADR-0099).
+/// `completed_announced_at` only for active students on visible items in regular published courses
+/// without emitting events (ADR-0099).
 pub async fn rebuild_item_completions(
     conn: &mut PgConnection,
     scope: &FactScope,

@@ -1300,7 +1300,9 @@ async fn draft_or_future_item_grade_does_not_emit_activity_completed() {
 async fn rebuild_facts_restores_completed_at_without_emitting_events() {
     db_test(async |pool| {
         let w = world(pool).await;
+        let future = Utc::now() + Duration::days(1);
         let lec = w.lecture().await;
+        let scheduled_after_complete = w.lecture().await;
         let text_task = w.task().await;
         let passing = w
             .create_assignment_with_policy(
@@ -1320,16 +1322,52 @@ async fn rebuild_facts_restores_completed_at_without_emitting_events() {
                 None,
             )
             .await;
+        let draft_task = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "graded"}),
+                false,
+                None,
+            )
+            .await;
+        let future_task = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "graded"}),
+                true,
+                Some(future),
+            )
+            .await;
 
         w.mark(lec).await;
+        w.mark(scheduled_after_complete).await;
+        let (_, _, previously_announced, _) =
+            w.completion_state(scheduled_after_complete).await.unwrap();
+        let previously_announced =
+            previously_announced.expect("visible mark set completed_announced_at");
+        // Move publish_at to the future after completion was already announced.
+        w.go(
+            &w.teacher,
+            "PATCH",
+            &format!("/items/{scheduled_after_complete}"),
+            Some(json!({"publish_at": future.to_rfc3339()})),
+            200,
+        )
+        .await;
+
         w.submit(text_task).await;
         w.grade(passing, Some("9")).await;
         w.grade(failing, Some("6")).await;
-        assert_eq!(w.outbox_count("activity.completed").await, 3);
+        w.grade(draft_task, Some("9")).await;
+        w.grade(future_task, Some("9")).await;
+        assert_eq!(w.outbox_count("activity.completed").await, 4);
 
-        // Simulate missing/stale completion state while keeping marked_at on the lecture.
-        sqlx::query("DELETE FROM content.facts WHERE item_id <> $1")
+        // Simulate missing/stale completion state while keeping marked_at on lectures.
+        sqlx::query("DELETE FROM content.facts WHERE item_id NOT IN ($1, $2)")
             .bind(lec)
+            .bind(scheduled_after_complete)
             .execute(&w.env.pool)
             .await
             .unwrap();
@@ -1339,6 +1377,16 @@ async fn rebuild_facts_restores_completed_at_without_emitting_events() {
              WHERE item_id = $1 AND student_id = $2",
         )
         .bind(lec)
+        .bind(w.student.id)
+        .execute(&w.env.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE content.facts
+             SET completed_at = NULL
+             WHERE item_id = $1 AND student_id = $2",
+        )
+        .bind(scheduled_after_complete)
         .bind(w.student.id)
         .execute(&w.env.pool)
         .await
@@ -1362,6 +1410,25 @@ async fn rebuild_facts_restores_completed_at_without_emitting_events() {
             );
         }
 
+        // Invisible draft/future items restore completed_at while leaving completed_announced_at NULL.
+        for (item, label) in [(draft_task, "draft"), (future_task, "future")] {
+            let (_, completed, announced, _) = w
+                .completion_state(item)
+                .await
+                .expect("invisible completed item fact restored");
+            assert!(completed.is_some(), "{label} item should have completed_at");
+            assert!(
+                announced.is_none(),
+                "{label} item must not burn completed_announced_at on rebuild"
+            );
+        }
+
+        // Pre-existing completed_announced_at on a now-future item is preserved.
+        let (_, completed, announced, _) =
+            w.completion_state(scheduled_after_complete).await.unwrap();
+        assert!(completed.is_some());
+        assert_eq!(announced, Some(previously_announced));
+
         let (_, completed, announced, score) = w
             .completion_state(failing)
             .await
@@ -1372,14 +1439,14 @@ async fn rebuild_facts_restores_completed_at_without_emitting_events() {
 
         assert_eq!(
             w.outbox_count("activity.completed").await,
-            3,
+            4,
             "rebuild_facts must not emit activity.completed"
         );
 
         // Subsequent unmark + re-mark must still not emit because completed_announced_at was stamped.
         w.unmark(lec).await;
         w.mark(lec).await;
-        assert_eq!(w.outbox_count("activity.completed").await, 3);
+        assert_eq!(w.outbox_count("activity.completed").await, 4);
     })
     .await;
 }
