@@ -771,9 +771,9 @@ pub fn item_patch(request: UpdateItemRequest) -> Result<ItemPatch, ApiError> {
     })
 }
 
-/// A student marks a text or file item done (ADR-0092). Marking it again changes nothing. An
-/// assignment is done by being submitted or graded and takes no mark (409), and neither does an
-/// item that a rule still keeps closed (409).
+/// A student marks an item whose `completion_policy` is `marked` done (ADR-0092, ADR-0099).
+/// Marking it again changes nothing. An item with another completion policy takes no mark (409),
+/// and neither does an item that a rule still keeps closed (409).
 #[utoipa::path(
     put,
     path = "/items/{id}/completion",
@@ -788,7 +788,7 @@ pub fn item_patch(request: UpdateItemRequest) -> Result<ItemPatch, ApiError> {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such item, or not visible to the caller",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "An assignment, a locked item, or an archived course",
+        (status = 409, description = "The item's completion policy is not `marked`, the item is locked, or the course is archived",
             body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
@@ -803,7 +803,8 @@ async fn mark_done(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A student takes their mark off an item (ADR-0092). With no mark it does nothing.
+/// A student takes their mark off an item whose `completion_policy` is `marked` (ADR-0092,
+/// ADR-0099). With no mark it does nothing. An item with another completion policy returns `409`.
 #[utoipa::path(
     delete,
     path = "/items/{id}/completion",
@@ -818,7 +819,7 @@ async fn mark_done(
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such item, or not visible to the caller",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "The course is archived", body = ProblemDetails,
+        (status = 409, description = "The item's completion policy is not `marked`, or the course is archived", body = ProblemDetails,
             content_type = "application/problem+json"),
     )
 )]

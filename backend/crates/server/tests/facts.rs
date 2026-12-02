@@ -1450,3 +1450,92 @@ async fn rebuild_facts_restores_completed_at_without_emitting_events() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn delete_completion_enforces_marked_policy_with_409() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let marked_assign = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "marked"}),
+                true,
+                None,
+            )
+            .await;
+        let none_lec = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/modules/{}/items", w.module),
+                    Some(json!({
+                        "title": "OptionalRead",
+                        "body": essay("optional"),
+                        "completion_policy": {"kind": "none"},
+                    })),
+                    201,
+                )
+                .await,
+        );
+        w.go(
+            &w.teacher,
+            "POST",
+            &format!("/items/{none_lec}/publish"),
+            None,
+            200,
+        )
+        .await;
+        let submitted_assign = w.task().await;
+        let graded_assign = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "graded"}),
+                true,
+                None,
+            )
+            .await;
+        let score_assign = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "score_at_least", "points": "5"}),
+                true,
+                None,
+            )
+            .await;
+
+        w.mark(marked_assign).await;
+        assert!(w.is_done(marked_assign).await);
+        w.unmark(marked_assign).await;
+        assert!(!w.is_done(marked_assign).await);
+
+        w.submit(submitted_assign).await;
+        w.grade(graded_assign, Some("8")).await;
+        w.grade(score_assign, Some("6")).await;
+
+        for item in [none_lec, submitted_assign, graded_assign, score_assign] {
+            let resp = w
+                .env
+                .call(
+                    "DELETE",
+                    &w.student.token,
+                    &format!("/items/{item}/completion"),
+                    None,
+                )
+                .await;
+            assert_eq!(
+                resp.problem(409).detail.as_deref(),
+                Some("this item is not completed by marking done")
+            );
+        }
+
+        assert!(!w.is_done(none_lec).await);
+        assert!(w.is_done(submitted_assign).await);
+        assert!(w.is_done(graded_assign).await);
+        assert!(w.is_done(score_assign).await);
+    })
+    .await;
+}

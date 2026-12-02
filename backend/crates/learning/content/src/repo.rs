@@ -606,7 +606,7 @@ pub async fn update_item(
            SET title = COALESCE($2::text, title),
                body = COALESCE($3::jsonb, body),
                publish_at = CASE WHEN $4 THEN $5::timestamptz ELSE publish_at END,
-               completion_policy = CASE WHEN $6 THEN COALESCE($7::text, completion_policy) ELSE completion_policy END,
+               completion_policy = CASE WHEN $6 THEN $7::text ELSE completion_policy END,
                completion_min_score = CASE WHEN $6 THEN $8::numeric ELSE completion_min_score END,
                updated_at = now()
            WHERE id = $1

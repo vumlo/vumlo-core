@@ -2328,6 +2328,8 @@ pub async fn evaluate_item_completion(
 /// Recomputes `completed_at` for every fact row in `scope` and silently stamps
 /// `completed_announced_at` only for active students on visible items in regular published courses
 /// without emitting events (ADR-0099).
+///
+/// Callers that mutate `content.facts` for this scope acquire [`lock_facts`] first.
 pub async fn rebuild_item_completions(
     conn: &mut PgConnection,
     scope: &FactScope,
@@ -2371,15 +2373,19 @@ pub async fn mark_done(
     Ok(())
 }
 
-/// The student takes their mark off an item. With no mark it does nothing. A locked item can lose
-/// its mark: the rule changed after the student marked it.
+/// The student takes their mark off an item whose stored `completion_policy` is `marked`
+/// (ADR-0092, ADR-0099). With no mark it does nothing. A locked item can lose its mark: the rule
+/// changed after the student marked it.
 pub async fn unmark_done(
     conn: &mut PgConnection,
     actor: &Actor,
     id: Uuid,
 ) -> Result<(), ContentError> {
-    let (_, access) = open_item(conn, actor, id).await?;
+    let (row, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
+    if row.item.completion_policy != CompletionPolicy::Marked {
+        return Err(ContentError::CompletesItself);
+    }
     repo::lock_facts(
         conn,
         &FactScope::Pair {
@@ -2388,6 +2394,12 @@ pub async fn unmark_done(
         },
     )
     .await?;
+    let policy = repo::item_completion_policy(conn, id)
+        .await?
+        .ok_or(ContentError::ItemNotFound)?;
+    if policy != CompletionPolicy::Marked {
+        return Err(ContentError::CompletesItself);
+    }
     repo::unmark_done(conn, id, actor.user_id()).await?;
     evaluate_item_completion(conn, id, actor.user_id()).await?;
     Ok(())

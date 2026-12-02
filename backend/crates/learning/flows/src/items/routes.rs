@@ -83,6 +83,9 @@ async fn delete_module(
 /// `max_points` is a decimal string such as `"20"` or `"7.5"`; a JSON number is rejected. The
 /// grading scale limits the points (ADR-0022): at most 12 per assignment on `twelve`, at most
 /// 100 in total over the regular (not bonus) assignments of the course on `hundred`.
+///
+/// `completion_policy` defaults to the activity type's default when omitted and must be supported
+/// by the type; `score_at_least` requires `0 < points <= max_points` (ADR-0099).
 #[utoipa::path(
     post,
     path = "/modules/{id}/items",
@@ -98,9 +101,9 @@ async fn delete_module(
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such module, or not visible to the caller",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "A concurrent change took the position; retry",
+        (status = 409, description = "A concurrent change took the position, or the course is archived; retry",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid title, a body that is not a JSON object (or, for a `file` item, not `{file_id?, description?}` with a usable `file_id`), a missing or unexpected `assignment` object, an unknown type or config field, invalid points, or points the grading scale does not allow",
+        (status = 422, description = "Invalid title, a body that is not a JSON object (or, for a `file` item, not `{file_id?, description?}` with a usable `file_id`), a missing or unexpected `assignment` object, an unknown type or config field, invalid points, points the grading scale does not allow, or an invalid `completion_policy`",
             body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
@@ -149,14 +152,19 @@ async fn get_item(
     Ok(Json(api_item(item)))
 }
 
-/// Changes an item's title, body and/or `publish_at` (`null` clears it). A `body` replaces the
-/// whole body. The title and body of a published item are a working copy: students keep reading the
-/// published one until `POST /items/{id}/revision/publish` (ADR-0049). An assignment's `config`,
-/// points and deadline settings apply at once.
+/// Changes an item's title, body, `publish_at` (`null` clears it), `completion_policy` and/or
+/// `access_rule`. A `body` replaces the whole body. The title and body of a published item are a
+/// working copy: students keep reading the published one until `POST /items/{id}/revision/publish`
+/// (ADR-0049). An assignment's `config`, points and deadline settings apply at once.
 ///
 /// For an assignment `config`, `max_points` and `is_bonus` may change too; the grading scale
 /// limits apply when `max_points` is raised or a bonus assignment becomes regular. `class_on` is
 /// for `no_submission` assignments. They are rejected for a `text` item. `type` and `kind` cannot change: sending them has no effect.
+///
+/// `completion_policy` must be supported by the activity type (with `score_at_least` threshold
+/// `0 < points <= max_points`), cannot be set to `none` while an `access_rule` in the course
+/// depends on this item's completion (`409`), and `max_points` cannot be lowered below an existing
+/// `score_at_least` threshold without updating the policy (`422`).
 #[utoipa::path(
     patch,
     path = "/items/{id}",
@@ -172,7 +180,9 @@ async fn get_item(
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such item, or not visible to the caller",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid title or timestamp, a body that is not a JSON object, assignment fields on a `text` item, an unknown config field, invalid points, or points the grading scale does not allow",
+        (status = 409, description = "Setting `completion_policy` to `none` while an access rule depends on this item's completion, lowering `max_points` below given scores, changing frozen assignment structure after submissions, or an archived course",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid title or timestamp, a body that is not a JSON object, assignment fields on a `text` item, an unknown config field, invalid points, points the grading scale does not allow, or an invalid `completion_policy` or `access_rule`",
             body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]

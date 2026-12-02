@@ -1266,6 +1266,144 @@ async fn mark_done_allowed_on_assignment_with_marked_policy_and_refused_on_lectu
 }
 
 #[tokio::test]
+async fn unmark_done_enforces_marked_policy_and_allows_marked_assignments() {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let student_id = student(&course.pool).await;
+        let student_actor = Actor::for_tests(student_id, Role::Student, Uuid::now_v7());
+
+        let mut tx = course.pool.begin().await.unwrap();
+        let course_id = sqlx::query_scalar!(
+            r#"SELECT course_id FROM content.modules WHERE id = $1"#,
+            course.module
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        teaching::put_member(
+            &mut tx,
+            &course.owner,
+            course_id,
+            student_id,
+            CourseRole::Student,
+        )
+        .await
+        .unwrap();
+        teaching::publish_course(&mut tx, &course.owner, course_id)
+            .await
+            .unwrap();
+
+        let marked_assign = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("MarkedAssign"), None, no_sub("10"))
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::Marked, None))),
+        )
+        .await
+        .unwrap();
+        let none_lec = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("NoneLec"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+        let submitted_assign = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("SubmittedAssign"),
+            None,
+            Some(text("10", false)),
+        )
+        .await
+        .unwrap();
+        let graded_assign = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("GradedAssign"), None, no_sub("10"))
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::Graded, None))),
+        )
+        .await
+        .unwrap();
+        let score_assign = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("ScoreAssign"), None, no_sub("10"))
+                .with_completion_policy(Some(policy_input(
+                    CompletionPolicyKind::ScoreAtLeast,
+                    Some("5"),
+                ))),
+        )
+        .await
+        .unwrap();
+
+        publish_module(&mut tx, &course.owner, course.module, true)
+            .await
+            .unwrap();
+
+        replace_source_facts(
+            &mut tx,
+            &FactScope::Pair {
+                item_id: submitted_assign.id,
+                student_id,
+            },
+            &[source(submitted_assign.id, student_id, true, None)],
+        )
+        .await
+        .unwrap();
+        evaluate_item_completion(&mut tx, submitted_assign.id, student_id)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = course.pool.begin().await.unwrap();
+        mark_done(&mut tx, &student_actor, marked_assign.id)
+            .await
+            .unwrap();
+        unmark_done(&mut tx, &student_actor, marked_assign.id)
+            .await
+            .unwrap();
+        // Idempotent when the item has `marked` policy and no mark.
+        unmark_done(&mut tx, &student_actor, marked_assign.id)
+            .await
+            .unwrap();
+        let facts = repo::facts(&mut tx, course_id, student_id).await.unwrap();
+        assert!(!facts.done_items.contains(&marked_assign.id));
+
+        for item_id in [
+            none_lec.id,
+            submitted_assign.id,
+            graded_assign.id,
+            score_assign.id,
+        ] {
+            let err = unmark_done(&mut tx, &student_actor, item_id)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, ContentError::CompletesItself), "{err:?}");
+            assert_eq!(
+                ApiError::from(err).into_response().status(),
+                StatusCode::CONFLICT
+            );
+        }
+        tx.commit().await.unwrap();
+
+        let (submitted, _, _) = fact(&course.pool, submitted_assign.id, student_id)
+            .await
+            .unwrap();
+        assert!(submitted.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn copy_course_content_copies_completion_policy_and_min_score() {
     db_test(async |pool| {
         let course = course(pool).await;
@@ -1637,6 +1775,17 @@ async fn evaluate_item_completion_requires_active_student_and_handles_missing_or
                 newly_announced: false,
             }
         );
+        let outsider_fact = sqlx::query!(
+            "SELECT completed_at, completed_announced_at FROM content.facts
+             WHERE item_id = $1 AND student_id = $2",
+            lec.id,
+            outsider_id
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert!(outsider_fact.completed_at.is_some());
+        assert!(outsider_fact.completed_announced_at.is_none());
 
         // Active student announces once, then subsequent evaluation does not re-announce.
         repo::mark_done(&mut tx, lec.id, active_student)
@@ -1705,6 +1854,209 @@ async fn evaluate_item_completion_requires_active_student_and_handles_missing_or
         .await
         .unwrap();
         assert_eq!(events, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn evaluate_item_completion_preserves_completed_at_when_hidden_item_becomes_visible() {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let active_student = student(&course.pool).await;
+
+        let mut tx = course.pool.begin().await.unwrap();
+        let course_id = sqlx::query_scalar!(
+            r#"SELECT course_id FROM content.modules WHERE id = $1"#,
+            course.module
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        teaching::put_member(
+            &mut tx,
+            &course.owner,
+            course_id,
+            active_student,
+            CourseRole::Student,
+        )
+        .await
+        .unwrap();
+        teaching::publish_course(&mut tx, &course.owner, course_id)
+            .await
+            .unwrap();
+
+        let future_item = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::assignment(title("FutureGraded"), None, no_sub("10"))
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::Graded, None))),
+        )
+        .await
+        .unwrap();
+        publish_module(&mut tx, &course.owner, course.module, true)
+            .await
+            .unwrap();
+        let future = Utc::now() + chrono::Duration::days(1);
+        course
+            .patch(
+                &mut tx,
+                future_item.id,
+                ItemPatch {
+                    publish_at: Some(Some(future)),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        // Created after publish_module, so it starts as a draft.
+        let draft_item = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("DraftSubmitted"),
+            None,
+            Some(text("10", false)),
+        )
+        .await
+        .unwrap();
+
+        replace_source_facts(
+            &mut tx,
+            &FactScope::Pair {
+                item_id: draft_item.id,
+                student_id: active_student,
+            },
+            &[source(draft_item.id, active_student, true, None)],
+        )
+        .await
+        .unwrap();
+        replace_source_facts(
+            &mut tx,
+            &FactScope::Pair {
+                item_id: future_item.id,
+                student_id: active_student,
+            },
+            &[source(future_item.id, active_student, false, Some("9"))],
+        )
+        .await
+        .unwrap();
+
+        for item_id in [draft_item.id, future_item.id] {
+            let outcome = evaluate_item_completion(&mut tx, item_id, active_student)
+                .await
+                .unwrap();
+            assert_eq!(
+                outcome,
+                ItemCompletionOutcome {
+                    completed: true,
+                    newly_announced: false,
+                }
+            );
+        }
+        tx.commit().await.unwrap();
+
+        let original_draft_at = chrono::DateTime::from_timestamp(
+            (Utc::now() - chrono::Duration::hours(2)).timestamp(),
+            0,
+        )
+        .unwrap();
+        let original_future_at = chrono::DateTime::from_timestamp(
+            (Utc::now() - chrono::Duration::hours(3)).timestamp(),
+            0,
+        )
+        .unwrap();
+        for (item_id, completed_at) in [
+            (draft_item.id, original_draft_at),
+            (future_item.id, original_future_at),
+        ] {
+            sqlx::query!(
+                "UPDATE content.facts SET completed_at = $3
+                 WHERE item_id = $1 AND student_id = $2",
+                item_id,
+                active_student,
+                completed_at
+            )
+            .execute(&course.pool)
+            .await
+            .unwrap();
+        }
+        let events_before = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM events.outbox WHERE type = 'activity.completed'"#
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert_eq!(events_before, 0);
+
+        let mut tx = course.pool.begin().await.unwrap();
+        publish_item(&mut tx, &course.owner, draft_item.id)
+            .await
+            .unwrap();
+        course
+            .patch(
+                &mut tx,
+                future_item.id,
+                ItemPatch {
+                    publish_at: Some(None),
+                    ..ItemPatch::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        for item_id in [draft_item.id, future_item.id] {
+            let first = evaluate_item_completion(&mut tx, item_id, active_student)
+                .await
+                .unwrap();
+            assert_eq!(
+                first,
+                ItemCompletionOutcome {
+                    completed: true,
+                    newly_announced: true,
+                }
+            );
+            let second = evaluate_item_completion(&mut tx, item_id, active_student)
+                .await
+                .unwrap();
+            assert_eq!(
+                second,
+                ItemCompletionOutcome {
+                    completed: true,
+                    newly_announced: false,
+                }
+            );
+        }
+        tx.commit().await.unwrap();
+
+        for (item_id, expected_completed_at) in [
+            (draft_item.id, original_draft_at),
+            (future_item.id, original_future_at),
+        ] {
+            let row = sqlx::query!(
+                "SELECT completed_at, completed_announced_at FROM content.facts
+                 WHERE item_id = $1 AND student_id = $2",
+                item_id,
+                active_student
+            )
+            .fetch_one(&course.pool)
+            .await
+            .unwrap();
+            assert_eq!(row.completed_at, Some(expected_completed_at));
+            assert!(row.completed_announced_at.is_some());
+            assert!(row.completed_announced_at > Some(expected_completed_at));
+        }
+
+        let events_after = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM events.outbox WHERE type = 'activity.completed'"#
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert_eq!(events_after, 2);
     })
     .await;
 }

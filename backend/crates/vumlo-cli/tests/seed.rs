@@ -262,6 +262,11 @@ async fn the_demo_data_works_through_the_real_server() {
         )
         .await;
         assert_eq!(status, 200, "{item}");
+        assert_eq!(
+            item["completion_policy"],
+            json!({"kind": "submitted"}),
+            "{item}"
+        );
         let text = item.to_string();
         assert!(text.contains("single_choice"), "{text}");
         assert!(
@@ -269,6 +274,26 @@ async fn the_demo_data_works_through_the_real_server() {
             "{text}"
         );
         assert!(!text.contains("explanation"), "{text}");
+
+        // The demo quiz stores `submitted` and pre-graded students start completed & announced.
+        let quiz_policy: String =
+            sqlx::query_scalar("SELECT completion_policy FROM content.items WHERE id = $1")
+                .bind(quiz)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(quiz_policy, "submitted");
+        let completed_facts: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM content.facts
+             WHERE item_id = $1
+               AND completed_at IS NOT NULL
+               AND completed_announced_at IS NOT NULL",
+        )
+        .bind(quiz)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(completed_facts, 3);
 
         // Her published grade is there.
         let (status, grades) = call(
