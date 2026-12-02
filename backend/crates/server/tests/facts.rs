@@ -6,12 +6,12 @@ mod common;
 
 use ::common::Role;
 use chrono::{DateTime, Duration, Utc};
-use common::{Account, Env, db_test, essay, id_of, spawn_app, test_settings};
+use common::{Account, Env, bare_db_test, db_test, essay, id_of, spawn_app, test_settings};
 use content::{FactScope, SourceFact, replace_source_facts};
 use learning::schedule::tick;
 use serde_json::{Value, json};
 use server::app::AppState;
-use sqlx::PgPool;
+use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
 struct World {
@@ -560,6 +560,331 @@ async fn a_source_fact_of_an_item_that_is_gone_is_skipped() {
             .unwrap();
 
         assert!(w.snapshot().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn migration_59_backfills_policies_completion_and_fact_list() {
+    bare_db_test(async |pool| {
+        db::MIGRATOR.run_to(58, &pool).await.unwrap();
+
+        let teacher = Uuid::now_v7();
+        let student = Uuid::now_v7();
+        for (id, email, role) in [
+            (teacher, "t59@x.edu", "teacher"),
+            (student, "s59@x.edu", "student"),
+        ] {
+            sqlx::query(
+                "INSERT INTO auth.users (id, email, name, surname, role)
+                 VALUES ($1, $2, 'Test', 'User', $3)",
+            )
+            .bind(id)
+            .bind(email)
+            .bind(role)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let pub_course = Uuid::now_v7();
+        let archived_course = Uuid::now_v7();
+        let draft_course = Uuid::now_v7();
+        let template_course = Uuid::now_v7();
+        for (id, kind, status) in [
+            (pub_course, "regular", "published"),
+            (archived_course, "regular", "archived"),
+            (draft_course, "regular", "draft"),
+            (template_course, "template", "published"),
+        ] {
+            sqlx::query(
+                "INSERT INTO teaching.courses (id, kind, title, status, owner_id, created_by)
+                 VALUES ($1, $2, 'Course', $3, $4, $4)",
+            )
+            .bind(id)
+            .bind(kind)
+            .bind(status)
+            .bind(teacher)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let pub_mod = Uuid::now_v7();
+        let sub_mod_pub = Uuid::now_v7();
+        let draft_parent_mod = Uuid::now_v7();
+        let sub_mod_under_draft = Uuid::now_v7();
+        let future_mod = Uuid::now_v7();
+        let archived_mod = Uuid::now_v7();
+        let draft_course_mod = Uuid::now_v7();
+        let template_mod = Uuid::now_v7();
+
+        let future = Utc::now() + Duration::days(1);
+        for (id, course_id, parent_id, pos, status, publish_at) in [
+            (pub_mod, pub_course, None, 1, "published", None),
+            (sub_mod_pub, pub_course, Some(pub_mod), 1, "published", None),
+            (draft_parent_mod, pub_course, None, 2, "draft", None),
+            (
+                sub_mod_under_draft,
+                pub_course,
+                Some(draft_parent_mod),
+                1,
+                "published",
+                None,
+            ),
+            (future_mod, pub_course, None, 3, "published", Some(future)),
+            (archived_mod, archived_course, None, 1, "published", None),
+            (draft_course_mod, draft_course, None, 1, "published", None),
+            (template_mod, template_course, None, 1, "published", None),
+        ] {
+            sqlx::query(
+                "INSERT INTO content.modules (id, course_id, parent_id, position, title, status, publish_at)
+                 VALUES ($1, $2, $3, $4, 'Mod', $5, $6)",
+            )
+            .bind(id)
+            .bind(course_id)
+            .bind(parent_id)
+            .bind(pos)
+            .bind(status)
+            .bind(publish_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let insert_item = |module_id: Uuid,
+                           course_id: Uuid,
+                           pos: i32,
+                           kind: &'static str,
+                           item_type: &'static str,
+                           status: &'static str,
+                           publish_at: Option<DateTime<Utc>>| {
+            let pool = pool.clone();
+            async move {
+                let id = Uuid::now_v7();
+                let body = json!({"v": 1});
+                sqlx::query(
+                    "INSERT INTO content.items
+                         (id, module_id, course_id, position, kind, type, title, body, status, publish_at,
+                          published_title, published_body, last_published_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, 'Item', $7, $8, $9,
+                             CASE WHEN $8 = 'published' THEN 'Item' END,
+                             CASE WHEN $8 = 'published' THEN $7 END,
+                             CASE WHEN $8 = 'published' THEN now() END)",
+                )
+                .bind(id)
+                .bind(module_id)
+                .bind(course_id)
+                .bind(pos)
+                .bind(kind)
+                .bind(item_type)
+                .bind(&body)
+                .bind(status)
+                .bind(publish_at)
+                .execute(&pool)
+                .await
+                .unwrap();
+                if kind == "assignment" {
+                    sqlx::query(
+                        "INSERT INTO content.assignments (item_id, max_points) VALUES ($1, 10)",
+                    )
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+                id
+            }
+        };
+
+        let res_marked = insert_item(pub_mod, pub_course, 1, "resource", "lecture", "published", None).await;
+        let no_sub_graded = insert_item(pub_mod, pub_course, 2, "assignment", "no_submission", "published", None).await;
+        let no_sub_unmet = insert_item(pub_mod, pub_course, 3, "assignment", "no_submission", "published", None).await;
+        let text_submitted = insert_item(sub_mod_pub, pub_course, 1, "assignment", "text", "published", None).await;
+        let text_future_item = insert_item(pub_mod, pub_course, 4, "assignment", "text", "published", Some(future)).await;
+        let text_under_draft_parent = insert_item(sub_mod_under_draft, pub_course, 1, "assignment", "text", "published", None).await;
+        let text_in_future_mod = insert_item(future_mod, pub_course, 1, "assignment", "text", "published", None).await;
+        let res_archived = insert_item(archived_mod, archived_course, 1, "resource", "shared_file", "published", None).await;
+        let res_draft_course = insert_item(draft_course_mod, draft_course, 1, "resource", "lecture", "published", None).await;
+        let res_template = insert_item(template_mod, template_course, 1, "resource", "lecture", "published", None).await;
+        let res_draft_item = insert_item(pub_mod, pub_course, 5, "resource", "lecture", "draft", None).await;
+
+        let t1 = Utc::now() - Duration::hours(2);
+        let t2 = Utc::now() - Duration::hours(1);
+        for (item_id, submitted_at, score, marked_at) in [
+            (res_marked, None, None, Some(t1)),
+            (no_sub_graded, None, Some("8.00"), None),
+            (no_sub_unmet, Some(t2), None, None),
+            (text_submitted, Some(t2), None, None),
+            (text_future_item, Some(t2), None, None),
+            (text_under_draft_parent, Some(t2), None, None),
+            (text_in_future_mod, Some(t2), None, None),
+            (res_archived, None, None, Some(t1)),
+            (res_draft_course, None, None, Some(t1)),
+            (res_template, None, None, Some(t1)),
+            (res_draft_item, None, None, Some(t1)),
+        ] {
+            sqlx::query(
+                "INSERT INTO content.facts (item_id, student_id, submitted_at, published_score, marked_at)
+                 VALUES ($1, $2, $3, $4::text::numeric, $5)",
+            )
+            .bind(item_id)
+            .bind(student)
+            .bind(submitted_at)
+            .bind(score)
+            .bind(marked_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        // Apply migration 0059+.
+        db::MIGRATOR.run(&pool).await.unwrap();
+        db::ensure_migrated(&pool).await.unwrap();
+
+        // Check item policies in content.item_list.
+        for (item_id, expected_policy) in [
+            (res_marked, "marked"),
+            (no_sub_graded, "graded"),
+            (no_sub_unmet, "graded"),
+            (text_submitted, "submitted"),
+        ] {
+            let row = sqlx::query(
+                "SELECT completion_policy, completion_min_score::text AS min_score
+                 FROM content.item_list WHERE id = $1",
+            )
+            .bind(item_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(row.get::<String, _>("completion_policy"), expected_policy);
+            assert_eq!(row.get::<Option<String>, _>("min_score"), None);
+        }
+
+        // Check facts backfill.
+        let check_fact = |item_id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                let row = sqlx::query(
+                    "SELECT completed_at, completed_announced_at
+                     FROM content.facts WHERE item_id = $1 AND student_id = $2",
+                )
+                .bind(item_id)
+                .bind(student)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                (
+                    row.get::<Option<DateTime<Utc>>, _>("completed_at"),
+                    row.get::<Option<DateTime<Utc>>, _>("completed_announced_at"),
+                )
+            }
+        };
+
+        let (c, a) = check_fact(res_marked).await;
+        assert!(c.is_some() && a == c, "visible marked item announced");
+        let (c, a) = check_fact(no_sub_graded).await;
+        assert!(c.is_some() && a == c, "visible graded no_submission announced");
+        assert_eq!(check_fact(no_sub_unmet).await, (None, None), "ungraded no_submission is not completed");
+        let (c, a) = check_fact(text_submitted).await;
+        assert!(c.is_some() && a == c, "visible submitted item in published submodule announced");
+        let (c, a) = check_fact(text_future_item).await;
+        assert!(c.is_some() && a.is_none(), "future item completed but not announced");
+        let (c, a) = check_fact(text_under_draft_parent).await;
+        assert!(c.is_some() && a.is_none(), "item under draft parent module not announced");
+        let (c, a) = check_fact(text_in_future_mod).await;
+        assert!(c.is_some() && a.is_none(), "item in future module not announced");
+        let (c, a) = check_fact(res_archived).await;
+        assert!(c.is_some() && a == c, "archived regular course is announced");
+        let (c, a) = check_fact(res_draft_course).await;
+        assert!(c.is_some() && a.is_none(), "draft course not announced");
+        let (c, a) = check_fact(res_template).await;
+        assert!(c.is_some() && a.is_none(), "template course not announced");
+        let (c, a) = check_fact(res_draft_item).await;
+        assert!(c.is_some() && a.is_none(), "draft item not announced");
+
+        // Check content.fact_list columns and rows.
+        let view_cols: Vec<String> = sqlx::query_scalar(
+            "SELECT column_name FROM information_schema.columns
+             WHERE table_schema = 'content' AND table_name = 'fact_list'
+             ORDER BY ordinal_position",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            view_cols,
+            [
+                "item_id",
+                "student_id",
+                "submitted_at",
+                "published_score",
+                "marked_at",
+                "completed_at"
+            ]
+        );
+
+        // Check constraints on content.items and content.facts.
+        let bad_policy = sqlx::query(
+            "UPDATE content.items SET completion_policy = 'bogus' WHERE id = $1",
+        )
+        .bind(res_marked)
+        .execute(&pool)
+        .await;
+        assert!(bad_policy.is_err());
+
+        let missing_min = sqlx::query(
+            "UPDATE content.items SET completion_policy = 'score_at_least' WHERE id = $1",
+        )
+        .bind(no_sub_graded)
+        .execute(&pool)
+        .await;
+        assert!(missing_min.is_err());
+
+        let zero_min = sqlx::query(
+            "UPDATE content.items SET completion_policy = 'score_at_least', completion_min_score = 0 WHERE id = $1",
+        )
+        .bind(no_sub_graded)
+        .execute(&pool)
+        .await;
+        assert!(zero_min.is_err());
+
+        let unexpected_min = sqlx::query(
+            "UPDATE content.items SET completion_min_score = 5 WHERE id = $1",
+        )
+        .bind(res_marked)
+        .execute(&pool)
+        .await;
+        assert!(unexpected_min.is_err());
+
+        sqlx::query(
+            "UPDATE content.items SET completion_policy = 'score_at_least', completion_min_score = 5.50 WHERE id = $1",
+        )
+        .bind(no_sub_graded)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Check facts_check allows a row holding only completed_announced_at, and rejects an empty row.
+        let other_item = insert_item(pub_mod, pub_course, 6, "resource", "lecture", "published", None).await;
+        sqlx::query(
+            "INSERT INTO content.facts (item_id, student_id, completed_announced_at)
+             VALUES ($1, $2, now())",
+        )
+        .bind(other_item)
+        .bind(student)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let empty_fact = sqlx::query(
+            "UPDATE content.facts SET completed_announced_at = NULL WHERE item_id = $1 AND student_id = $2",
+        )
+        .bind(other_item)
+        .bind(student)
+        .execute(&pool)
+        .await;
+        assert!(empty_fact.is_err());
     })
     .await;
 }

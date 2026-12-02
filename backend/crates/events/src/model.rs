@@ -90,6 +90,12 @@ pub enum Event {
         student_id: Uuid,
         course_id: Uuid,
     },
+    /// A student first met an activity's completion policy while it was visible (ADR-0099).
+    ActivityCompleted {
+        course_id: Uuid,
+        item_id: Uuid,
+        student_id: Uuid,
+    },
 }
 
 impl Event {
@@ -109,6 +115,7 @@ impl Event {
             Self::AnnouncementPublished { .. } => "announcement.published",
             Self::GroupMembersChanged { .. } => "group.members_changed",
             Self::GradePublicationChanged { .. } => "grade.publication_changed",
+            Self::ActivityCompleted { .. } => "activity.completed",
         }
     }
 
@@ -127,7 +134,8 @@ impl Event {
             | Self::AttemptAutograded { .. }
             | Self::AnnouncementPublished { .. }
             | Self::GroupMembersChanged { .. }
-            | Self::GradePublicationChanged { .. } => 1,
+            | Self::GradePublicationChanged { .. }
+            | Self::ActivityCompleted { .. } => 1,
         }
     }
 
@@ -199,6 +207,15 @@ impl Event {
             Self::GroupMembersChanged { group_id, user_ids } => {
                 serde_json::json!({ "group_id": group_id, "user_ids": user_ids })
             }
+            Self::ActivityCompleted {
+                course_id,
+                item_id,
+                student_id,
+            } => serde_json::json!({
+                "course_id": course_id,
+                "item_id": item_id,
+                "student_id": student_id,
+            }),
         }
     }
 }
