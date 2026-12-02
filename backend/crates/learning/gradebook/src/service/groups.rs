@@ -2,7 +2,7 @@
 //! acts for a user authorizes first, takes the connection it runs on and never begins or commits
 //! a transaction, like the rest of the service.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use serde_json::json;
@@ -227,6 +227,73 @@ pub async fn my_summary(
         groups,
         outcome,
     }))
+}
+
+/// The course pass mark on the `hundred` scale, or `None` on `twelve` or when unset.
+/// Internal helper for `progress`; the caller has authorized the course.
+pub async fn course_pass_mark(
+    conn: &mut PgConnection,
+    scale: GradingScale,
+    course_id: Uuid,
+) -> Result<Option<Decimal>, GradebookError> {
+    if scale == GradingScale::Twelve {
+        return Ok(None);
+    }
+    Ok(repo::settings(conn, course_id).await?.pass_mark)
+}
+
+/// Each active student's published course total, computed with [`layout::compute`] over
+/// `gradebook.published_grades` and visible published assignments — matching [`my_summary`] 1:1
+/// and never including draft scores or unpublished assignments. Returns an empty map on the
+/// twelve-point scale, which has no course total.
+///
+/// Internal helper for `progress`; the caller has authorized the course.
+pub async fn published_totals(
+    conn: &mut PgConnection,
+    scale: GradingScale,
+    course_id: Uuid,
+) -> Result<HashMap<Uuid, Decimal>, GradebookError> {
+    if scale == GradingScale::Twelve {
+        return Ok(HashMap::new());
+    }
+    let students = repo::active_students(conn, course_id).await?;
+    if students.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let settings = repo::settings(conn, course_id).await?;
+    let group_rows = repo::groups(conn, course_id).await?;
+    let assignments = repo::visible_assignments(conn, course_id, Utc::now()).await?;
+    let scores: HashMap<(Uuid, Uuid), Decimal> = repo::published_scores(conn, course_id)
+        .await?
+        .into_iter()
+        .map(|row| ((row.student_id, row.assignment_id), row.score))
+        .collect();
+    let spots: Vec<Spot<'_>> = assignments
+        .iter()
+        .map(|row| Spot {
+            top_module: row.top_module,
+            top_module_title: &row.top_module_title,
+            group_id: row.group_id,
+        })
+        .collect();
+    let (defs, keys) = resolve(settings.layout, &group_rows, &spots);
+    let mut totals = HashMap::with_capacity(students.len());
+    for student_id in students {
+        let entries: Vec<Entry> = assignments
+            .iter()
+            .zip(&keys)
+            .map(|(row, key)| Entry {
+                assignment_id: row.assignment_id,
+                max_points: row.max_points,
+                is_bonus: row.is_bonus,
+                group: *key,
+                score: scores.get(&(student_id, row.assignment_id)).copied(),
+            })
+            .collect();
+        let outcome = layout::compute(&settings, &defs, &entries);
+        totals.insert(student_id, outcome.total);
+    }
+    Ok(totals)
 }
 
 // ---------------------------------------------------------------------------------------------
