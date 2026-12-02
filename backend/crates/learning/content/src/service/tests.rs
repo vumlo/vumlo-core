@@ -1555,3 +1555,273 @@ async fn facts_evaluates_stored_completion_policy_for_done_items() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn evaluate_item_completion_requires_active_student_and_handles_missing_or_empty_unmet_rows()
+{
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let active_student = student(&course.pool).await;
+        let outsider_id = auth::create_user_unaudited_for_tests(
+            &mut course.pool.acquire().await.unwrap(),
+            NewUser {
+                email: Email::parse("outsider-eval@x.edu").unwrap(),
+                name: PersonName::name("Out").unwrap(),
+                surname: PersonName::surname("Sider").unwrap(),
+                role: Role::Student,
+            },
+            auth::hash_password("irrelevant").await.unwrap(),
+        )
+        .await
+        .unwrap()
+        .id;
+
+        let mut tx = course.pool.begin().await.unwrap();
+        let course_id = sqlx::query_scalar!(
+            r#"SELECT course_id FROM content.modules WHERE id = $1"#,
+            course.module
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        teaching::put_member(
+            &mut tx,
+            &course.owner,
+            course_id,
+            active_student,
+            CourseRole::Student,
+        )
+        .await
+        .unwrap();
+        teaching::publish_course(&mut tx, &course.owner, course_id)
+            .await
+            .unwrap();
+
+        let lec = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("VisibleLec"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        publish_module(&mut tx, &course.owner, course.module, true)
+            .await
+            .unwrap();
+
+        // Missing item returns false/false without error.
+        let missing = evaluate_item_completion(&mut tx, Uuid::now_v7(), active_student)
+            .await
+            .unwrap();
+        assert_eq!(
+            missing,
+            ItemCompletionOutcome {
+                completed: false,
+                newly_announced: false,
+            }
+        );
+
+        // Non-enrolled user does not announce even when item is visible and marked.
+        repo::mark_done(&mut tx, lec.id, outsider_id).await.unwrap();
+        let non_member = evaluate_item_completion(&mut tx, lec.id, outsider_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            non_member,
+            ItemCompletionOutcome {
+                completed: true,
+                newly_announced: false,
+            }
+        );
+
+        // Active student announces once, then subsequent evaluation does not re-announce.
+        repo::mark_done(&mut tx, lec.id, active_student)
+            .await
+            .unwrap();
+        let first = evaluate_item_completion(&mut tx, lec.id, active_student)
+            .await
+            .unwrap();
+        assert_eq!(
+            first,
+            ItemCompletionOutcome {
+                completed: true,
+                newly_announced: true,
+            }
+        );
+        let second = evaluate_item_completion(&mut tx, lec.id, active_student)
+            .await
+            .unwrap();
+        assert_eq!(
+            second,
+            ItemCompletionOutcome {
+                completed: true,
+                newly_announced: false,
+            }
+        );
+
+        // A stale row holding only completed_at whose policy is now unmet (none) is deleted.
+        let none_lec = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("NoneItem"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, completed_at) VALUES ($1, $2, now())",
+            none_lec.id,
+            active_student
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let none_outcome = evaluate_item_completion(&mut tx, none_lec.id, active_student)
+            .await
+            .unwrap();
+        assert_eq!(
+            none_outcome,
+            ItemCompletionOutcome {
+                completed: false,
+                newly_announced: false,
+            }
+        );
+        tx.commit().await.unwrap();
+
+        assert!(
+            fact(&course.pool, none_lec.id, active_student)
+                .await
+                .is_none()
+        );
+        let events = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM events.outbox WHERE type = 'activity.completed'"#
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert_eq!(events, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rebuild_item_completions_recomputes_and_cleans_unmet_rows_without_events() {
+    db_test(async |pool| {
+        let course = course(pool).await;
+        let title = |s| ContentTitle::parse(s).unwrap();
+        let student_id = student(&course.pool).await;
+        let mut tx = course.pool.begin().await.unwrap();
+        let course_id = sqlx::query_scalar!(
+            r#"SELECT course_id FROM content.modules WHERE id = $1"#,
+            course.module
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+        let marked = create_item(
+            &mut tx,
+            &course.owner,
+            rules(),
+            course.module,
+            title("Marked"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let none_empty = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("NoneEmpty"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+        let none_announced = create_with_policy(
+            &mut tx,
+            &course.owner,
+            course.module,
+            NewItemInput::resource(title("NoneAnnounced"), lecture(), None)
+                .with_completion_policy(Some(policy_input(CompletionPolicyKind::None, None))),
+        )
+        .await
+        .unwrap();
+
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, marked_at) VALUES ($1, $2, now())",
+            marked.id,
+            student_id
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, completed_at) VALUES ($1, $2, now())",
+            none_empty.id,
+            student_id
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO content.facts (item_id, student_id, completed_at, completed_announced_at)
+             VALUES ($1, $2, now(), now())",
+            none_announced.id,
+            student_id
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+        rebuild_item_completions(&mut tx, &FactScope::Course(course_id))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let marked_row = sqlx::query!(
+            "SELECT completed_at, completed_announced_at FROM content.facts
+             WHERE item_id = $1 AND student_id = $2",
+            marked.id,
+            student_id
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert!(marked_row.completed_at.is_some());
+        assert_eq!(marked_row.completed_announced_at, marked_row.completed_at);
+
+        assert!(
+            fact(&course.pool, none_empty.id, student_id)
+                .await
+                .is_none()
+        );
+
+        let kept_row = sqlx::query!(
+            "SELECT completed_at, completed_announced_at FROM content.facts
+             WHERE item_id = $1 AND student_id = $2",
+            none_announced.id,
+            student_id
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert!(kept_row.completed_at.is_none());
+        assert!(kept_row.completed_announced_at.is_some());
+
+        let events = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM events.outbox WHERE type = 'activity.completed'"#
+        )
+        .fetch_one(&course.pool)
+        .await
+        .unwrap();
+        assert_eq!(events, 0);
+    })
+    .await;
+}

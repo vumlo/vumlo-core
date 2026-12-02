@@ -1885,3 +1885,197 @@ pub async fn upsert_source_facts(
     }
     Ok(())
 }
+
+/// Outcome of evaluating one `(item_id, student_id)` pair's completion state in SQL.
+pub struct CompletionEvaluation {
+    pub course_id: Uuid,
+    pub completed: bool,
+    pub newly_announced: bool,
+}
+
+/// Whether students can currently open `item_id`: regular published course, and the item, its
+/// module, and any parent module are published with `publish_at IS NULL OR publish_at <= now()`.
+pub async fn is_item_visible_to_students(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1
+               FROM content.items i
+               JOIN content.modules m ON m.id = i.module_id
+               LEFT JOIN content.modules p ON p.id = m.parent_id
+               JOIN teaching.course_list c ON c.id = i.course_id
+               WHERE i.id = $1
+                 AND c.kind = 'regular' AND c.status = 'published'
+                 AND i.status = 'published' AND (i.publish_at IS NULL OR i.publish_at <= now())
+                 AND m.status = 'published' AND (m.publish_at IS NULL OR m.publish_at <= now())
+                 AND (p.id IS NULL
+                      OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= now())))
+           ) AS "visible!""#,
+        item_id
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Evaluates `item_id` completion for `student_id` from the stored policy and fact row, updating
+/// `completed_at` and `completed_announced_at` (and deleting an empty unmet row). Returns `None`
+/// when `item_id` does not exist.
+pub async fn evaluate_item_completion(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    student_id: Uuid,
+) -> Result<Option<CompletionEvaluation>, sqlx::Error> {
+    let Some(row) = sqlx::query!(
+        r#"SELECT i.course_id, i.completion_policy, i.completion_min_score,
+                  f.submitted_at, f.published_score AS "published_score: Decimal", f.marked_at,
+                  f.completed_at, f.completed_announced_at,
+                  (f.item_id IS NOT NULL) AS "has_fact!",
+                  EXISTS (
+                      SELECT 1 FROM teaching.effective_members m
+                      WHERE m.course_id = i.course_id
+                        AND m.user_id = $2
+                        AND m.role = 'student'
+                  ) AS "active_student!"
+           FROM content.items i
+           LEFT JOIN content.facts f ON f.item_id = i.id AND f.student_id = $2
+           WHERE i.id = $1"#,
+        item_id,
+        student_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+
+    let policy = decode_completion_policy(&row.completion_policy, row.completion_min_score)?;
+    let progress = activity::Progress {
+        submitted: row.submitted_at.is_some(),
+        graded: row.published_score.is_some(),
+        marked: row.marked_at.is_some(),
+        published_score: row.published_score,
+    };
+    let now_met = policy.is_met(progress);
+
+    if now_met {
+        let should_announce = if row.completed_announced_at.is_none() && row.active_student {
+            is_item_visible_to_students(&mut *conn, item_id).await?
+        } else {
+            false
+        };
+        if row.completed_at.is_none() || should_announce {
+            sqlx::query!(
+                "INSERT INTO content.facts (item_id, student_id, completed_at, completed_announced_at)
+                 VALUES ($1, $2, now(), CASE WHEN $3::boolean THEN now() ELSE NULL::timestamptz END)
+                 ON CONFLICT (item_id, student_id) DO UPDATE
+                 SET completed_at = COALESCE(content.facts.completed_at, now()),
+                     completed_announced_at = CASE
+                         WHEN content.facts.completed_announced_at IS NULL AND $3::boolean THEN now()
+                         ELSE content.facts.completed_announced_at
+                     END",
+                item_id,
+                student_id,
+                should_announce
+            )
+            .execute(&mut *conn)
+            .await?;
+        }
+        return Ok(Some(CompletionEvaluation {
+            course_id: row.course_id,
+            completed: true,
+            newly_announced: should_announce,
+        }));
+    }
+
+    if row.has_fact {
+        let all_other_null = row.submitted_at.is_none()
+            && row.published_score.is_none()
+            && row.marked_at.is_none()
+            && row.completed_announced_at.is_none();
+        if all_other_null {
+            sqlx::query!(
+                "DELETE FROM content.facts
+                 WHERE item_id = $1 AND student_id = $2
+                   AND submitted_at IS NULL
+                   AND published_score IS NULL
+                   AND marked_at IS NULL
+                   AND completed_announced_at IS NULL",
+                item_id,
+                student_id
+            )
+            .execute(&mut *conn)
+            .await?;
+        } else if row.completed_at.is_some() {
+            sqlx::query!(
+                "UPDATE content.facts
+                 SET completed_at = NULL
+                 WHERE item_id = $1 AND student_id = $2",
+                item_id,
+                student_id
+            )
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+
+    Ok(Some(CompletionEvaluation {
+        course_id: row.course_id,
+        completed: false,
+        newly_announced: false,
+    }))
+}
+
+/// Recomputes `completed_at` for every fact row in `scope` and silently stamps
+/// `completed_announced_at = COALESCE(completed_announced_at, completed_at)` without emitting
+/// events. Unmet rows whose 5 nullable columns are all `NULL` are deleted to obey `facts_check`.
+pub async fn rebuild_item_completions(
+    conn: &mut PgConnection,
+    scope: &FactScope,
+) -> Result<(), sqlx::Error> {
+    let (item, student, course) = scope.filters();
+    sqlx::query!(
+        "WITH evaluated AS (
+             SELECT f.item_id, f.student_id,
+                    (f.submitted_at IS NULL
+                     AND f.published_score IS NULL
+                     AND f.marked_at IS NULL
+                     AND f.completed_announced_at IS NULL) AS empty_without_completed,
+                    ((i.completion_policy = 'marked' AND f.marked_at IS NOT NULL)
+                     OR (i.completion_policy = 'submitted'
+                         AND (f.submitted_at IS NOT NULL OR f.published_score IS NOT NULL))
+                     OR (i.completion_policy = 'graded' AND f.published_score IS NOT NULL)
+                     OR (i.completion_policy = 'score_at_least'
+                         AND f.published_score IS NOT NULL
+                         AND f.published_score >= i.completion_min_score)) AS now_met
+             FROM content.facts f
+             JOIN content.items i ON i.id = f.item_id
+             WHERE ($1::uuid IS NULL OR f.item_id = $1)
+               AND ($2::uuid IS NULL OR f.student_id = $2)
+               AND ($3::uuid IS NULL OR i.course_id = $3)
+         ),
+         deleted AS (
+             DELETE FROM content.facts f
+             USING evaluated e
+             WHERE f.item_id = e.item_id AND f.student_id = e.student_id
+               AND NOT e.now_met AND e.empty_without_completed
+         )
+         UPDATE content.facts f
+         SET completed_at = CASE WHEN e.now_met THEN COALESCE(f.completed_at, now()) ELSE NULL END,
+             completed_announced_at = CASE
+                 WHEN e.now_met THEN COALESCE(f.completed_announced_at, f.completed_at, now())
+                 ELSE f.completed_announced_at
+             END
+         FROM evaluated e
+         WHERE f.item_id = e.item_id AND f.student_id = e.student_id
+           AND ((e.now_met AND (f.completed_at IS NULL OR f.completed_announced_at IS NULL))
+                OR (NOT e.now_met AND NOT e.empty_without_completed AND f.completed_at IS NOT NULL))",
+        item,
+        student,
+        course
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}

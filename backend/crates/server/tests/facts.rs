@@ -19,6 +19,7 @@ struct World {
     state: AppState,
     teacher: Account,
     student: Account,
+    course: Uuid,
     module: Uuid,
 }
 
@@ -31,12 +32,13 @@ async fn world(pool: PgPool) -> World {
     };
     let teacher = env.user("teacher@x.edu", Role::Teacher).await;
     let student = env.user("student@x.edu", Role::Student).await;
-    let (_, module) = env.course(&teacher, &[&student]).await;
+    let (course, module) = env.course(&teacher, &[&student]).await;
     World {
         env,
         state,
         teacher,
         student,
+        course,
         module,
     }
 }
@@ -885,6 +887,499 @@ async fn migration_59_backfills_policies_completion_and_fact_list() {
         .execute(&pool)
         .await;
         assert!(empty_fact.is_err());
+    })
+    .await;
+}
+
+type CompletionFactState = (
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+);
+
+impl World {
+    async fn unmark(&self, item: Uuid) {
+        self.go(
+            &self.student,
+            "DELETE",
+            &format!("/items/{item}/completion"),
+            None,
+            204,
+        )
+        .await;
+    }
+
+    async fn is_locked(&self, item: Uuid) -> bool {
+        let seen = self
+            .env
+            .ok(
+                "GET",
+                &self.student.token,
+                &format!("/items/{item}"),
+                None,
+                200,
+            )
+            .await;
+        !seen["standing"]["locked"]
+            .as_array()
+            .expect("locked array")
+            .is_empty()
+    }
+
+    async fn outbox_count(&self, kind: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM events.outbox WHERE type = $1")
+            .bind(kind)
+            .fetch_one(&self.env.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn completion_state(&self, item: Uuid) -> Option<CompletionFactState> {
+        let row = sqlx::query(
+            "SELECT marked_at, completed_at, completed_announced_at, published_score::text AS score
+             FROM content.facts
+             WHERE item_id = $1 AND student_id = $2",
+        )
+        .bind(item)
+        .bind(self.student.id)
+        .fetch_optional(&self.env.pool)
+        .await
+        .unwrap()?;
+        Some((
+            row.get("marked_at"),
+            row.get("completed_at"),
+            row.get("completed_announced_at"),
+            row.get("score"),
+        ))
+    }
+
+    async fn create_assignment_with_policy(
+        &self,
+        module_id: Uuid,
+        assignment: Value,
+        policy: Value,
+        publish: bool,
+        publish_at: Option<DateTime<Utc>>,
+    ) -> Uuid {
+        let id = id_of(
+            &self
+                .env
+                .ok(
+                    "POST",
+                    &self.teacher.token,
+                    &format!("/modules/{module_id}/items"),
+                    Some(json!({
+                        "kind": "assignment",
+                        "title": "PolicyTask",
+                        "assignment": assignment,
+                        "completion_policy": policy,
+                    })),
+                    201,
+                )
+                .await,
+        );
+        if let Some(at) = publish_at {
+            self.go(
+                &self.teacher,
+                "PATCH",
+                &format!("/items/{id}"),
+                Some(json!({ "publish_at": at.to_rfc3339() })),
+                200,
+            )
+            .await;
+        }
+        if publish {
+            self.go(
+                &self.teacher,
+                "POST",
+                &format!("/items/{id}/publish"),
+                None,
+                200,
+            )
+            .await;
+        }
+        id
+    }
+}
+
+#[tokio::test]
+async fn mark_unmark_remark_emits_activity_completed_only_once() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let lec = w.lecture().await;
+        assert_eq!(w.outbox_count("activity.completed").await, 0);
+
+        // First mark completes and emits activity.completed once.
+        w.mark(lec).await;
+        assert!(w.is_done(lec).await);
+        let (marked, completed, announced, _) = w.completion_state(lec).await.unwrap();
+        assert!(marked.is_some());
+        assert!(completed.is_some());
+        let first_announced = announced.expect("completed_announced_at set on first completion");
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+        let outbox_row = sqlx::query(
+            "SELECT version, payload FROM events.outbox WHERE type = 'activity.completed'",
+        )
+        .fetch_one(&w.env.pool)
+        .await
+        .unwrap();
+        assert_eq!(outbox_row.get::<i32, _>("version"), 1);
+        assert_eq!(
+            outbox_row.get::<Value, _>("payload"),
+            json!({
+                "course_id": w.course,
+                "item_id": lec,
+                "student_id": w.student.id,
+            })
+        );
+
+        // Unmarking clears marked_at and completed_at, but preserves completed_announced_at and row.
+        w.unmark(lec).await;
+        assert!(!w.is_done(lec).await);
+        let (marked, completed, announced, _) = w
+            .completion_state(lec)
+            .await
+            .expect("facts row retained when completed_announced_at is set");
+        assert!(marked.is_none());
+        assert!(completed.is_none());
+        assert_eq!(announced, Some(first_announced));
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+
+        // Re-marking restores completed_at without emitting a second activity.completed.
+        w.mark(lec).await;
+        assert!(w.is_done(lec).await);
+        let (marked, completed, announced, _) = w.completion_state(lec).await.unwrap();
+        assert!(marked.is_some());
+        assert!(completed.is_some());
+        assert_eq!(announced, Some(first_announced));
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn score_at_least_grade_retract_re_locks_and_clears_completed_at_without_re_emitting() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let task = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "score_at_least", "points": "8"}),
+                true,
+                None,
+            )
+            .await;
+        let dependent = w.lecture().await;
+        w.go(
+            &w.teacher,
+            "PATCH",
+            &format!("/items/{dependent}"),
+            Some(json!({"access_rule": {"all": [{"kind": "completed", "item_id": task}]}})),
+            200,
+        )
+        .await;
+        assert!(!w.is_done(task).await);
+        assert!(w.is_locked(dependent).await);
+
+        // Score below threshold: not completed, dependent stays locked, nothing emitted.
+        w.grade(task, Some("7")).await;
+        assert!(!w.is_done(task).await);
+        assert!(w.is_locked(dependent).await);
+        let (_, completed, announced, score) = w.completion_state(task).await.unwrap();
+        assert_eq!(score.as_deref(), Some("7.00"));
+        assert!(completed.is_none());
+        assert!(announced.is_none());
+        assert_eq!(w.outbox_count("activity.completed").await, 0);
+
+        // Score meeting threshold: completed, dependent unlocked, activity.completed emitted once.
+        w.grade(task, Some("8")).await;
+        assert!(w.is_done(task).await);
+        assert!(!w.is_locked(dependent).await);
+        let (_, completed, announced, _) = w.completion_state(task).await.unwrap();
+        assert!(completed.is_some());
+        let first_announced = announced.expect("completed_announced_at set");
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+
+        // Lowering grade below threshold clears completed_at and re-locks dependent while preserving announced_at.
+        w.grade(task, Some("7.5")).await;
+        assert!(!w.is_done(task).await);
+        assert!(w.is_locked(dependent).await);
+        let (_, completed, announced, score) = w.completion_state(task).await.unwrap();
+        assert_eq!(score.as_deref(), Some("7.50"));
+        assert!(completed.is_none());
+        assert_eq!(announced, Some(first_announced));
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+
+        // Re-publishing passing grade sets completed_at and unlocks without re-emitting.
+        w.grade(task, Some("9")).await;
+        assert!(w.is_done(task).await);
+        assert!(!w.is_locked(dependent).await);
+        let (_, completed, announced, _) = w.completion_state(task).await.unwrap();
+        assert!(completed.is_some());
+        assert_eq!(announced, Some(first_announced));
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+
+        // Retracting grade completely clears score and completed_at, keeps row + announced_at, re-locks dependent.
+        w.grade(task, None).await;
+        assert!(!w.is_done(task).await);
+        assert!(w.is_locked(dependent).await);
+        let (_, completed, announced, score) = w
+            .completion_state(task)
+            .await
+            .expect("row retained for completed_announced_at");
+        assert!(score.is_none());
+        assert!(completed.is_none());
+        assert_eq!(announced, Some(first_announced));
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+
+        // Re-publishing passing grade after retraction unlocks without duplicate emission.
+        w.grade(task, Some("8.5")).await;
+        assert!(w.is_done(task).await);
+        assert!(!w.is_locked(dependent).await);
+        let (_, completed, announced, _) = w.completion_state(task).await.unwrap();
+        assert!(completed.is_some());
+        assert_eq!(announced, Some(first_announced));
+        assert_eq!(w.outbox_count("activity.completed").await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn draft_or_future_item_grade_does_not_emit_activity_completed() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let future = Utc::now() + Duration::days(1);
+
+        // Draft item graded.
+        let draft_item = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "graded"}),
+                false,
+                None,
+            )
+            .await;
+        w.grade(draft_item, Some("9")).await;
+        let (_, completed, announced, _) = w.completion_state(draft_item).await.unwrap();
+        assert!(completed.is_some());
+        assert!(
+            announced.is_none(),
+            "draft item must not set completed_announced_at"
+        );
+        assert_eq!(w.outbox_count("activity.completed").await, 0);
+
+        // Future-scheduled published item graded.
+        let future_item = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "graded"}),
+                true,
+                Some(future),
+            )
+            .await;
+        w.grade(future_item, Some("9")).await;
+        let (_, completed, announced, _) = w.completion_state(future_item).await.unwrap();
+        assert!(completed.is_some());
+        assert!(
+            announced.is_none(),
+            "future-scheduled item must not set completed_announced_at"
+        );
+        assert_eq!(w.outbox_count("activity.completed").await, 0);
+
+        // Published item inside a future-scheduled module graded.
+        let future_mod = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{}/modules", w.course),
+                    Some(json!({"title": "FutureMod"})),
+                    201,
+                )
+                .await,
+        );
+        w.go(
+            &w.teacher,
+            "PATCH",
+            &format!("/modules/{future_mod}"),
+            Some(json!({"publish_at": future.to_rfc3339()})),
+            200,
+        )
+        .await;
+        w.go(
+            &w.teacher,
+            "POST",
+            &format!("/modules/{future_mod}/publish"),
+            Some(json!({"cascade": true})),
+            200,
+        )
+        .await;
+        let in_future_mod = w
+            .create_assignment_with_policy(
+                future_mod,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "graded"}),
+                true,
+                None,
+            )
+            .await;
+        w.grade(in_future_mod, Some("9")).await;
+        let (_, completed, announced, _) = w.completion_state(in_future_mod).await.unwrap();
+        assert!(completed.is_some());
+        assert!(
+            announced.is_none(),
+            "item in future module must not set completed_announced_at"
+        );
+        assert_eq!(w.outbox_count("activity.completed").await, 0);
+
+        // Published item inside a draft course graded.
+        let draft_course = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    "/courses",
+                    Some(json!({"title": "DraftCourse"})),
+                    201,
+                )
+                .await,
+        );
+        w.go(
+            &w.teacher,
+            "PUT",
+            &format!("/courses/{draft_course}/members/{}", w.student.id),
+            Some(json!({"role": "student"})),
+            200,
+        )
+        .await;
+        let draft_course_mod = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{draft_course}/modules"),
+                    Some(json!({"title": "M"})),
+                    201,
+                )
+                .await,
+        );
+        w.go(
+            &w.teacher,
+            "POST",
+            &format!("/modules/{draft_course_mod}/publish"),
+            Some(json!({"cascade": true})),
+            200,
+        )
+        .await;
+        let in_draft_course = w
+            .create_assignment_with_policy(
+                draft_course_mod,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "graded"}),
+                true,
+                None,
+            )
+            .await;
+        w.grade(in_draft_course, Some("9")).await;
+        let (_, completed, announced, _) = w.completion_state(in_draft_course).await.unwrap();
+        assert!(completed.is_some());
+        assert!(
+            announced.is_none(),
+            "item in draft course must not set completed_announced_at"
+        );
+        assert_eq!(w.outbox_count("activity.completed").await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rebuild_facts_restores_completed_at_without_emitting_events() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let lec = w.lecture().await;
+        let text_task = w.task().await;
+        let passing = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "score_at_least", "points": "8"}),
+                true,
+                None,
+            )
+            .await;
+        let failing = w
+            .create_assignment_with_policy(
+                w.module,
+                json!({"type": "no_submission", "max_points": "10"}),
+                json!({"kind": "score_at_least", "points": "8"}),
+                true,
+                None,
+            )
+            .await;
+
+        w.mark(lec).await;
+        w.submit(text_task).await;
+        w.grade(passing, Some("9")).await;
+        w.grade(failing, Some("6")).await;
+        assert_eq!(w.outbox_count("activity.completed").await, 3);
+
+        // Simulate missing/stale completion state while keeping marked_at on the lecture.
+        sqlx::query("DELETE FROM content.facts WHERE item_id <> $1")
+            .bind(lec)
+            .execute(&w.env.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE content.facts
+             SET completed_at = NULL, completed_announced_at = NULL
+             WHERE item_id = $1 AND student_id = $2",
+        )
+        .bind(lec)
+        .bind(w.student.id)
+        .execute(&w.env.pool)
+        .await
+        .unwrap();
+
+        let mut tx = w.env.pool.begin().await.unwrap();
+        learning::rebuild_facts(&mut tx, Some(w.course))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        for item in [lec, text_task, passing] {
+            let (_, completed, announced, _) = w
+                .completion_state(item)
+                .await
+                .expect("completed item fact restored");
+            assert!(completed.is_some(), "item {item} should have completed_at");
+            assert_eq!(
+                announced, completed,
+                "item {item} should have completed_announced_at silently stamped"
+            );
+        }
+
+        let (_, completed, announced, score) = w
+            .completion_state(failing)
+            .await
+            .expect("failing item source fact restored");
+        assert_eq!(score.as_deref(), Some("6.00"));
+        assert!(completed.is_none());
+        assert!(announced.is_none());
+
+        assert_eq!(
+            w.outbox_count("activity.completed").await,
+            3,
+            "rebuild_facts must not emit activity.completed"
+        );
+
+        // Subsequent unmark + re-mark must still not emit because completed_announced_at was stamped.
+        w.unmark(lec).await;
+        w.mark(lec).await;
+        assert_eq!(w.outbox_count("activity.completed").await, 3);
     })
     .await;
 }

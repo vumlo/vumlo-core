@@ -2285,6 +2285,57 @@ pub async fn publish_item(
     Ok(item)
 }
 
+/// Result of evaluating a student's completion on one item (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemCompletionOutcome {
+    pub completed: bool,
+    pub newly_announced: bool,
+}
+
+/// Evaluates `item_id` completion for `student_id` from `content.facts` and the stored policy,
+/// keeping `completed_at` live and emitting `Event::ActivityCompleted` at most once when the item
+/// is visible to students and the user is an active student (ADR-0099).
+///
+/// Callers that mutate `content.facts` for this pair acquire [`lock_facts`] first.
+pub async fn evaluate_item_completion(
+    conn: &mut PgConnection,
+    item_id: Uuid,
+    student_id: Uuid,
+) -> Result<ItemCompletionOutcome, ContentError> {
+    let Some(eval) = repo::evaluate_item_completion(conn, item_id, student_id).await? else {
+        return Ok(ItemCompletionOutcome {
+            completed: false,
+            newly_announced: false,
+        });
+    };
+    if eval.newly_announced {
+        events::emit(
+            conn,
+            Event::ActivityCompleted {
+                course_id: eval.course_id,
+                item_id,
+                student_id,
+            },
+        )
+        .await?;
+    }
+    Ok(ItemCompletionOutcome {
+        completed: eval.completed,
+        newly_announced: eval.newly_announced,
+    })
+}
+
+/// Recomputes `completed_at` for every fact row in `scope` and silently stamps
+/// `completed_announced_at = COALESCE(completed_announced_at, completed_at)` without emitting
+/// events (ADR-0099).
+pub async fn rebuild_item_completions(
+    conn: &mut PgConnection,
+    scope: &FactScope,
+) -> Result<(), ContentError> {
+    repo::rebuild_item_completions(conn, scope).await?;
+    Ok(())
+}
+
 /// The student marks an item done (ADR-0092, ADR-0099). Marking it again changes nothing. Only an
 /// item whose stored `completion_policy` is `marked` takes a mark, and an item that a rule still
 /// keeps closed cannot be marked, because the student has not read it.
@@ -2301,7 +2352,22 @@ pub async fn mark_done(
     if is_locked(conn, actor, access, row.item.course_id, id).await? {
         return Err(ContentError::Locked);
     }
+    repo::lock_facts(
+        conn,
+        &FactScope::Pair {
+            item_id: id,
+            student_id: actor.user_id(),
+        },
+    )
+    .await?;
+    let policy = repo::item_completion_policy(conn, id)
+        .await?
+        .ok_or(ContentError::ItemNotFound)?;
+    if policy != CompletionPolicy::Marked {
+        return Err(ContentError::CompletesItself);
+    }
     repo::mark_done(conn, id, actor.user_id()).await?;
+    evaluate_item_completion(conn, id, actor.user_id()).await?;
     Ok(())
 }
 
@@ -2314,7 +2380,16 @@ pub async fn unmark_done(
 ) -> Result<(), ContentError> {
     let (_, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
+    repo::lock_facts(
+        conn,
+        &FactScope::Pair {
+            item_id: id,
+            student_id: actor.user_id(),
+        },
+    )
+    .await?;
     repo::unmark_done(conn, id, actor.user_id()).await?;
+    evaluate_item_completion(conn, id, actor.user_id()).await?;
     Ok(())
 }
 

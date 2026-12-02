@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO content.facts (item_id, student_id, completed_at, completed_announced_at)\n                 VALUES ($1, $2, now(), CASE WHEN $3::boolean THEN now() ELSE NULL::timestamptz END)\n                 ON CONFLICT (item_id, student_id) DO UPDATE\n                 SET completed_at = COALESCE(content.facts.completed_at, now()),\n                     completed_announced_at = CASE\n                         WHEN content.facts.completed_announced_at IS NULL AND $3::boolean THEN now()\n                         ELSE content.facts.completed_announced_at\n                     END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e14a05dd98a717e937344c786c213aeacc6eb5ff44ba808da1fc62fede414e38"
+}
