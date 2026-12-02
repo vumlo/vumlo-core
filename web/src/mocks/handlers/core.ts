@@ -2,15 +2,18 @@ import { http, HttpResponse } from "msw";
 import { MOCK_NOW } from "@/lib/clock";
 import { sumPoints, toCents } from "@/lib/points";
 import type { FormConfig } from "@/lib/api/gaps";
-import type { CourseCard } from "@/lib/api/types";
+import type { CompletionMode, CompletionPolicyDto, CourseCard, ProgressFilterStatus } from "@/lib/api/types";
 import { configFromWire, configToWire } from "@/lib/api/sheetWire";
 import { isoToLocal, localToIso } from "@/lib/format";
 import type { CourseInfo, CoursePeople, Item, ServerItemMeta, TemplateSummary } from "@/lib/api/types";
 import { at, auditRow, getDb, institutionPublic, uid, type DbCourse, type DbItem } from "../db";
 import {
-  activeStudents, canOf, canView, checkDocument, contentTree, courseById, decimal, dueIn, fileSettings, flatItems, forbidden, formOf, fullName, gradeOf, hasUnpublishedChanges, isPublished,
-  isStaff, itemById, itemVisibleToStudent, memberOf, moduleOf, notFound, ownerOf, paged, problem, publicUser, quizOf, requireStaff, requireUser, requireView,
-  SESSION_KEY, sessionUser, studentConfig, submissionOf, teacherName, termEnded, termName, unitForNewCourse, userById, workItem, workStatus,
+  activeStudents, activeStudentUsers, canOf, canView, checkDocument, computeCourseStandings, contentTree, courseById, courseModeOf, decimal, defaultCompletionPolicy, dueIn,
+  evaluateCourseCompletionForStudent, evaluateItemCompletion, fileSettings, flatItems, forbidden, formOf, gradebookSettingsOf, gradeOf, hasCompletedRuleForItem,
+  hasUnpublishedChanges, isCourseComplete, isPublished, isStaff, itemById, itemVisibleToStudent, matchesProgressStatus, memberOf, moduleOf, notFound, ownerOf, paged, problem,
+  publicUser, publishedCourseTotal, quizOf, recheckCourseProgress, removeRuleReferences, requireNotArchived, requireStaff, requireStaffAny, requireUser, requireView,
+  resolveCompletionPolicy, SESSION_KEY, sessionUser, studentConfig, submissionOf, termEnded, termName, unitForNewCourse, userById, validateAccessRule,
+  visibleTrackedItems, workItem, workStatus,
 } from "../logic";
 import { PASSWORD } from "../seed";
 
@@ -35,18 +38,53 @@ export function courseInfo(c: DbCourse): CourseInfo {
 
 function copyContent(fromId: string, toId: string) {
   const db = getDb();
-  const idMap = new Map<string, string>();
-  for (const m of db.modules.filter((x) => x.course_id === fromId)) {
-    const id = uid(`copy:${toId}:${m.id}`);
-    idMap.set(m.id, id);
-    db.modules.push({ ...m, id, course_id: toId, status: "draft", publish_at: null });
+  const modMap = new Map<string, string>();
+  const itemMap = new Map<string, string>();
+  const copiedMods = db.modules.filter((x) => x.course_id === fromId);
+  const copiedItems = db.items.filter((x) => x.course_id === fromId);
+  for (const m of copiedMods) modMap.set(m.id, uid(`copy:${toId}:${m.id}`));
+  for (const i of copiedItems) itemMap.set(i.id, uid(`copy:${toId}:${i.id}`));
+  const remapRule = (rule: DbItem["access_rule"]) =>
+    rule
+      ? {
+          all: rule.all.map((c) => ({
+            ...c,
+            ...(c.module_id ? { module_id: modMap.get(c.module_id) ?? c.module_id } : {}),
+            ...(c.item_id ? { item_id: itemMap.get(c.item_id) ?? c.item_id } : {}),
+          })),
+        }
+      : rule;
+  for (const m of copiedMods) {
+    db.modules.push({
+      ...m,
+      id: modMap.get(m.id)!,
+      course_id: toId,
+      parent_id: m.parent_id ? (modMap.get(m.parent_id) ?? null) : null,
+      status: "draft",
+      publish_at: null,
+      access_rule: remapRule(m.access_rule),
+      standing: null,
+    });
   }
-  for (const m of db.modules.filter((x) => x.course_id === toId && x.parent_id)) m.parent_id = idMap.get(m.parent_id!) ?? null;
-  for (const i of db.items.filter((x) => x.course_id === fromId)) {
-    const copy: DbItem = { ...i, id: uid(`copy:${toId}:${i.id}`), course_id: toId, module_id: idMap.get(i.module_id)!, status: "draft", publish_at: null, unpublished_changes: false, last_published_at: null };
+  for (const i of copiedItems) {
+    const copy: DbItem = {
+      ...i,
+      id: itemMap.get(i.id)!,
+      course_id: toId,
+      module_id: modMap.get(i.module_id)!,
+      completion_policy: { ...i.completion_policy },
+      access_rule: remapRule(i.access_rule),
+      standing: null,
+      status: "draft",
+      publish_at: null,
+      unpublished_changes: false,
+      last_published_at: null,
+    };
     if (copy.assignment) copy.assignment = { ...copy.assignment, due_at: null, on_deadline: null, accept_late: null, late_until: null };
     db.items.push(copy);
   }
+  if (db.completionModes[fromId]) db.completionModes[toId] = db.completionModes[fromId];
+  if (db.gradebookSettings[fromId]) db.gradebookSettings[toId] = { ...db.gradebookSettings[fromId] };
 }
 
 function newCourse(title: string, ownerId: string, kind: "regular" | "template", termId: string | null = null, unitId: string | null = null): DbCourse {
@@ -77,9 +115,37 @@ function needsFile(item: DbItem) {
   if (item.type === "shared_file" && !(item.body as { file_id?: string }).file_id) throw problem(409, "Conflict", "a file item needs a file before it is published");
 }
 
-function itemFor(item: DbItem, staff: boolean): Item {
+function requireMarkableItem(id: string) {
+  const user = requireUser();
+  const item = itemById(id);
+  const course = courseById(item.course_id);
+  if (!canView(user, course)) throw notFound();
+  const staff = isStaff(user, course);
+  if (!staff && !itemVisibleToStudent(item, course)) throw notFound();
+  const m = memberOf(course.id, user.id);
+  if (staff || course.kind !== "regular" || course.status === "draft" || !m || m.role !== "student" || m.left_on) throw forbidden();
+  requireNotArchived(course);
+  if (item.completion_policy.kind !== "marked") throw problem(409, "Conflict", "this item is not completed by marking done");
+  return { user, item, course };
+}
+
+function itemFor(item: DbItem, staff: boolean, userId?: string): Item {
   const { read_minutes: _r, class_on: _o, last_published_at: _l, unpublished_changes: _u, published_body, published_title, ...rest } = item;
-  const out: Item = { ...rest };
+  const out: Item = { ...rest, completion_policy: { ...item.completion_policy } };
+  if (staff) {
+    out.access_rule = item.access_rule ?? null;
+    out.standing = null;
+  } else {
+    const course = courseById(item.course_id);
+    const standing = userId ? computeCourseStandings(course, userId).item(item.id) : { done: false, locked: [] };
+    out.access_rule = null;
+    out.standing = standing;
+    if (standing.locked.length > 0) {
+      out.body = { v: 1, blocks: [] } as Item["body"];
+      if (out.assignment) out.assignment = { ...out.assignment, config: {} as Record<string, never> };
+      return out;
+    }
+  }
   if (!staff && item.unpublished_changes) {
     if (published_body) out.body = published_body;
     if (published_title) out.title = published_title;
@@ -293,6 +359,13 @@ export const coreHandlers = [
     const { course } = requireStaff(String(params.id), null);
     const db = getDb();
     if (courseInfo(course).has_grades) throw problem(409, "Conflict", "This course already has grades, so it can’t be deleted. Archive it instead.");
+    for (const i of db.items.filter((x) => x.course_id === course.id)) {
+      delete db.itemMarks[i.id];
+      delete db.itemCompletions[i.id];
+    }
+    delete db.completionModes[course.id];
+    delete db.gradebookSettings[course.id];
+    delete db.courseCompletions[course.id];
     db.courses = db.courses.filter((c) => c.id !== course.id);
     db.modules = db.modules.filter((m) => m.course_id !== course.id);
     db.items = db.items.filter((i) => i.course_id !== course.id);
@@ -302,6 +375,7 @@ export const coreHandlers = [
   http.post(`${A}/courses/:id/publish`, ({ params }) => {
     const { course } = requireStaff(String(params.id), "manage_courses");
     course.status = "published";
+    recheckCourseProgress(course.id);
     return HttpResponse.json(publicCourse(course));
   }),
   http.post(`${A}/courses/:id/archive`, ({ params }) => {
@@ -335,8 +409,145 @@ export const coreHandlers = [
     return HttpResponse.json(publicCourse(course));
   }),
   http.get(`${A}/courses/:id/content`, ({ params }) => {
-    const { course, staff } = requireView(String(params.id));
-    return HttpResponse.json(contentTree(course, staff));
+    const { course, user, staff } = requireView(String(params.id));
+    return HttpResponse.json(contentTree(course, staff, user.id));
+  }),
+  http.get(`${A}/courses/:id/completion-settings`, ({ params }) => {
+    const { course } = requireView(String(params.id));
+    return HttpResponse.json({ mode: courseModeOf(course.id) });
+  }),
+  http.put(`${A}/courses/:id/completion-settings`, async ({ request, params }) => {
+    const { course } = requireStaffAny(String(params.id), ["edit_content", "manage_courses"]);
+    requireNotArchived(course);
+    const b = (await request.json()) as { mode?: CompletionMode };
+    if (!b.mode || !(["all_tracked", "all_tracked_and_pass_mark", "off"] as const).includes(b.mode)) {
+      throw problem(422, "Validation failed", undefined, [{ field: "mode", message: "invalid completion mode" }]);
+    }
+    if (b.mode === "all_tracked_and_pass_mark") {
+      if (getDb().institution.grading_scale === "twelve") {
+        throw problem(422, "Validation failed", undefined, [{ field: "mode", message: "all_tracked_and_pass_mark requires the hundred grading scale" }]);
+      }
+      if (gradebookSettingsOf(course.id).pass_mark == null) {
+        throw problem(422, "Validation failed", undefined, [{ field: "mode", message: "all_tracked_and_pass_mark requires a gradebook pass mark" }]);
+      }
+    }
+    getDb().completionModes[course.id] = b.mode;
+    recheckCourseProgress(course.id);
+    return HttpResponse.json({ mode: b.mode });
+  }),
+  http.get(`${A}/courses/:id/my-progress`, ({ params }) => {
+    const { course, user, staff } = requireView(String(params.id));
+    const m = memberOf(course.id, user.id);
+    if (staff || course.kind !== "regular" || course.status === "draft" || !m || m.role !== "student" || m.left_on) {
+      throw forbidden();
+    }
+    const mode = courseModeOf(course.id);
+    if (mode === "off") {
+      return HttpResponse.json({
+        mode: "off",
+        completed_count: 0,
+        total_count: 0,
+        course_completed: false,
+        completed_at: null,
+        pass_mark: null,
+        current_total: null,
+        pass_mark_met: null,
+      });
+    }
+    const db = getDb();
+    const tracked = visibleTrackedItems(course, db);
+    const completedCount = tracked.filter((i) => db.itemCompletions[i.id]?.[user.id]?.completed_at != null).length;
+    const passMark = mode === "all_tracked_and_pass_mark" && db.institution.grading_scale === "hundred"
+      ? gradebookSettingsOf(course.id, db).pass_mark
+      : null;
+    const currentTotal = passMark !== null ? publishedCourseTotal(course, user.id, db) : null;
+    const passMarkMet = passMark !== null && currentTotal !== null ? toCents(currentTotal) >= toCents(passMark) : null;
+    const courseCompleted = isCourseComplete(mode, tracked.length, completedCount, passMark, currentTotal);
+    const completedAt = courseCompleted ? (db.courseCompletions[course.id]?.[user.id]?.completed_at ?? null) : null;
+    return HttpResponse.json({
+      mode,
+      completed_count: completedCount,
+      total_count: tracked.length,
+      course_completed: courseCompleted,
+      completed_at: completedAt,
+      pass_mark: passMark,
+      current_total: currentTotal,
+      pass_mark_met: passMarkMet,
+    });
+  }),
+  http.get(`${A}/courses/:id/progress`, ({ request, params }) => {
+    const { course } = requireStaff(String(params.id), "view_grades");
+    const url = new URL(request.url);
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const rawStatus = (url.searchParams.get("status") ?? "all") as ProgressFilterStatus;
+    if (!(["all", "completed", "in_progress", "not_started"] as const).includes(rawStatus)) {
+      throw problem(422, "Validation failed", undefined, [{ field: "status", message: "invalid progress filter" }]);
+    }
+    const db = getDb();
+    const mode = courseModeOf(course.id, db);
+    const students = activeStudentUsers(course.id, db)
+      .filter((u) => !q || `${u.name} ${u.surname}`.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
+      .sort((a, b) => a.surname.localeCompare(b.surname) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+    if (mode === "off") {
+      return HttpResponse.json({
+        mode: "off",
+        pass_mark: null,
+        items: [],
+        students: students
+          .filter(() => matchesProgressStatus(rawStatus, false, 0))
+          .map((u) => ({
+            student_id: u.id,
+            name: u.name,
+            surname: u.surname,
+            completed_count: 0,
+            total_count: 0,
+            course_completed: false,
+            completed_at: null,
+            current_total: null,
+            pass_mark_met: null,
+            items: [],
+          })),
+      });
+    }
+
+    const tracked = visibleTrackedItems(course, db);
+    const openRegular = course.kind === "regular" && (course.status === "published" || course.status === "archived");
+    const passMark = mode === "all_tracked_and_pass_mark" && db.institution.grading_scale === "hundred"
+      ? gradebookSettingsOf(course.id, db).pass_mark
+      : null;
+    const items = tracked.map((i) => ({
+      id: i.id,
+      module_id: i.module_id,
+      title: i.title,
+      item_type: i.type,
+      completion_policy: i.completion_policy,
+    }));
+    const rows = students.flatMap((u) => {
+      const cells = tracked.map((i) => {
+        const completedAt = db.itemCompletions[i.id]?.[u.id]?.completed_at ?? null;
+        return { item_id: i.id, done: completedAt !== null, completed_at: completedAt };
+      });
+      const completedCount = cells.filter((c) => c.done).length;
+      const currentTotal = passMark !== null ? publishedCourseTotal(course, u.id, db) : null;
+      const passMarkMet = passMark !== null && currentTotal !== null ? toCents(currentTotal) >= toCents(passMark) : null;
+      const courseCompleted = openRegular && isCourseComplete(mode, tracked.length, completedCount, passMark, currentTotal);
+      if (!matchesProgressStatus(rawStatus, courseCompleted, completedCount)) return [];
+      const completedAt = courseCompleted ? (db.courseCompletions[course.id]?.[u.id]?.completed_at ?? null) : null;
+      return [{
+        student_id: u.id,
+        name: u.name,
+        surname: u.surname,
+        completed_count: completedCount,
+        total_count: tracked.length,
+        course_completed: courseCompleted,
+        completed_at: completedAt,
+        current_total: currentTotal,
+        pass_mark_met: passMarkMet,
+        items: cells,
+      }];
+    });
+    return HttpResponse.json({ mode, pass_mark: passMark, items, students: rows });
   }),
   http.get(`${A}/courses/:id/item-meta`, ({ params }) => {
     const { course, user, staff } = requireView(String(params.id));
@@ -358,6 +569,7 @@ export const coreHandlers = [
       m = { course_id: course.id, user_id: target.id, role: b.role, is_owner: false, source: "direct", group_label: null, left_on: null };
       db.members.push(m);
     } else { m.role = b.role; m.left_on = null; }
+    recheckCourseProgress(course.id);
     const { group_label: _g, left_on: _l, ...pub } = m;
     return HttpResponse.json(pub);
   }),
@@ -369,6 +581,7 @@ export const coreHandlers = [
     if (m.source === "group") throw problem(409, "Conflict", "Remove them from the group instead");
     const db = getDb();
     db.members = db.members.filter((x) => x !== m);
+    recheckCourseProgress(course.id);
     return new HttpResponse(null, { status: 204 });
   }),
   http.get(`${A}/courses/:id/people`, ({ params }) => {
@@ -414,6 +627,7 @@ export const coreHandlers = [
     for (const gm of db.groupMembers.filter((x) => x.group_id === b.group_id && (!b.subgroup_id || x.subgroup_id === b.subgroup_id))) {
       if (!memberOf(course.id, gm.user_id)) db.members.push({ course_id: course.id, user_id: gm.user_id, role: "student", is_owner: false, source: "group", group_label: db.subgroups.find((s) => s.id === gm.subgroup_id)?.name ?? group?.name ?? null, left_on: null });
     }
+    recheckCourseProgress(course.id);
     const { linked_on: _l, ...pub } = link;
     return HttpResponse.json(pub, { status: 201 });
   }),
@@ -425,6 +639,7 @@ export const coreHandlers = [
     db.links = db.links.filter((l) => l !== link);
     const still = new Set(db.links.filter((l) => l.course_id === course.id).flatMap((l) => db.groupMembers.filter((gm) => gm.group_id === l.group_id && (!l.subgroup_id || gm.subgroup_id === l.subgroup_id)).map((gm) => gm.user_id)));
     db.members = db.members.filter((m) => !(m.course_id === course.id && m.source === "group" && !still.has(m.user_id)));
+    recheckCourseProgress(course.id);
     return new HttpResponse(null, { status: 204 });
   }),
   http.get(`${A}/courses/:id/group-options`, ({ request, params }) => {
@@ -441,7 +656,7 @@ export const coreHandlers = [
     if (!canView(user, course)) throw notFound();
     const staff = isStaff(user, course);
     if (!staff && !itemVisibleToStudent(item, course)) throw notFound();
-    return HttpResponse.json(itemFor(item, staff));
+    return HttpResponse.json(itemFor(item, staff, user.id));
   }),
 
   // ---- plugins (ADR-0066): one plugin, "words", with a page in the tab of an assignment ----
@@ -464,8 +679,23 @@ export const coreHandlers = [
   }),
   http.patch(`${A}/items/:id`, async ({ request, params }) => {
     const item = itemById(String(params.id));
-    requireStaff(item.course_id, "edit_content");
+    const { course } = requireStaff(item.course_id, "edit_content");
+    requireNotArchived(course);
     const b = (await request.json()) as Record<string, unknown>;
+    const nextMax = item.assignment && b.max_points !== undefined ? decimal(b.max_points, "max_points") : undefined;
+    const effectiveMax = item.assignment ? (nextMax ?? item.assignment.max_points) : null;
+    const rawPolicy = b.completion_policy as CompletionPolicyDto | null | undefined;
+    const nextPolicy = rawPolicy != null ? resolveCompletionPolicy(item.type, effectiveMax, rawPolicy) : undefined;
+    if (nextMax !== undefined && !nextPolicy && item.completion_policy.kind === "score_at_least") {
+      if (toCents(nextMax) < toCents(item.completion_policy.points ?? "0")) {
+        throw problem(422, "Validation failed", undefined, [{ field: "max_points", message: `cannot be lowered below completion threshold (${item.completion_policy.points})` }]);
+      }
+    }
+    const nextRule = "access_rule" in b ? validateAccessRule(item.course_id, { kind: "item", id: item.id }, b.access_rule) : undefined;
+    if (nextPolicy?.kind === "none" && hasCompletedRuleForItem(item.course_id, item.id)) {
+      throw problem(409, "Conflict", "an access rule depends on this item's completion; remove the rule before setting completion policy to none");
+    }
+
     if (item.status === "published" && (b.body !== undefined || b.title !== undefined) && !item.unpublished_changes) {
       item.published_body = item.body;
       item.published_title = item.title;
@@ -486,37 +716,62 @@ export const coreHandlers = [
         if (item.type === "file") fileSettings(b.config as Record<string, unknown>);
         a.config = configFromWire(item.type, b.config as Record<string, unknown>);
       }
-      if (b.max_points !== undefined) a.max_points = decimal(b.max_points, "max_points");
+      if (nextMax !== undefined) a.max_points = nextMax;
       if ("due_at" in b) { a.due_at = (b.due_at as string | null) ?? null; if (!a.due_at) { a.on_deadline = null; a.accept_late = null; a.late_until = null; } }
       if ("on_deadline" in b) a.on_deadline = b.on_deadline as typeof a.on_deadline;
       if ("accept_late" in b) a.accept_late = b.accept_late as boolean | null;
       if ("late_until" in b) a.late_until = b.late_until as string | null;
       if ("max_attempts" in b) a.max_attempts = b.max_attempts as number | null;
     }
+    if (nextPolicy !== undefined) item.completion_policy = nextPolicy;
+    if (nextRule !== undefined) item.access_rule = nextRule;
     if ("class_on" in b) item.class_on = b.class_on ? localToIso(`${b.class_on as string}T12:00`) : null;
     if ("publish_at" in b) item.publish_at = b.publish_at as string | null;
     item.updated_at = MOCK_NOW.toISOString();
+    if (nextPolicy !== undefined || "publish_at" in b) recheckCourseProgress(item.course_id);
     return HttpResponse.json(itemFor(item, true));
   }),
   http.delete(`${A}/items/:id`, ({ params }) => {
     const item = itemById(String(params.id));
-    requireStaff(item.course_id, "edit_content");
+    const { course } = requireStaff(item.course_id, "edit_content");
+    requireNotArchived(course);
     const db = getDb();
     if (db.grades.some((g) => g.assignment_id === item.id && (g.published_score !== null || g.draft_score !== null))) throw problem(409, "Conflict", "This assignment has grades, so it can’t be deleted");
     db.items = db.items.filter((i) => i !== item);
+    delete db.itemMarks[item.id];
+    delete db.itemCompletions[item.id];
+    removeRuleReferences(item.course_id, new Set([item.id]), new Set());
+    recheckCourseProgress(item.course_id);
     return new HttpResponse(null, { status: 204 });
   }),
   http.post(`${A}/items/:id/publish`, ({ params }) => {
     const item = itemById(String(params.id));
-    requireStaff(item.course_id, "edit_content");
+    const { course } = requireStaff(item.course_id, "edit_content");
+    requireNotArchived(course);
     needsFile(item);
     item.status = "published";
     item.last_published_at ??= MOCK_NOW.toISOString();
+    recheckCourseProgress(item.course_id);
     return HttpResponse.json(itemFor(item, true));
   }),
-  // The mock API keeps no rules and no marks (ADR-0092): every item is open, and a mark is accepted.
-  http.put(`${A}/items/:id/completion`, () => new HttpResponse(null, { status: 204 })),
-  http.delete(`${A}/items/:id/completion`, () => new HttpResponse(null, { status: 204 })),
+  http.put(`${A}/items/:id/completion`, ({ params }) => {
+    const { user, item, course } = requireMarkableItem(String(params.id));
+    if (computeCourseStandings(course, user.id).item(item.id).locked.length > 0) {
+      throw problem(409, "Conflict", "the item is locked until its conditions are met");
+    }
+    (getDb().itemMarks[item.id] ??= {})[user.id] = MOCK_NOW.toISOString();
+    evaluateItemCompletion(item, user.id);
+    evaluateCourseCompletionForStudent(course, user.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.delete(`${A}/items/:id/completion`, ({ params }) => {
+    const { user, item, course } = requireMarkableItem(String(params.id));
+    const marks = getDb().itemMarks[item.id];
+    if (marks) delete marks[user.id];
+    evaluateItemCompletion(item, user.id);
+    evaluateCourseCompletionForStudent(course, user.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
   http.get(`${A}/items/:id/revision`, ({ params }) => {
     const item = itemById(String(params.id));
     requireStaff(item.course_id, "edit_content");
@@ -552,28 +807,41 @@ export const coreHandlers = [
   http.patch(`${A}/modules/:id`, async ({ request, params }) => {
     const m = getDb().modules.find((x) => x.id === params.id);
     if (!m) throw notFound();
-    requireStaff(m.course_id, "edit_content");
-    const b = (await request.json()) as { title?: string; publish_at?: string | null };
+    const { course } = requireStaff(m.course_id, "edit_content");
+    requireNotArchived(course);
+    const b = (await request.json()) as { title?: string; publish_at?: string | null; access_rule?: unknown };
+    const nextRule = "access_rule" in b ? validateAccessRule(m.course_id, { kind: "module", id: m.id }, b.access_rule) : undefined;
     if (b.title !== undefined) m.title = b.title.trim() || m.title;
     if ("publish_at" in b) m.publish_at = b.publish_at ?? null;
+    if (nextRule !== undefined) m.access_rule = nextRule;
+    if ("publish_at" in b) recheckCourseProgress(m.course_id);
     return HttpResponse.json(m);
   }),
   http.delete(`${A}/modules/:id`, ({ params }) => {
     const db = getDb();
     const m = db.modules.find((x) => x.id === params.id);
     if (!m) throw notFound();
-    requireStaff(m.course_id, "edit_content");
+    const { course } = requireStaff(m.course_id, "edit_content");
+    requireNotArchived(course);
     const ids = new Set([m.id, ...db.modules.filter((x) => x.parent_id === m.id).map((x) => x.id)]);
     if (db.items.some((i) => ids.has(i.module_id) && db.grades.some((g) => g.assignment_id === i.id))) throw problem(409, "Conflict", "This section has graded work, so it can’t be deleted");
+    const removedItems = new Set(db.items.filter((i) => ids.has(i.module_id)).map((i) => i.id));
+    for (const itemId of removedItems) {
+      delete db.itemMarks[itemId];
+      delete db.itemCompletions[itemId];
+    }
     db.items = db.items.filter((i) => !ids.has(i.module_id));
     db.modules = db.modules.filter((x) => !ids.has(x.id));
+    removeRuleReferences(m.course_id, removedItems, ids);
+    recheckCourseProgress(m.course_id);
     return new HttpResponse(null, { status: 204 });
   }),
   http.post(`${A}/modules/:id/publish`, async ({ request, params }) => {
     const db = getDb();
     const m = db.modules.find((x) => x.id === params.id);
     if (!m) throw notFound();
-    requireStaff(m.course_id, "edit_content");
+    const { course } = requireStaff(m.course_id, "edit_content");
+    requireNotArchived(course);
     const b = (await request.json()) as { cascade?: boolean };
     if (typeof b.cascade !== "boolean") throw problem(422, "Validation failed", undefined, [{ field: "cascade", message: "Choose whether to publish what is inside" }]);
     m.status = "published";
@@ -583,13 +851,15 @@ export const coreHandlers = [
       for (const s of db.modules.filter((x) => ids.includes(x.id))) s.status = "published";
       for (const i of db.items.filter((x) => ids.includes(x.module_id) && x.status === "draft")) { i.status = "published"; i.last_published_at = MOCK_NOW.toISOString(); }
     }
+    recheckCourseProgress(m.course_id);
     return HttpResponse.json(m);
   }),
   http.post(`${A}/modules/:id/items`, async ({ request, params }) => {
     const db = getDb();
     const m = db.modules.find((x) => x.id === params.id);
     if (!m) throw notFound();
-    requireStaff(m.course_id, "edit_content");
+    const { course } = requireStaff(m.course_id, "edit_content");
+    requireNotArchived(course);
     const b = (await request.json()) as { type?: "lecture" | "shared_file"; title: string; body?: unknown; completion_policy?: Item["completion_policy"] | null; assignment?: Record<string, unknown> };
     const title = (b.title ?? "").trim();
     if (!title) throw problem(422, "Validation failed", undefined, [{ field: "title", message: "Give it a title" }]);
@@ -598,13 +868,16 @@ export const coreHandlers = [
     const a = b.assignment;
     if (a && a.type === "file") fileSettings((a.config as Record<string, unknown>) ?? {});
     const itemType = a ? String(a.type ?? "text") : (b.type ?? "lecture");
-    const defaultPolicy: Item["completion_policy"] = { kind: a ? (itemType === "no_submission" ? "graded" : "submitted") : "marked" };
+    const maxPoints = a ? decimal(a?.max_points ?? "10", "max_points") : null;
+    const completionPolicy = b.completion_policy != null
+      ? resolveCompletionPolicy(itemType, maxPoints, b.completion_policy)
+      : defaultCompletionPolicy(itemType);
     const item: DbItem = {
-      id, module_id: m.id, course_id: m.course_id, position: sibs.length + 1, kind: a ? "assignment" : "resource", type: itemType, title, body: (b.body ?? (itemType === "shared_file" ? {} : { v: 1, blocks: [] })) as Item["body"], completion_policy: b.completion_policy ?? defaultPolicy, status: "draft", publish_at: null,
+      id, module_id: m.id, course_id: m.course_id, position: sibs.length + 1, kind: a ? "assignment" : "resource", type: itemType, title, body: (b.body ?? (itemType === "shared_file" ? {} : { v: 1, blocks: [] })) as Item["body"], completion_policy: completionPolicy, status: "draft", publish_at: null,
       created_at: MOCK_NOW.toISOString(), updated_at: MOCK_NOW.toISOString(), last_published_at: null, unpublished_changes: false,
       ...(a ? {
         assignment: {
-          config: configFromWire(String(a?.type ?? "text"), (a?.config as Record<string, unknown>) ?? {}), max_points: decimal(a?.max_points ?? "10", "max_points"), is_bonus: false,
+          config: configFromWire(String(a?.type ?? "text"), (a?.config as Record<string, unknown>) ?? {}), max_points: maxPoints!, is_bonus: false,
           due_at: (a?.due_at as string | null) ?? null, on_deadline: (a?.on_deadline as "keep_draft" | "auto_submit" | null) ?? null,
           accept_late: (a?.accept_late as boolean | null) ?? null, late_until: null, max_attempts: a?.max_attempts === undefined ? 1 : (a.max_attempts as number | null),
         },
