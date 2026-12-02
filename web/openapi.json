@@ -6898,6 +6898,16 @@
         ],
         "type": "object"
       },
+      "ProgressFilterStatus": {
+        "description": "Completion filter for the staff course progress matrix (ADR-0099).",
+        "enum": [
+          "all",
+          "completed",
+          "in_progress",
+          "not_started"
+        ],
+        "type": "string"
+      },
       "ProgressItemColumn": {
         "description": "One visible tracked item column in the staff course progress matrix (ADR-0099).",
         "properties": {

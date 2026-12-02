@@ -311,7 +311,11 @@ impl AppState {
 }
 
 #[derive(OpenApi)]
-#[openapi(info(title = "Vumlo API"), modifiers(&SecurityAddon))]
+#[openapi(
+    info(title = "Vumlo API"),
+    components(schemas(api_types::ProgressFilterStatus)),
+    modifiers(&SecurityAddon)
+)]
 struct ApiDoc;
 
 /// The two ways to authenticate (ADR-0003): the web cookie and the bearer token.
