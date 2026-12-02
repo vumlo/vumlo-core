@@ -13,6 +13,7 @@ import { useAutosave } from "@/lib/autosave";
 import { dayLong, timeOf } from "@/lib/format";
 import { bodyOf, type Document, type Feature, type Item } from "@/lib/api/types";
 import { AuthorBar } from "./AuthorBar";
+import { CompletionPolicyField, completionPolicyPatch, useCompletionPolicy } from "./CompletionPolicyField";
 import { useT } from "@/lib/i18n";
 import { locale } from "@/lib/i18n/core";
 import type { MessageKey } from "@/lib/i18n/core";
@@ -35,14 +36,21 @@ export function LectureEditor({ item, courseId }: { item: Item; courseId: string
   const target = useMemo(() => ({ item: item.id }), [item.id]);
   const [doc, setDoc] = useState<Document>(initial);
   const [title, setTitle] = useState(item.title);
+  const [completionPolicy, setCompletionPolicy] = useCompletionPolicy(item);
   const [tab, setTab] = useState<"insert" | "style" | "page">("insert");
   const [find, setFind] = useState("");
   const [state, setState] = useState<EditorState>({ activeId: null, activeKind: null, formats: { bold: false, italic: false, strike: false, code: false } });
   const features = profiles.data?.profiles.find((p) => p.name === "full")?.features ?? FULL;
   const limit = profiles.data?.profiles.find((p) => p.name === "full")?.limits.max_document_bytes ?? 1_048_576;
 
-  const draft = useMemo(() => ({ doc, title }), [doc, title]);
-  const auto = useAutosave(draft, (d) => update.run(item.id, { title: d.title.trim() || item.title, body: d.doc }));
+  const draft = useMemo(() => ({ doc, title, completionPolicy }), [doc, title, completionPolicy]);
+  const auto = useAutosave(draft, (d) =>
+    update.run(item.id, {
+      title: d.title.trim() || item.title,
+      body: d.doc,
+      ...completionPolicyPatch(d.completionPolicy, item.completion_policy),
+    }),
+  );
   const words = useMemo(() => plainText(doc).split(/\s+/).filter(Boolean).length, [doc]);
   const minutes = Math.max(1, Math.round(words / 200));
   const bytes = useMemo(() => JSON.stringify(doc).length, [doc]);
@@ -140,6 +148,7 @@ export function LectureEditor({ item, courseId }: { item: Item; courseId: string
                 <p style={{ fontSize: 14 }}>{isDraft ? t("le.draftNote") : chip.tone === "accent" ? `${t("le.unpublishedChip")}${auto.savedAt ? `, ${t("sheet.saved", { time: timeOf(auto.savedAt) })}` : ""}` : t("home.allPublished")}</p>
                 {lastPublished && <p className="muted" style={{ fontSize: 13 }}>{t("le.lastPublished", { day: dayLong(lastPublished), code: info.data?.code ?? "" })}</p>}
               </div>
+              <CompletionPolicyField itemType={item.type} value={completionPolicy} onChange={setCompletionPolicy} error={update.error} />
               <div><p className={s.group}>{t("le.length")}</p><p style={{ fontSize: 14 }}>{t("le.lengthValue", { n: minutes, words: words.toLocaleString(locale()) })}</p></div>
               <div>
                 <div className="row" style={{ justifyContent: "space-between", fontSize: 14 }}><span>{t("le.size")}</span><span className="muted">{t("le.sizeValue", { kb: Math.max(1, Math.round(bytes / 1024)), mb: Math.round(limit / 1_048_576) })}</span></div>
