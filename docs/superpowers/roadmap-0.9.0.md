@@ -11,7 +11,7 @@ Every item below is done the same way: an ADR line (`docs/decisions/`), a spec (
 | 1 | Split `learning` into crates (ADR-0093) | Done. PR A #61, PR B #62, files-usage #63, PR C #64, all merged |
 | 2 | Org units and contextual roles (ADR-0094) | Done. PR A (backend) #65 and #66 merged; the web part (units page, unit picker, course screens driven by `can`) is built on `feat/units-web-activity-types`, together with item 3, awaiting review. Spec: `docs/superpowers/specs/2026-11-13-org-units-design.md` |
 | 3 | Activity type contract, replacing `BuiltinType` (ADR-0097) | Built on `feat/units-web-activity-types`, awaiting review: the `activity` crate, the registry, the five built-in types, capabilities in SQL, completion by the type's policy. The completion events stay in item 4. Spec: `docs/superpowers/specs/2026-11-14-activity-types-design.md` |
-| 4 | Progress: completion policies | Not started |
+| 4 | Progress: completion policies (ADR-0099) | Spec and 4-stage plans written on `docs/progress-completion`, awaiting review |
 | 5 | New modules: final grades, question bank, notifications, calendar, forums | Not started |
 | 6 | Interop: Moodle XML/GIFT, QTI, LTI 1.3, SCORM, H5P | Not started |
 | 7 | More setup choices for the admin when a Vumlo is created (installer and admin settings) | Not started; brainstorm after item 2 |
@@ -47,9 +47,9 @@ Built on `feat/units-web-activity-types`, in one delivery with the web part of i
 
 Not built, left to later items: the per-activity completion choice and the events `activity.completed` and `course.completed` (item 4); a type that comes from a module, which needs the edge `module-api -> activity` (items 5 and 6); telling the web app the capabilities (its per-type pages and `no_submission` filters stay).
 
-### 4. Progress
+### 4. Progress (ADR-0099)
 
-Completion policies, then `activity.completed` and `course.completed`. A policy decides; completion never comes straight from `submission.submitted`.
+Per-activity completion policies (`none`, `marked`, `submitted`, `graded`, `score_at_least`), configurable course completion (`all_tracked`, `all_tracked_and_pass_mark`, `off`) in the new `progress` crate (layer 11), emit-once `activity.completed` and `course.completed` events with async `course.progress_recheck`, plugin `progress:read`, student progress UI, and staff `/course/progress` matrix. A policy decides; completion never comes straight from `submission.submitted`. Spec: `docs/superpowers/specs/2026-12-02-progress-completion-design.md`; plans: `docs/superpowers/plans/2026-12-02-progress-stage-{1-item-policies,2-course-progress,3-plugins,4-web}.md`.
 
 ### 5. New modules
 
