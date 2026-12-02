@@ -897,6 +897,7 @@ async fn the_list_of_operations_is_the_api() {
             "GET /plugin-api/assignments/{id}/attempts",
             "GET /plugin-api/assignments/{id}/submissions",
             "GET /plugin-api/courses/{id}/members",
+            "GET /plugin-api/courses/{id}/progress",
             "GET /plugin-api/grades",
             "GET /plugin-api/submissions/{id}/answers",
             "GET /plugin-api/users/contact",
@@ -1217,6 +1218,92 @@ async fn an_admin_with_a_unit_role_uses_it_from_the_app() {
             200,
         )
         .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plugin_progress_route_denies_user_sessions_and_requires_plugin_scope() {
+    db_test(async |pool| {
+        let mut settings = common::test_settings();
+        settings.plugins.secret_key = vumlo_config::Secret::new("0123456789abcdef0123456789abcdef");
+        let (base, state) = common::spawn_app(pool.clone(), settings).await;
+        let env = Env {
+            http: common::Http::new(&base),
+            pool,
+            base,
+        };
+        let admin = env.user("plugin-authz-admin@x.edu", Role::Admin).await;
+        let app_admin = env
+            .app_user("plugin-authz-app-admin@x.edu", Role::Admin)
+            .await;
+        let owner = env.user("plugin-authz-owner@x.edu", Role::Teacher).await;
+        let student = env.user("plugin-authz-student@x.edu", Role::Student).await;
+        let (course, _module) = env.course(&owner, &[&student]).await;
+        let path = format!("/plugin-api/courses/{course}/progress");
+
+        // Unauthenticated requests and any human user session (bearer, web cookie, or console) are denied.
+        assert_eq!(env.http.get(&path).send().await.status, 401);
+        assert_eq!(
+            env.http.get(&path).cookie(&owner.token).send().await.status,
+            401
+        );
+        for token in [&owner.token, &student.token, &app_admin.token, &admin.token] {
+            let status = env.call("GET", token, &path, None).await.status;
+            assert!(
+                matches!(status, 401 | 403),
+                "user session must not call {path}: {status}"
+            );
+        }
+
+        // Only a plugin token granted `progress:read` succeeds; missing scope is 403.
+        let key = state.plugins.key.as_deref().expect("a plugin key");
+        let install = |id: &str, scopes: &[access::Scope]| {
+            let manifest = plugins::parse_manifest(
+                json!({
+                    "id": id,
+                    "version": "1",
+                    "api": "2",
+                    "scopes": access::Scope::ALL.map(access::Scope::as_str),
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap();
+            let db = state.db.clone();
+            let scopes = scopes.to_vec();
+            async move {
+                let mut conn = db.acquire().await.unwrap();
+                plugins::install(
+                    &mut conn,
+                    key,
+                    "http://127.0.0.1:9",
+                    &manifest,
+                    &scopes,
+                    &access::CourseScope::All,
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        let grades_only = install("grades-only", &[access::Scope::GradesRead]).await;
+        env.http
+            .get(&path)
+            .bearer(grades_only.token.expose())
+            .send()
+            .await
+            .problem(403);
+
+        let reader = install("progress-reader", &[access::Scope::ProgressRead]).await;
+        let ok = env
+            .http
+            .get(&path)
+            .bearer(reader.token.expose())
+            .send()
+            .await;
+        assert_eq!(ok.status, 200, "{}", String::from_utf8_lossy(&ok.body));
+        assert_eq!(ok.header("cache-control"), "no-store");
     })
     .await;
 }

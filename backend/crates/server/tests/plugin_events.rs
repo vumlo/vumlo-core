@@ -11,9 +11,14 @@ use plugins::{Installed, parse_manifest};
 use serde_json::{Value, json};
 use server::app::AppState;
 use sqlx::PgPool;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 use vumlo_config::Secret;
 
+// Existing tests in this file assert exact event sequences on submission/quiz actions, so keep
+// ALL_EVENTS at the original 9 events (note: `plugins::manifest::MAX_SUBSCRIPTIONS` is 10 while
+// `plugins::SUBSCRIBABLE` now has 11 entries).
 const ALL_EVENTS: [&str; 9] = [
     "submission.submitted",
     "grade.published",
@@ -965,6 +970,868 @@ async fn a_plugin_reads_the_announcements_of_the_courses_it_reaches() {
         let since = (chrono::Utc::now() + chrono::TimeDelta::hours(1))
             .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
         assert!(titles(&get(&all, &format!("?updated_since={since}")).await).is_empty());
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Course & activity completion events and `GET /plugin-api/courses/{id}/progress` (ADR-0099)
+// ---------------------------------------------------------------------------------------------
+
+type WebhookRequest = (axum::http::HeaderMap, Vec<u8>);
+
+#[derive(Clone, Default)]
+struct WebhookSink {
+    received: Arc<Mutex<Vec<WebhookRequest>>>,
+}
+
+impl WebhookSink {
+    async fn start() -> (String, Self) {
+        let sink = Self::default();
+        let app = axum::Router::new()
+            .route(
+                "/events",
+                axum::routing::post(
+                    async |axum::extract::State(sink): axum::extract::State<WebhookSink>,
+                           headers: axum::http::HeaderMap,
+                           body: axum::body::Bytes| {
+                        sink.received.lock().unwrap().push((headers, body.to_vec()));
+                        axum::http::StatusCode::ACCEPTED
+                    },
+                ),
+            )
+            .with_state(sink.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (base, sink)
+    }
+
+    fn clear(&self) {
+        self.received.lock().unwrap().clear();
+    }
+
+    fn take_verified(&self, secret: &str) -> Vec<(String, Value)> {
+        let items: Vec<_> = self.received.lock().unwrap().drain(..).collect();
+        let now = chrono::Utc::now().timestamp();
+        items
+            .into_iter()
+            .map(|(headers, body)| {
+                assert_eq!(
+                    headers
+                        .get("content-type")
+                        .expect("content-type header")
+                        .to_str()
+                        .unwrap(),
+                    "application/json"
+                );
+                let timestamp: i64 = headers
+                    .get("x-vumlo-timestamp")
+                    .expect("x-vumlo-timestamp header")
+                    .to_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!(
+                    (now - timestamp).abs() <= 30,
+                    "skewed timestamp {timestamp}"
+                );
+                let signature = headers
+                    .get("x-vumlo-signature")
+                    .expect("x-vumlo-signature header")
+                    .to_str()
+                    .unwrap();
+                let expected = plugins::sign(secret, timestamp, &body).unwrap();
+                assert_eq!(signature, expected);
+
+                let envelope: Value = serde_json::from_slice(&body).unwrap();
+                assert!(envelope["id"].as_str().is_some());
+                assert!(envelope["occurred_at"].as_str().is_some());
+                let event_type = envelope["type"].as_str().unwrap().to_owned();
+                let data = envelope["data"].clone();
+                (event_type, data)
+            })
+            .collect()
+    }
+}
+
+fn json_keys(value: &Value) -> Vec<String> {
+    value
+        .as_object()
+        .expect("json object")
+        .keys()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+impl World {
+    async fn install_plugin(
+        &self,
+        id: &str,
+        base_url: &str,
+        subscribes: &[&str],
+        granted: &[Scope],
+        courses: CourseScope,
+    ) -> Installed {
+        let manifest = parse_manifest(
+            json!({
+                "id": id,
+                "version": "1",
+                "api": "2",
+                "subscribes": subscribes,
+                "scopes": Scope::ALL.map(Scope::as_str),
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        let key = self.state.plugins.key.as_deref().expect("a plugin key");
+        let mut conn = self.state.db.acquire().await.unwrap();
+        plugins::install(&mut conn, key, base_url, &manifest, granted, &courses)
+            .await
+            .unwrap()
+    }
+
+    async fn deliver_webhooks(&self) {
+        self.pump().await;
+        let deliverer = self
+            .state
+            .plugin_deliverer()
+            .expect("the deliverer")
+            .expect("a plugin key is set");
+        while deliverer
+            .once(&self.state.db)
+            .await
+            .expect("webhook delivery")
+            > 0
+        {}
+    }
+
+    async fn delivery_count(&self, event_type: Option<&str>) -> i64 {
+        match event_type {
+            Some(kind) => sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM plugins.deliveries WHERE event_type = $1",
+            )
+            .bind(kind)
+            .fetch_one(&self.env.pool)
+            .await
+            .unwrap(),
+            None => sqlx::query_scalar::<_, i64>("SELECT count(*) FROM plugins.deliveries")
+                .fetch_one(&self.env.pool)
+                .await
+                .unwrap(),
+        }
+    }
+
+    async fn delivery_states_for(&self, plugin: &str) -> Vec<(String, Value, bool)> {
+        sqlx::query_as(
+            "SELECT d.event_type, d.data, d.delivered_at IS NOT NULL
+             FROM plugins.deliveries d
+             JOIN plugins.plugin_installs i ON i.id = d.install_id
+             WHERE i.plugin_id = $1
+             ORDER BY d.id",
+        )
+        .bind(plugin)
+        .fetch_all(&self.env.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn outbox_count(&self, kind: &str, unprocessed_only: bool) -> i64 {
+        if unprocessed_only {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM events.outbox WHERE type = $1 AND processed_at IS NULL",
+            )
+            .bind(kind)
+            .fetch_one(&self.env.pool)
+            .await
+            .unwrap()
+        } else {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM events.outbox WHERE type = $1")
+                .bind(kind)
+                .fetch_one(&self.env.pool)
+                .await
+                .unwrap()
+        }
+    }
+
+    async fn lecture(&self, module: Uuid, policy: Value, publish: bool) -> Uuid {
+        let id = id_of(
+            &self
+                .env
+                .ok(
+                    "POST",
+                    &self.teacher.token,
+                    &format!("/modules/{module}/items"),
+                    Some(json!({
+                        "kind": "text",
+                        "title": "Lecture",
+                        "body": doc("content"),
+                        "completion_policy": policy,
+                    })),
+                    201,
+                )
+                .await,
+        );
+        if publish {
+            self.publish(id).await;
+        }
+        id
+    }
+
+    async fn no_submission(
+        &self,
+        module: Uuid,
+        max_points: &str,
+        policy: Value,
+        publish: bool,
+    ) -> Uuid {
+        let id = id_of(
+            &self
+                .env
+                .ok(
+                    "POST",
+                    &self.teacher.token,
+                    &format!("/modules/{module}/items"),
+                    Some(json!({
+                        "kind": "assignment",
+                        "title": "Assessment",
+                        "assignment": {
+                            "type": "no_submission",
+                            "max_points": max_points,
+                        },
+                        "completion_policy": policy,
+                    })),
+                    201,
+                )
+                .await,
+        );
+        if publish {
+            self.publish(id).await;
+        }
+        id
+    }
+
+    async fn mark_done(&self, who: &Account, item: Uuid) {
+        self.env
+            .ok(
+                "PUT",
+                &who.token,
+                &format!("/items/{item}/completion"),
+                None,
+                204,
+            )
+            .await;
+    }
+
+    async fn unmark_done(&self, who: &Account, item: Uuid) {
+        self.env
+            .ok(
+                "DELETE",
+                &who.token,
+                &format!("/items/{item}/completion"),
+                None,
+                204,
+            )
+            .await;
+    }
+
+    async fn save_grade(&self, assignment: Uuid, student_id: Uuid, score: Option<&str>) {
+        self.env
+            .ok(
+                "PUT",
+                &self.teacher.token,
+                &format!("/assignments/{assignment}/grades/{student_id}"),
+                Some(json!({"score": score, "feedback": null})),
+                200,
+            )
+            .await;
+    }
+
+    async fn publish_grade_for(&self, assignment: Uuid, student_id: Uuid) {
+        self.env
+            .ok(
+                "POST",
+                &self.teacher.token,
+                &format!("/assignments/{assignment}/grades/publish"),
+                Some(json!({"students": [student_id]})),
+                200,
+            )
+            .await;
+    }
+
+    async fn plugin_get(&self, plugin: &Installed, path: &str) -> common::Resp {
+        common::Http::new(&self.env.base)
+            .get(&format!("/plugin-api{path}"))
+            .bearer(plugin.token.expose())
+            .send()
+            .await
+    }
+}
+
+#[tokio::test]
+async fn activity_and_course_completed_deliver_signed_ids_only_webhooks_scoped_by_course_grant() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let (course_b, module_b) = w.env.course(&w.teacher, &[&w.student]).await;
+        let lec_a = w.lecture(w.module, json!({"kind": "marked"}), true).await;
+        let lec_b = w.lecture(module_b, json!({"kind": "marked"}), true).await;
+        w.forget().await;
+
+        let (url_only_a, sink_only_a) = WebhookSink::start().await;
+        let (url_all, sink_all) = WebhookSink::start().await;
+        let only_a = w
+            .install_plugin(
+                "only-a",
+                &url_only_a,
+                &["activity.completed", "course.completed"],
+                &Scope::ALL,
+                CourseScope::Only(vec![w.course]),
+            )
+            .await;
+        let all = w
+            .install_plugin(
+                "all-courses",
+                &url_all,
+                &["activity.completed", "course.completed"],
+                &Scope::ALL,
+                CourseScope::All,
+            )
+            .await;
+        w.install_plugin(
+            "none",
+            "http://127.0.0.1:9",
+            &["activity.completed", "course.completed"],
+            &Scope::ALL,
+            CourseScope::Only(Vec::new()),
+        )
+        .await;
+
+        // Completing the sole item in course_a and course_b triggers activity + course webhooks.
+        w.mark_done(&w.student, lec_a).await;
+        w.deliver_webhooks().await;
+        w.mark_done(&w.student, lec_b).await;
+        w.deliver_webhooks().await;
+
+        let received_only_a = sink_only_a.take_verified(&only_a.secret);
+        assert_eq!(
+            received_only_a,
+            vec![
+                (
+                    "activity.completed".to_owned(),
+                    json!({"course_id": w.course, "item_id": lec_a, "student_id": w.student.id}),
+                ),
+                (
+                    "course.completed".to_owned(),
+                    json!({"course_id": w.course, "student_id": w.student.id}),
+                ),
+            ]
+        );
+        assert_eq!(
+            json_keys(&received_only_a[0].1),
+            ["course_id", "item_id", "student_id"]
+        );
+        assert_eq!(
+            json_keys(&received_only_a[1].1),
+            ["course_id", "student_id"]
+        );
+
+        let received_all = sink_all.take_verified(&all.secret);
+        assert_eq!(
+            received_all,
+            vec![
+                (
+                    "activity.completed".to_owned(),
+                    json!({"course_id": w.course, "item_id": lec_a, "student_id": w.student.id}),
+                ),
+                (
+                    "course.completed".to_owned(),
+                    json!({"course_id": w.course, "student_id": w.student.id}),
+                ),
+                (
+                    "activity.completed".to_owned(),
+                    json!({"course_id": course_b, "item_id": lec_b, "student_id": w.student.id}),
+                ),
+                (
+                    "course.completed".to_owned(),
+                    json!({"course_id": course_b, "student_id": w.student.id}),
+                ),
+            ]
+        );
+        for (kind, payload) in &received_all {
+            if kind == "activity.completed" {
+                assert_eq!(json_keys(payload), ["course_id", "item_id", "student_id"]);
+            } else {
+                assert_eq!(json_keys(payload), ["course_id", "student_id"]);
+            }
+        }
+
+        // Verify persisted deliveries are marked delivered and empty-grant plugins owe nothing.
+        let db_only_a = w.delivery_states_for("only-a").await;
+        assert_eq!(db_only_a.len(), 2);
+        assert!(db_only_a.iter().all(|(_, _, delivered)| *delivered));
+        let db_all = w.delivery_states_for("all-courses").await;
+        assert_eq!(db_all.len(), 4);
+        assert!(db_all.iter().all(|(_, _, delivered)| *delivered));
+        assert!(w.delivery_states_for("none").await.is_empty());
+
+        // Emit-once: unmarking and re-marking lec_a sends no duplicate webhooks.
+        w.unmark_done(&w.student, lec_a).await;
+        w.mark_done(&w.student, lec_a).await;
+        w.deliver_webhooks().await;
+        assert!(sink_only_a.take_verified(&only_a.secret).is_empty());
+        assert!(sink_all.take_verified(&all.secret).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn course_progress_recheck_is_rejected_by_manifests_and_never_delivered_to_plugins() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+
+        let err = parse_manifest(
+            json!({
+                "id": "bad-recheck",
+                "version": "1",
+                "api": "2",
+                "subscribes": ["course.progress_recheck"],
+                "scopes": ["progress:read"],
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, plugins::PluginsError::Manifest(_)), "{err}");
+        assert!(err.to_string().contains("course.progress_recheck"), "{err}");
+
+        let (url, sink) = WebhookSink::start().await;
+        let watcher = w
+            .install_plugin(
+                "watcher",
+                &url,
+                &["activity.completed", "course.completed"],
+                &Scope::ALL,
+                CourseScope::All,
+            )
+            .await;
+
+        let lec_1 = w.lecture(w.module, json!({"kind": "marked"}), true).await;
+        let lec_2 = w.lecture(w.module, json!({"kind": "marked"}), true).await;
+        let lec_extra = w.lecture(w.module, json!({"kind": "marked"}), true).await;
+        w.forget().await;
+        sink.clear();
+
+        // Triggering course.progress_recheck without any newly completed state creates 0 deliveries.
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/items/{lec_extra}"),
+                None,
+                204,
+            )
+            .await;
+        assert_eq!(w.outbox_count("course.progress_recheck", true).await, 1);
+        assert_eq!(w.delivery_count(None).await, 0);
+
+        w.deliver_webhooks().await;
+        assert_eq!(w.outbox_count("course.progress_recheck", true).await, 0);
+        assert_eq!(w.delivery_count(None).await, 0);
+        assert!(sink.take_verified(&watcher.secret).is_empty());
+
+        // Student completes lec_1 (not course yet because lec_2 remains).
+        w.mark_done(&w.student, lec_1).await;
+        w.deliver_webhooks().await;
+        assert_eq!(
+            sink.take_verified(&watcher.secret),
+            [(
+                "activity.completed".to_owned(),
+                json!({"course_id": w.course, "item_id": lec_1, "student_id": w.student.id}),
+            )]
+        );
+        w.forget().await;
+
+        // Deleting lec_2 emits course.progress_recheck; processing it creates 0 plugin deliveries
+        // for `course.progress_recheck`, and only emits `course.completed` for delivery.
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/items/{lec_2}"),
+                None,
+                204,
+            )
+            .await;
+        assert_eq!(w.outbox_count("course.progress_recheck", true).await, 1);
+        assert_eq!(w.delivery_count(None).await, 0);
+
+        // First outbox step processes `course.progress_recheck` alone.
+        assert_eq!(
+            events::process_once(&w.state.db, &w.state.event_handlers())
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(w.outbox_count("course.progress_recheck", true).await, 0);
+        assert_eq!(
+            w.delivery_count(None).await,
+            0,
+            "processing course.progress_recheck must not create plugin deliveries"
+        );
+
+        w.deliver_webhooks().await;
+        assert_eq!(
+            sink.take_verified(&watcher.secret),
+            [(
+                "course.completed".to_owned(),
+                json!({"course_id": w.course, "student_id": w.student.id}),
+            )]
+        );
+        assert_eq!(w.delivery_count(Some("course.progress_recheck")).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plugin_course_progress_enforces_scope_course_grant_auth_and_not_found() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let (course_b, _) = w.env.course(&w.teacher, &[&w.student]).await;
+
+        let grades_only = w
+            .install_plugin(
+                "grades-only",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::GradesRead],
+                CourseScope::All,
+            )
+            .await;
+        let only_a = w
+            .install_plugin(
+                "only-a",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::ProgressRead],
+                CourseScope::Only(vec![w.course]),
+            )
+            .await;
+        let none = w
+            .install_plugin(
+                "none",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::ProgressRead],
+                CourseScope::Only(Vec::new()),
+            )
+            .await;
+        let all = w
+            .install_plugin(
+                "all",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::ProgressRead],
+                CourseScope::All,
+            )
+            .await;
+
+        let unknown = Uuid::now_v7();
+        let path_a = format!("/courses/{}/progress", w.course);
+        let path_b = format!("/courses/{course_b}/progress");
+        let path_unknown = format!("/courses/{unknown}/progress");
+
+        // Holding grades:read + CourseScope::All without progress:read is always 403.
+        for path in [&path_a, &path_b, &path_unknown] {
+            w.plugin_get(&grades_only, path).await.problem(403);
+        }
+
+        // CourseScope::Only([course_a]): 200 for course_a, 403 for course_b and unknown (no leak).
+        assert_eq!(w.plugin_get(&only_a, &path_a).await.status, 200);
+        w.plugin_get(&only_a, &path_b).await.problem(403);
+        w.plugin_get(&only_a, &path_unknown).await.problem(403);
+
+        // CourseScope::Only([]): 403 even on course_a.
+        w.plugin_get(&none, &path_a).await.problem(403);
+
+        // CourseScope::All: 200 on real courses, 404 on unknown course.
+        assert_eq!(w.plugin_get(&all, &path_a).await.status, 200);
+        assert_eq!(w.plugin_get(&all, &path_b).await.status, 200);
+        w.plugin_get(&all, &path_unknown).await.problem(404);
+
+        // User bearer tokens, console session, missing token, and bad token are denied (401/403).
+        common::Http::new(&w.env.base)
+            .get(&format!("/plugin-api{path_a}"))
+            .send()
+            .await
+            .problem(401);
+        for user_token in [&w.teacher.token, &w.student.token, &w.admin.token] {
+            let resp = common::Http::new(&w.env.base)
+                .get(&format!("/plugin-api{path_a}"))
+                .bearer(user_token)
+                .send()
+                .await;
+            assert!(
+                matches!(resp.status, 401 | 403),
+                "user token must not access plugin progress endpoint: {}",
+                resp.status
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plugin_course_progress_paginates_excludes_non_students_drafts_and_off() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let s3 = w.env.user("s3@x.edu", Role::Student).await;
+        let assistant = w.env.user("assistant@x.edu", Role::Student).await;
+        let former = w.env.user("former@x.edu", Role::Student).await;
+        let disabled = w.env.user("disabled@x.edu", Role::Student).await;
+
+        for (user, role) in [
+            (&w.other_student, "student"),
+            (&s3, "student"),
+            (&assistant, "assistant"),
+            (&former, "student"),
+            (&disabled, "student"),
+        ] {
+            w.env
+                .ok(
+                    "PUT",
+                    &w.teacher.token,
+                    &format!("/courses/{}/members/{}", w.course, user.id),
+                    Some(json!({"role": role})),
+                    200,
+                )
+                .await;
+        }
+
+        // Configure `all_tracked_and_pass_mark` with pass_mark = 60.
+        w.env
+            .ok(
+                "PUT",
+                &w.teacher.token,
+                &format!("/courses/{}/gradebook/settings", w.course),
+                Some(json!({"target": "100", "pass_mark": "60", "layout": "course"})),
+                200,
+            )
+            .await;
+        w.env
+            .ok(
+                "PUT",
+                &w.teacher.token,
+                &format!("/courses/{}/completion-settings", w.course),
+                Some(json!({"mode": "all_tracked_and_pass_mark"})),
+                200,
+            )
+            .await;
+
+        let marked_lec = w.lecture(w.module, json!({"kind": "marked"}), true).await;
+        let graded_assign = w
+            .no_submission(w.module, "50", json!({"kind": "graded"}), true)
+            .await;
+        let score_assign = w
+            .no_submission(
+                w.module,
+                "50",
+                json!({"kind": "score_at_least", "points": "30"}),
+                true,
+            )
+            .await;
+
+        // Former and disabled students complete the lecture before removal/disabling.
+        w.mark_done(&former, marked_lec).await;
+        w.mark_done(&disabled, marked_lec).await;
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{}/members/{}", w.course, former.id),
+                None,
+                204,
+            )
+            .await;
+        w.env
+            .ok(
+                "PATCH",
+                &w.admin.token,
+                &format!("/admin/users/{}", disabled.id),
+                Some(json!({"status": "disabled"})),
+                200,
+            )
+            .await;
+        w.pump().await;
+
+        let (url, sink) = WebhookSink::start().await;
+        let reader = w
+            .install_plugin(
+                "reader",
+                &url,
+                &["activity.completed", "course.completed"],
+                &[Scope::ProgressRead],
+                CourseScope::All,
+            )
+            .await;
+
+        // s1 (w.student): all 3 items complete, published total 70 >= 60 -> course_completed = true.
+        w.mark_done(&w.student, marked_lec).await;
+        w.save_grade(graded_assign, w.student.id, Some("30")).await;
+        w.publish_grade_for(graded_assign, w.student.id).await;
+        w.save_grade(score_assign, w.student.id, Some("40")).await;
+        w.publish_grade_for(score_assign, w.student.id).await;
+
+        // s2 (w.other_student): only draft grades on graded + score_at_least -> completed_count = 0.
+        w.save_grade(graded_assign, w.other_student.id, Some("45"))
+            .await;
+        w.save_grade(score_assign, w.other_student.id, Some("47"))
+            .await;
+
+        // s3: 3/3 items complete via published grades (25 + 30 = 55 < 60), plus unpublished draft 49
+        // that would push total above 60 if leaked -> course_completed must remain false.
+        w.mark_done(&s3, marked_lec).await;
+        w.save_grade(graded_assign, s3.id, Some("25")).await;
+        w.publish_grade_for(graded_assign, s3.id).await;
+        w.save_grade(score_assign, s3.id, Some("30")).await;
+        w.publish_grade_for(score_assign, s3.id).await;
+        w.save_grade(graded_assign, s3.id, Some("49")).await;
+
+        // Draft grades never emit activity.completed or course.completed webhooks.
+        w.deliver_webhooks().await;
+        let webhooks = sink.take_verified(&reader.secret);
+        assert!(
+            webhooks
+                .iter()
+                .all(|(_, data)| data["student_id"] != json!(w.other_student.id)),
+            "draft grades must not emit completion events: {webhooks:?}"
+        );
+        let course_completed_for: Vec<Uuid> = webhooks
+            .iter()
+            .filter(|(kind, _)| kind == "course.completed")
+            .map(|(_, data)| Uuid::parse_str(data["student_id"].as_str().unwrap()).unwrap())
+            .collect();
+        assert_eq!(course_completed_for, vec![w.student.id]);
+
+        // Paginate with limit=1 across the 3 active students; verify no-store, ordering, and shape.
+        let mut cursor: Option<String> = None;
+        let mut pages = Vec::new();
+        for page_idx in 0..3 {
+            let query = match &cursor {
+                Some(c) => format!("/courses/{}/progress?limit=1&cursor={c}", w.course),
+                None => format!("/courses/{}/progress?limit=1", w.course),
+            };
+            let resp = w.plugin_get(&reader, &query).await;
+            assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+            assert_eq!(resp.header("cache-control"), "no-store");
+            let body_text = String::from_utf8_lossy(&resp.body);
+            assert!(
+                !body_text.contains("@x.edu")
+                    && !body_text.contains("Test")
+                    && !body_text.contains("User"),
+                "PII leaked into plugin progress response: {body_text}"
+            );
+
+            let body = resp.json();
+            assert_eq!(json_keys(&body), ["items", "next_cursor"]);
+            let items = body["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1, "page {page_idx}: {body}");
+            assert_eq!(
+                json_keys(&items[0]),
+                [
+                    "completed_at",
+                    "completed_count",
+                    "course_completed",
+                    "student_id",
+                    "total_count",
+                ]
+            );
+            pages.push(items[0].clone());
+            cursor = body["next_cursor"].as_str().map(str::to_owned);
+            if page_idx < 2 {
+                assert!(cursor.is_some(), "expected next_cursor on page {page_idx}");
+            } else {
+                assert!(cursor.is_none(), "expected null next_cursor on final page");
+            }
+        }
+
+        let got_ids: Vec<Uuid> = pages
+            .iter()
+            .map(|item| Uuid::parse_str(item["student_id"].as_str().unwrap()).unwrap())
+            .collect();
+        let mut expected_ids = vec![w.student.id, w.other_student.id, s3.id];
+        expected_ids.sort();
+        assert_eq!(got_ids, expected_ids);
+
+        let by_student = |id: Uuid| -> &Value {
+            pages
+                .iter()
+                .find(|row| row["student_id"] == json!(id))
+                .expect("student row")
+        };
+        let row_s1 = by_student(w.student.id);
+        assert_eq!(row_s1["completed_count"], 3);
+        assert_eq!(row_s1["total_count"], 3);
+        assert_eq!(row_s1["course_completed"], true);
+        assert!(row_s1["completed_at"].is_string());
+
+        let row_s2 = by_student(w.other_student.id);
+        assert_eq!(row_s2["completed_count"], 0);
+        assert_eq!(row_s2["total_count"], 3);
+        assert_eq!(row_s2["course_completed"], false);
+        assert_eq!(row_s2["completed_at"], Value::Null);
+
+        let row_s3 = by_student(s3.id);
+        assert_eq!(row_s3["completed_count"], 3);
+        assert_eq!(row_s3["total_count"], 3);
+        assert_eq!(row_s3["course_completed"], false);
+        assert_eq!(row_s3["completed_at"], Value::Null);
+
+        // Query validation checks.
+        for bad in [
+            format!("/courses/{}/progress?cursor=bad-cursor", w.course),
+            format!("/courses/{}/progress?limit=0", w.course),
+            format!("/courses/{}/progress?limit=101", w.course),
+        ] {
+            w.plugin_get(&reader, &bad).await.problem(422);
+        }
+
+        // Switching to `mode == "off"` returns 0/0, false, null for every active student.
+        w.env
+            .ok(
+                "PUT",
+                &w.teacher.token,
+                &format!("/courses/{}/completion-settings", w.course),
+                Some(json!({"mode": "off"})),
+                200,
+            )
+            .await;
+        w.deliver_webhooks().await;
+        assert!(sink.take_verified(&reader.secret).is_empty());
+
+        let off_resp = w
+            .plugin_get(&reader, &format!("/courses/{}/progress", w.course))
+            .await;
+        assert_eq!(off_resp.status, 200);
+        assert_eq!(off_resp.header("cache-control"), "no-store");
+        let off_body = off_resp.json();
+        assert_eq!(off_body["next_cursor"], Value::Null);
+        let off_items = off_body["items"].as_array().unwrap();
+        let off_ids: Vec<Uuid> = off_items
+            .iter()
+            .map(|item| Uuid::parse_str(item["student_id"].as_str().unwrap()).unwrap())
+            .collect();
+        assert_eq!(off_ids, expected_ids);
+        for item in off_items {
+            assert_eq!(item["completed_count"], 0);
+            assert_eq!(item["total_count"], 0);
+            assert_eq!(item["course_completed"], false);
+            assert_eq!(item["completed_at"], Value::Null);
+        }
     })
     .await;
 }

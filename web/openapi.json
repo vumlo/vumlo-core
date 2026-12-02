@@ -1406,6 +1406,57 @@
         ],
         "type": "object"
       },
+      "CompletionMode": {
+        "description": "How a course decides whether a student has completed it (ADR-0099).",
+        "enum": [
+          "all_tracked",
+          "all_tracked_and_pass_mark",
+          "off"
+        ],
+        "type": "string"
+      },
+      "CompletionPolicyDto": {
+        "description": "The completion policy of an item (ADR-0099).",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CompletionPolicyKind"
+          },
+          "points": {
+            "description": "Threshold score as a decimal string; present only when `kind` is `score_at_least`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "CompletionPolicyKind": {
+        "description": "How a student completes an item (ADR-0099).",
+        "enum": [
+          "none",
+          "marked",
+          "submitted",
+          "graded",
+          "score_at_least"
+        ],
+        "type": "string"
+      },
+      "CompletionSettingsDto": {
+        "description": "A course's completion settings (ADR-0099).",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CompletionMode"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
       "Condition": {
         "description": "One condition of a rule.\n\n`completed` names an item (`item_id`) or a module (`module_id`), not both. An assignment is done\nwhen the student has submitted it or has a published score; a text or file item, when the\nstudent marks it (`PUT /items/{id}/completion`); a module, when it has items the student can see\nand all of them are done.\n\n`score_at_least` names an assignment (`item_id`) and `points`, a decimal string above 0, at most\nwhat the assignment is worth.",
         "properties": {
@@ -1596,6 +1647,9 @@
           "manage_course": {
             "type": "boolean"
           },
+          "manage_progress": {
+            "type": "boolean"
+          },
           "manage_roster": {
             "type": "boolean"
           },
@@ -1608,7 +1662,8 @@
           "edit_content",
           "grade",
           "manage_roster",
-          "manage_course"
+          "manage_course",
+          "manage_progress"
         ],
         "type": "object"
       },
@@ -1904,6 +1959,39 @@
         ],
         "type": "object"
       },
+      "CourseProgressMatrix": {
+        "description": "The staff course progress matrix across active students and visible tracked items (ADR-0099).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProgressItemColumn"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CompletionMode"
+          },
+          "pass_mark": {
+            "description": "Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "students": {
+            "items": {
+              "$ref": "#/components/schemas/ProgressStudentRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "items",
+          "students"
+        ],
+        "type": "object"
+      },
       "CourseRef": {
         "description": "A course, as a line of the teacher's overview.",
         "properties": {
@@ -2034,6 +2122,17 @@
               {
                 "$ref": "#/components/schemas/Document",
                 "description": "A block document (ADR-0025). Defaults to the empty document. For an assignment it is the\ndescription. For a shared file it is `{file_id?, description?}` and defaults to `{}`: the\nfile is uploaded (`POST /files?for=item:{id}`) once the item exists and named with\n`PATCH /items/{id}`. It is read as a JSON value so that a rejection can name the path."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completion_policy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CompletionPolicyDto",
+                "description": "What makes this item complete for a student (ADR-0099). Omit for the type's default."
               },
               {
                 "type": "null"
@@ -3623,6 +3722,9 @@
             "$ref": "#/components/schemas/Document",
             "description": "A block document (ADR-0025) for a lecture and an assignment, `{file_id?, description?}`\nfor a shared file. The server returns the stored body as is."
           },
+          "completion_policy": {
+            "$ref": "#/components/schemas/CompletionPolicyDto"
+          },
           "course_id": {
             "format": "uuid",
             "type": "string"
@@ -3693,6 +3795,7 @@
           "title",
           "body",
           "status",
+          "completion_policy",
           "created_at",
           "updated_at"
         ],
@@ -3881,6 +3984,9 @@
               }
             ]
           },
+          "completion_policy": {
+            "$ref": "#/components/schemas/CompletionPolicyDto"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -3931,7 +4037,8 @@
           "type",
           "title",
           "status",
-          "position"
+          "position",
+          "completion_policy"
         ],
         "type": "object"
       },
@@ -4619,6 +4726,60 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "MyProgress": {
+        "description": "A student's own progress in one course (ADR-0099).",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "completed_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "course_completed": {
+            "type": "boolean"
+          },
+          "current_total": {
+            "description": "Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CompletionMode"
+          },
+          "pass_mark": {
+            "description": "Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pass_mark_met": {
+            "description": "Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "total_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "completed_count",
+          "total_count",
+          "course_completed"
         ],
         "type": "object"
       },
@@ -5653,6 +5814,58 @@
         ],
         "type": "object"
       },
+      "Page_PluginStudentProgress": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "One active student's progress in a course (ADR-0099).",
+              "properties": {
+                "completed_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "completed_count": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "course_completed": {
+                  "type": "boolean"
+                },
+                "student_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "total_count": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "student_id",
+                "completed_count",
+                "total_count",
+                "course_completed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass as `cursor` to get the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_PluginSubmissionItem": {
         "properties": {
           "items": {
@@ -6499,6 +6712,40 @@
         ],
         "type": "string"
       },
+      "PluginStudentProgress": {
+        "description": "One active student's progress in a course (ADR-0099).",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "completed_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "course_completed": {
+            "type": "boolean"
+          },
+          "student_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "total_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "student_id",
+          "completed_count",
+          "total_count",
+          "course_completed"
+        ],
+        "type": "object"
+      },
       "PluginSubmission": {
         "description": "A submitted attempt as a plugin with `submissions:read` sees it: which work, whose, and what it\nsays. No draft, no score and no grade.",
         "properties": {
@@ -6626,6 +6873,123 @@
           "student"
         ],
         "type": "string"
+      },
+      "ProgressCell": {
+        "description": "One student's completion state on one tracked item (ADR-0099).",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "item_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "done"
+        ],
+        "type": "object"
+      },
+      "ProgressItemColumn": {
+        "description": "One visible tracked item column in the staff course progress matrix (ADR-0099).",
+        "properties": {
+          "completion_policy": {
+            "$ref": "#/components/schemas/CompletionPolicyDto"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "item_type": {
+            "type": "string"
+          },
+          "module_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "module_id",
+          "title",
+          "item_type",
+          "completion_policy"
+        ],
+        "type": "object"
+      },
+      "ProgressStudentRow": {
+        "description": "One active student row in the staff course progress matrix (ADR-0099).",
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "completed_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "course_completed": {
+            "type": "boolean"
+          },
+          "current_total": {
+            "description": "Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProgressCell"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pass_mark_met": {
+            "description": "Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "student_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "surname": {
+            "type": "string"
+          },
+          "total_count": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "student_id",
+          "name",
+          "surname",
+          "completed_count",
+          "total_count",
+          "course_completed",
+          "items"
+        ],
+        "type": "object"
       },
       "PublishGradesRequest": {
         "description": "Copies draft to published. The body is required and has no default.",
@@ -8067,6 +8431,18 @@
         },
         "type": "object"
       },
+      "UpdateCompletionSettingsRequest": {
+        "description": "Replaces a course's completion settings (ADR-0099).",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CompletionMode"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
       "UpdateCourseInfoRequest": {
         "description": "Only the fields present change.",
         "properties": {
@@ -8145,6 +8521,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "completion_policy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CompletionPolicyDto",
+                "description": "What makes this item complete for a student (ADR-0099). Omit (or send `null`) to keep it."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "config": {
@@ -13079,6 +13466,176 @@
         ]
       }
     },
+    "/api/v1/courses/{id}/completion-settings": {
+      "get": {
+        "operationId": "get_completion_settings",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletionSettingsDto"
+                }
+              }
+            },
+            "description": "Course completion settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reads the course completion mode. Anyone who may view the course.",
+        "tags": [
+          "progress"
+        ]
+      },
+      "put": {
+        "operationId": "put_completion_settings",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCompletionSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompletionSettingsDto"
+                }
+              }
+            },
+            "description": "Updated course completion settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller may see the course but not change completion settings"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The course is archived"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid completion mode for the institution scale or pass mark"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Replaces the course completion mode. Staff, admins, and unit grants with `edit_content` or\n`manage_courses`; not in an archived course.",
+        "tags": [
+          "progress"
+        ]
+      }
+    },
     "/api/v1/courses/{id}/content": {
       "get": {
         "description": "Staff and admins see everything. A student sees only what is published and not scheduled\nlater, on every level, and nothing at all while the course is a draft. The tree is not paged:\nit is bounded and ordered by position, not by id (ADR-0018 pages id-ordered lists).",
@@ -13949,7 +14506,7 @@
                 }
               }
             },
-            "description": "The twelve-point scale has no course total"
+            "description": "The twelve-point scale has no course total, the course is archived, or `pass_mark` is required by course completion"
           },
           "422": {
             "content": {
@@ -13970,7 +14527,7 @@
             "bearer": []
           }
         ],
-        "summary": "Replaces the target, the pass mark and the layout of a course. Staff and admins; not in an\narchived course; `409` on the twelve-point scale.",
+        "summary": "Replaces the target, the pass mark and the layout of a course. Staff and admins; not in an\narchived course; `409` on the twelve-point scale or when clearing `pass_mark` while\n`all_tracked_and_pass_mark` is active.",
         "tags": [
           "gradebook"
         ]
@@ -15290,6 +15847,77 @@
         ]
       }
     },
+    "/api/v1/courses/{id}/my-progress": {
+      "get": {
+        "operationId": "get_my_progress",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyProgress"
+                }
+              }
+            },
+            "description": "The caller's course progress"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller is not an active student of the course"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reads the calling student's own live course progress. Students of a published or archived course\nonly.",
+        "tags": [
+          "progress"
+        ]
+      }
+    },
     "/api/v1/courses/{id}/owner": {
       "put": {
         "description": "The new owner must be an active teacher or admin. A teacher becomes a course teacher in the\nsame transaction; an admin owns the course without a membership. The previous owner stays a\ncourse teacher. Idempotent for the current owner. Audited whoever calls it (ADR-0037).",
@@ -15512,6 +16140,105 @@
         "summary": "What the plugins reported about a course, by plugin and key. Staff and admins of the course.",
         "tags": [
           "plugin-api"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/progress": {
+      "get": {
+        "operationId": "get_course_progress",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filters students by name, surname, or email; at most 100 characters.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filters students by completion status (`all`, `completed`, `in_progress`, `not_started`).",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProgressFilterStatus"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseProgressMatrix"
+                }
+              }
+            },
+            "description": "The course progress matrix"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller may see the course but not student progress"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid query filters"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reads the staff course progress matrix across active students and visible tracked items.\nStaff, admins, and unit grants with `view_grades`.",
+        "tags": [
+          "progress"
         ]
       }
     },
@@ -17327,7 +18054,7 @@
         ]
       },
       "patch": {
-        "description": "For an assignment `config`, `max_points` and `is_bonus` may change too; the grading scale\nlimits apply when `max_points` is raised or a bonus assignment becomes regular. `class_on` is\nfor `no_submission` assignments. They are rejected for a `text` item. `type` and `kind` cannot change: sending them has no effect.",
+        "description": "For an assignment `config`, `max_points` and `is_bonus` may change too; the grading scale\nlimits apply when `max_points` is raised or a bonus assignment becomes regular. `class_on` is\nfor `no_submission` assignments. They are rejected for a `text` item. `type` and `kind` cannot change: sending them has no effect.\n\n`completion_policy` must be supported by the activity type (with `score_at_least` threshold\n`0 < points <= max_points`), cannot be set to `none` while an `access_rule` in the course\ndepends on this item's completion (`409`), and `max_points` cannot be lowered below an existing\n`score_at_least` threshold without updating the policy (`422`).",
         "operationId": "update_item",
         "parameters": [
           {
@@ -17392,6 +18119,16 @@
             },
             "description": "No such item, or not visible to the caller"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Setting `completion_policy` to `none` while an access rule depends on this item's completion, lowering `max_points` below given scores, changing frozen assignment structure after submissions, or an archived course"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -17400,7 +18137,7 @@
                 }
               }
             },
-            "description": "Invalid title or timestamp, a body that is not a JSON object, assignment fields on a `text` item, an unknown config field, invalid points, or points the grading scale does not allow"
+            "description": "Invalid title or timestamp, a body that is not a JSON object, assignment fields on a `text` item, an unknown config field, invalid points, points the grading scale does not allow, or an invalid `completion_policy` or `access_rule`"
           }
         },
         "security": [
@@ -17411,7 +18148,7 @@
             "bearer": []
           }
         ],
-        "summary": "Changes an item's title, body and/or `publish_at` (`null` clears it). A `body` replaces the\nwhole body. The title and body of a published item are a working copy: students keep reading the\npublished one until `POST /items/{id}/revision/publish` (ADR-0049). An assignment's `config`,\npoints and deadline settings apply at once.",
+        "summary": "Changes an item's title, body, `publish_at` (`null` clears it), `completion_policy` and/or\n`access_rule`. A `body` replaces the whole body. The title and body of a published item are a\nworking copy: students keep reading the published one until `POST /items/{id}/revision/publish`\n(ADR-0049). An assignment's `config`, points and deadline settings apply at once.",
         "tags": [
           "content"
         ]
@@ -17474,7 +18211,7 @@
                 }
               }
             },
-            "description": "The course is archived"
+            "description": "The item's completion policy is not `marked`, or the course is archived"
           }
         },
         "security": [
@@ -17485,7 +18222,7 @@
             "bearer": []
           }
         ],
-        "summary": "A student takes their mark off an item (ADR-0092). With no mark it does nothing.",
+        "summary": "A student takes their mark off an item whose `completion_policy` is `marked` (ADR-0092,\nADR-0099). With no mark it does nothing. An item with another completion policy returns `409`.",
         "tags": [
           "content"
         ]
@@ -17546,7 +18283,7 @@
                 }
               }
             },
-            "description": "An assignment, a locked item, or an archived course"
+            "description": "The item's completion policy is not `marked`, the item is locked, or the course is archived"
           }
         },
         "security": [
@@ -17557,7 +18294,7 @@
             "bearer": []
           }
         ],
-        "summary": "A student marks a text or file item done (ADR-0092). Marking it again changes nothing. An\nassignment is done by being submitted or graded and takes no mark (409), and neither does an\nitem that a rule still keeps closed (409).",
+        "summary": "A student marks an item whose `completion_policy` is `marked` done (ADR-0092, ADR-0099).\nMarking it again changes nothing. An item with another completion policy takes no mark (409),\nand neither does an item that a rule still keeps closed (409).",
         "tags": [
           "content"
         ]
@@ -18624,7 +19361,7 @@
     },
     "/api/v1/modules/{id}/items": {
       "post": {
-        "description": "`body` is a JSON object that is stored and returned as is; an array or a string is rejected.\nFor an assignment it holds the instructions. `kind` is optional: without it the item is an\nassignment when an `assignment` object is sent and a `text` item otherwise.\n\nA `file` item has the body `{file_id?, description?}` (`description` is a document). It starts\nwithout a file: upload one with `POST /files?for=item:{id}` and name it with\n`PATCH /items/{id}`. `file_id` must be a file the caller uploaded that nothing uses yet. A\n`file` item must not carry an `assignment` object.\n\n`kind: assignment` requires an `assignment` object `{type, config?, max_points, is_bonus?}`\n(ADR-0021); a `text` item must not carry one. `type` is `text`, `no_submission`, `quiz`, `form` or `file`; the\n`config` of a `quiz` is its questions and must add up to `max_points` (ADR-0050), that of a `form` its\nfields (ADR-0051), that of a `file` `{max_files?, accept?}` (ADR-0069), and the others take an empty one (a `text` assignment may narrow its editor).\n`max_points` is a decimal string such as `\"20\"` or `\"7.5\"`; a JSON number is rejected. The\ngrading scale limits the points (ADR-0022): at most 12 per assignment on `twelve`, at most\n100 in total over the regular (not bonus) assignments of the course on `hundred`.",
+        "description": "`body` is a JSON object that is stored and returned as is; an array or a string is rejected.\nFor an assignment it holds the instructions. `kind` is optional: without it the item is an\nassignment when an `assignment` object is sent and a `text` item otherwise.\n\nA `file` item has the body `{file_id?, description?}` (`description` is a document). It starts\nwithout a file: upload one with `POST /files?for=item:{id}` and name it with\n`PATCH /items/{id}`. `file_id` must be a file the caller uploaded that nothing uses yet. A\n`file` item must not carry an `assignment` object.\n\n`kind: assignment` requires an `assignment` object `{type, config?, max_points, is_bonus?}`\n(ADR-0021); a `text` item must not carry one. `type` is `text`, `no_submission`, `quiz`, `form` or `file`; the\n`config` of a `quiz` is its questions and must add up to `max_points` (ADR-0050), that of a `form` its\nfields (ADR-0051), that of a `file` `{max_files?, accept?}` (ADR-0069), and the others take an empty one (a `text` assignment may narrow its editor).\n`max_points` is a decimal string such as `\"20\"` or `\"7.5\"`; a JSON number is rejected. The\ngrading scale limits the points (ADR-0022): at most 12 per assignment on `twelve`, at most\n100 in total over the regular (not bonus) assignments of the course on `hundred`.\n\n`completion_policy` defaults to the activity type's default when omitted and must be supported\nby the type; `score_at_least` requires `0 < points <= max_points` (ADR-0099).",
         "operationId": "create_item",
         "parameters": [
           {
@@ -18697,7 +19434,7 @@
                 }
               }
             },
-            "description": "A concurrent change took the position; retry"
+            "description": "A concurrent change took the position, or the course is archived; retry"
           },
           "422": {
             "content": {
@@ -18707,7 +19444,7 @@
                 }
               }
             },
-            "description": "Invalid title, a body that is not a JSON object (or, for a `file` item, not `{file_id?, description?}` with a usable `file_id`), a missing or unexpected `assignment` object, an unknown type or config field, invalid points, or points the grading scale does not allow"
+            "description": "Invalid title, a body that is not a JSON object (or, for a `file` item, not `{file_id?, description?}` with a usable `file_id`), a missing or unexpected `assignment` object, an unknown type or config field, invalid points, points the grading scale does not allow, or an invalid `completion_policy`"
           }
         },
         "security": [
@@ -19899,6 +20636,103 @@
           }
         ],
         "summary": "The people of a course: ids, names and roles, no contact data. The scope `roster:read`. A full\nsnapshot sorted by user id: the roster has no change time, so there is no `updated_since`; the\n`enrollment.changed` event says when to read it again.",
+        "tags": [
+          "plugin-api"
+        ]
+      }
+    },
+    "/api/v1/plugin-api/courses/{id}/progress": {
+      "get": {
+        "operationId": "get_course_progress",
+        "parameters": [
+          {
+            "description": "A course",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PluginStudentProgress"
+                }
+              }
+            },
+            "description": "A page of student progress"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No token, or one that is unknown or disabled"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The plugin was not granted `progress:read`, or not the course"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A cursor or limit that is not valid"
+          }
+        },
+        "security": [
+          {
+            "plugin": []
+          }
+        ],
+        "summary": "Active students' course completion progress, sorted by user id. A full snapshot: there is no\n`updated_since`; the `activity.completed` and `course.completed` events say when to read again.\nThe scope `progress:read`.",
         "tags": [
           "plugin-api"
         ]
