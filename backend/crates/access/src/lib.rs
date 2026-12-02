@@ -253,6 +253,15 @@ pub enum Action {
     /// Switch a plugin on or off, change what it may reach and its settings (ADR-0095). Console
     /// administrators only.
     ManagePlugins,
+    /// Read one's own course progress (ADR-0099): only a student of a published or archived
+    /// course. Staff, admins, unit viewers and draft courses receive `Denied`.
+    ViewOwnProgress(CourseAccess),
+    /// Read the course progress matrix of active students (ADR-0099). Staff, admins, and unit
+    /// grants with `ViewGrades`, in any course status.
+    ViewProgress(CourseAccess),
+    /// Change course completion settings (ADR-0099). Admin, course staff (including assistant),
+    /// and unit grants with `EditContent` or `ManageCourses`; not in an archived course.
+    ManageProgress(CourseAccess),
     /// Read the mail queue and the delivery journal (ADR-0095). Console administrators only.
     ViewMail,
     /// Put dead mail back in the queue (ADR-0095). Console administrators only.
@@ -312,6 +321,9 @@ impl Action {
             Self::ManageRoster(access) => Self::ManageRoster(mine(access)),
             Self::LinkGroups(access) => Self::LinkGroups(mine(access)),
             Self::EditCourse(access) => Self::EditCourse(mine(access)),
+            Self::ViewOwnProgress(access) => Self::ViewOwnProgress(mine(access)),
+            Self::ViewProgress(access) => Self::ViewProgress(mine(access)),
+            Self::ManageProgress(access) => Self::ManageProgress(mine(access)),
             Self::ManageOwnAccount
             | Self::Module { .. }
             | Self::ManageUsers
@@ -350,7 +362,8 @@ impl Action {
             | Self::PublishGrades(access)
             | Self::ManageGradebook(access)
             | Self::SubmitWork(access)
-            | Self::MarkDone(access) => Some(access),
+            | Self::MarkDone(access)
+            | Self::ManageProgress(access) => Some(access),
             Self::ManageOwnAccount
             | Self::Module { .. }
             | Self::ManageUsers
@@ -377,6 +390,8 @@ impl Action {
             | Self::ViewFormerGrades { .. }
             | Self::ViewOwnSubmission(_)
             | Self::ViewSubmissions(_)
+            | Self::ViewOwnProgress(_)
+            | Self::ViewProgress(_)
             | Self::ManageRoster(_)
             | Self::LinkGroups(_)
             | Self::ManageTerms
@@ -462,6 +477,7 @@ pub struct CourseCan {
     pub grade: bool,
     pub manage_roster: bool,
     pub manage_course: bool,
+    pub manage_progress: bool,
 }
 
 /// What the actor may do in the course, each answered by [`authorize`] as the API would: an
@@ -474,6 +490,7 @@ pub fn course_can(actor: &Actor, access: CourseAccess) -> CourseCan {
         grade: can(Action::GradeAssignment(access)),
         manage_roster: can(Action::ChangeRoster(access)),
         manage_course: can(Action::EditCourse(access)),
+        manage_progress: can(Action::ManageProgress(access)),
     }
 }
 
@@ -578,8 +595,16 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
         | Action::ManageGradebook(access) => {
             is_admin || access.is_staff() || access.unit(UnitAbility::Grade)
         }
-        Action::ViewGradebook(access) | Action::ViewSubmissions(access) => {
+        Action::ViewGradebook(access)
+        | Action::ViewSubmissions(access)
+        | Action::ViewProgress(access) => {
             is_admin || access.is_staff() || access.unit(UnitAbility::ViewGrades)
+        }
+        Action::ManageProgress(access) => {
+            is_admin
+                || access.is_staff()
+                || access.unit(UnitAbility::EditContent)
+                || access.unit(UnitAbility::ManageCourses)
         }
         Action::ManageRoster(access) | Action::ChangeRoster(access) => {
             is_admin || access.is_staff() || access.unit(UnitAbility::ManageRoster)
@@ -591,7 +616,8 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
         Action::ViewOwnGrades(access)
         | Action::SubmitWork(access)
         | Action::MarkDone(access)
-        | Action::ViewOwnSubmission(access) => {
+        | Action::ViewOwnSubmission(access)
+        | Action::ViewOwnProgress(access) => {
             access.role == Some(CourseRole::Student) && access.status.is_open_to_students()
         }
         Action::ViewContent {

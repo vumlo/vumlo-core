@@ -502,6 +502,7 @@ pub struct CourseCan {
     pub grade: bool,
     pub manage_roster: bool,
     pub manage_course: bool,
+    pub manage_progress: bool,
 }
 
 /// A course with what the caller may do in it.
@@ -984,5 +985,245 @@ pub struct UpdateItemRequest {
     pub completion_policy: Option<CompletionPolicyDto>,
 }
 
+/// How a course decides whether a student has completed it (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionMode {
+    AllTracked,
+    AllTrackedAndPassMark,
+    Off,
+}
+
+/// A course's completion settings (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CompletionSettingsDto {
+    pub mode: CompletionMode,
+}
+
+/// Replaces a course's completion settings (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Validate, ToSchema)]
+pub struct UpdateCompletionSettingsRequest {
+    #[garde(skip)]
+    pub mode: CompletionMode,
+}
+
+/// A student's own progress in one course (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MyProgress {
+    pub mode: CompletionMode,
+    pub completed_count: i64,
+    pub total_count: i64,
+    pub course_completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+    /// Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark: Option<String>,
+    /// Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub current_total: Option<String>,
+    /// Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark_met: Option<bool>,
+}
+
+/// One visible tracked item column in the staff course progress matrix (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProgressItemColumn {
+    pub id: Uuid,
+    pub module_id: Uuid,
+    pub title: String,
+    pub item_type: String,
+    pub completion_policy: CompletionPolicyDto,
+}
+
+/// One student's completion state on one tracked item (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProgressCell {
+    pub item_id: Uuid,
+    pub done: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+/// One active student row in the staff course progress matrix (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProgressStudentRow {
+    pub student_id: Uuid,
+    pub name: String,
+    pub surname: String,
+    pub completed_count: i64,
+    pub total_count: i64,
+    pub course_completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+    /// Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub current_total: Option<String>,
+    /// Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark_met: Option<bool>,
+    pub items: Vec<ProgressCell>,
+}
+
+/// The staff course progress matrix across active students and visible tracked items (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CourseProgressMatrix {
+    pub mode: CompletionMode,
+    /// Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark: Option<String>,
+    pub items: Vec<ProgressItemColumn>,
+    pub students: Vec<ProgressStudentRow>,
+}
+
+/// Completion filter for the staff course progress matrix (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressFilterStatus {
+    #[default]
+    All,
+    Completed,
+    InProgress,
+    NotStarted,
+}
+
+/// Query filters for `GET /courses/{id}/progress` (ADR-0099).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CourseProgressQuery {
+    /// Filters students by name, surname, or email; at most 100 characters.
+    #[garde(inner(length(chars, max = 100)))]
+    pub q: Option<String>,
+    /// Filters students by completion status (`all`, `completed`, `in_progress`, `not_started`).
+    #[garde(skip)]
+    pub status: Option<ProgressFilterStatus>,
+}
+
 #[cfg(test)]
 mod content_tests;
+
+#[cfg(test)]
+mod progress_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn completion_mode_serializes_as_snake_case() {
+        assert_eq!(
+            serde_json::to_value(CompletionMode::AllTracked).unwrap(),
+            json!("all_tracked")
+        );
+        assert_eq!(
+            serde_json::to_value(CompletionMode::AllTrackedAndPassMark).unwrap(),
+            json!("all_tracked_and_pass_mark")
+        );
+        assert_eq!(
+            serde_json::to_value(CompletionMode::Off).unwrap(),
+            json!("off")
+        );
+    }
+
+    #[test]
+    fn progress_filter_status_serializes_as_snake_case() {
+        assert_eq!(
+            serde_json::to_value(ProgressFilterStatus::All).unwrap(),
+            json!("all")
+        );
+        assert_eq!(
+            serde_json::to_value(ProgressFilterStatus::Completed).unwrap(),
+            json!("completed")
+        );
+        assert_eq!(
+            serde_json::to_value(ProgressFilterStatus::InProgress).unwrap(),
+            json!("in_progress")
+        );
+        assert_eq!(
+            serde_json::to_value(ProgressFilterStatus::NotStarted).unwrap(),
+            json!("not_started")
+        );
+    }
+
+    #[test]
+    fn my_progress_and_matrix_match_spec_json_shapes() {
+        let my = MyProgress {
+            mode: CompletionMode::AllTracked,
+            completed_count: 4,
+            total_count: 6,
+            course_completed: false,
+            completed_at: None,
+            pass_mark: None,
+            current_total: None,
+            pass_mark_met: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&my).unwrap(),
+            json!({
+                "mode": "all_tracked",
+                "completed_count": 4,
+                "total_count": 6,
+                "course_completed": false,
+                "completed_at": null,
+                "pass_mark": null,
+                "current_total": null,
+                "pass_mark_met": null,
+            })
+        );
+
+        let item_id = Uuid::nil();
+        let module_id = Uuid::nil();
+        let student_id = Uuid::nil();
+        let matrix = CourseProgressMatrix {
+            mode: CompletionMode::AllTracked,
+            pass_mark: None,
+            items: vec![ProgressItemColumn {
+                id: item_id,
+                module_id,
+                title: "Quiz 1".into(),
+                item_type: "quiz".into(),
+                completion_policy: CompletionPolicyDto {
+                    kind: CompletionPolicyKind::Submitted,
+                    points: None,
+                },
+            }],
+            students: vec![ProgressStudentRow {
+                student_id,
+                name: "Ada".into(),
+                surname: "Lovelace".into(),
+                completed_count: 1,
+                total_count: 1,
+                course_completed: true,
+                completed_at: Some(DateTime::UNIX_EPOCH),
+                current_total: None,
+                pass_mark_met: None,
+                items: vec![ProgressCell {
+                    item_id,
+                    done: true,
+                    completed_at: Some(DateTime::UNIX_EPOCH),
+                }],
+            }],
+        };
+        let value = serde_json::to_value(&matrix).unwrap();
+        assert_eq!(value["mode"], json!("all_tracked"));
+        assert_eq!(value["pass_mark"], json!(null));
+        assert_eq!(value["items"][0]["item_type"], json!("quiz"));
+        assert_eq!(
+            value["items"][0]["completion_policy"],
+            json!({ "kind": "submitted" })
+        );
+        assert_eq!(value["students"][0]["items"][0]["done"], json!(true));
+    }
+
+    #[test]
+    fn completion_settings_and_query_roundtrip() {
+        let dto = CompletionSettingsDto {
+            mode: CompletionMode::AllTrackedAndPassMark,
+        };
+        assert_eq!(
+            serde_json::to_value(dto).unwrap(),
+            json!({ "mode": "all_tracked_and_pass_mark" })
+        );
+        let req: UpdateCompletionSettingsRequest =
+            serde_json::from_value(json!({ "mode": "off" })).unwrap();
+        assert_eq!(req.mode, CompletionMode::Off);
+        assert!(req.validate().is_ok());
+
+        let query: CourseProgressQuery =
+            serde_json::from_value(json!({ "q": "ada", "status": "in_progress" })).unwrap();
+        assert_eq!(query.q.as_deref(), Some("ada"));
+        assert_eq!(query.status, Some(ProgressFilterStatus::InProgress));
+        assert!(query.validate().is_ok());
+    }
+}

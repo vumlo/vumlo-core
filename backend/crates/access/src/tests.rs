@@ -902,6 +902,181 @@ fn only_a_student_of_a_published_course_views_their_own_grades() {
 }
 
 #[test]
+fn only_a_student_of_an_open_course_views_their_own_progress() {
+    let action = |role, is_owner, status| Action::ViewOwnProgress(access(role, is_owner, status));
+    for status in [Published, Archived] {
+        assert_eq!(
+            authorize(&actor(Role::Student), action(Some(Student), false, status)),
+            Ok(()),
+            "{status:?}"
+        );
+    }
+    assert_eq!(
+        authorize(&actor(Role::Student), action(Some(Student), false, Draft)),
+        Err(AccessError::Denied),
+        "draft"
+    );
+    for (role, is_owner) in [
+        (Some(Teacher), true),
+        (Some(Teacher), false),
+        (Some(Assistant), false),
+        (None, false),
+    ] {
+        for who in [Role::Teacher, Role::Student] {
+            assert_eq!(
+                authorize(&actor(who), action(role, is_owner, Published)),
+                Err(AccessError::Denied),
+                "{role:?} {who:?}"
+            );
+        }
+    }
+    // An admin or a unit viewer is not a student of the course.
+    assert_eq!(
+        authorize(&actor(Role::Admin), action(None, false, Published)),
+        Err(AccessError::Denied)
+    );
+    assert_eq!(
+        authorize(
+            &actor(Role::Teacher),
+            Action::ViewOwnProgress(unit_access(UnitGrant::full(Uuid::now_v7()), Published))
+        ),
+        Err(AccessError::Denied)
+    );
+}
+
+#[test]
+fn staff_admins_and_view_grades_grantees_view_course_progress_in_every_status() {
+    let unit = Uuid::now_v7();
+    let view_grades = UnitGrant::new(unit, [UnitAbility::ViewGrades]);
+    let other_abilities = UnitGrant::new(
+        unit,
+        UnitAbility::ALL
+            .into_iter()
+            .filter(|ability| *ability != UnitAbility::ViewGrades),
+    );
+    for status in [Draft, Published, Archived] {
+        for (role, is_owner) in [
+            (Some(Teacher), true),
+            (Some(Teacher), false),
+            (Some(Assistant), false),
+        ] {
+            let action = Action::ViewProgress(access(role, is_owner, status));
+            assert_eq!(
+                authorize(&actor(Role::Teacher), action),
+                Ok(()),
+                "{action:?}"
+            );
+        }
+        assert_eq!(
+            authorize(
+                &actor(Role::Admin),
+                Action::ViewProgress(access(None, false, status))
+            ),
+            Ok(()),
+            "{status:?}"
+        );
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ViewProgress(unit_access(view_grades, status))
+            ),
+            Ok(()),
+            "unit view_grades {status:?}"
+        );
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ViewProgress(unit_access(other_abilities, status))
+            ),
+            Err(AccessError::Denied),
+            "unit without view_grades {status:?}"
+        );
+        for role in [Some(Student), None] {
+            let action = Action::ViewProgress(access(role, false, status));
+            for who in [Role::Student, Role::Teacher] {
+                assert_eq!(
+                    authorize(&actor(who), action),
+                    Err(AccessError::Denied),
+                    "{action:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn staff_admins_and_content_or_course_grantees_manage_progress_except_on_archived_courses() {
+    let unit = Uuid::now_v7();
+    let with_edit_content = UnitGrant::new(unit, [UnitAbility::EditContent]);
+    let with_manage_courses = UnitGrant::new(unit, [UnitAbility::ManageCourses]);
+    let without = UnitGrant::new(
+        unit,
+        UnitAbility::ALL.into_iter().filter(|ability| {
+            !matches!(
+                ability,
+                UnitAbility::EditContent | UnitAbility::ManageCourses
+            )
+        }),
+    );
+
+    for status in [Draft, Published, Archived] {
+        let expected = written_in(status);
+        for (role, is_owner) in [
+            (Some(Teacher), true),
+            (Some(Teacher), false),
+            (Some(Assistant), false),
+        ] {
+            assert_eq!(
+                authorize(
+                    &actor(Role::Teacher),
+                    Action::ManageProgress(access(role, is_owner, status))
+                ),
+                expected,
+                "{role:?} {status:?}"
+            );
+        }
+        assert_eq!(
+            authorize(
+                &actor(Role::Admin),
+                Action::ManageProgress(access(None, false, status))
+            ),
+            expected,
+            "admin {status:?}"
+        );
+        for grant in [with_edit_content, with_manage_courses] {
+            assert_eq!(
+                authorize(
+                    &actor(Role::Teacher),
+                    Action::ManageProgress(unit_access(grant, status))
+                ),
+                expected,
+                "{grant:?} {status:?}"
+            );
+        }
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ManageProgress(unit_access(without, status))
+            ),
+            Err(AccessError::Denied),
+            "unit without ability {status:?}"
+        );
+        for role in [Some(Student), None] {
+            for who in [Role::Student, Role::Teacher] {
+                assert_eq!(
+                    authorize(
+                        &actor(who),
+                        Action::ManageProgress(access(role, false, status))
+                    ),
+                    Err(AccessError::Denied),
+                    "{role:?} {who:?} {status:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn staff_and_admins_view_content_drafts_in_every_course_status_and_students_never_do() {
     for status in [Draft, Published, Archived] {
         for (role, is_owner) in [
@@ -1219,7 +1394,11 @@ fn unit_actions() -> Vec<(Option<UnitAbility>, Vec<CourseAction>)> {
         ),
         (
             Some(ViewGrades),
-            vec![Action::ViewGradebook, Action::ViewSubmissions],
+            vec![
+                Action::ViewGradebook,
+                Action::ViewSubmissions,
+                Action::ViewProgress,
+            ],
         ),
         (Some(EditContent), vec![Action::EditContent]),
         (
@@ -1312,6 +1491,7 @@ fn a_unit_grant_never_deletes_transfers_or_acts_as_a_student() {
         Action::MarkDone(access),
         Action::ViewOwnGrades(access),
         Action::ViewOwnSubmission(access),
+        Action::ViewOwnProgress(access),
     ] {
         assert_eq!(
             authorize(&teacher, action),
@@ -1522,14 +1702,41 @@ fn course_can_answers_as_the_api_would() {
             grade: true,
             manage_roster: true,
             manage_course: false,
+            manage_progress: false,
         }
     );
     let archived = course_can(&teacher, unit_access(grant, Archived));
     // Every write control reads as refused, `manage_roster` (the write `ChangeRoster`) included.
-    assert!(!archived.grade && !archived.manage_roster);
+    assert!(!archived.grade && !archived.manage_roster && !archived.manage_progress);
+    let edit_content_grant = UnitGrant::new(Uuid::now_v7(), [UnitAbility::EditContent]);
+    let can_edit_published = course_can(&teacher, unit_access(edit_content_grant, Published));
+    let can_edit_archived = course_can(&teacher, unit_access(edit_content_grant, Archived));
+    assert_eq!(
+        can_edit_published.manage_progress,
+        authorize(
+            &teacher,
+            Action::ManageProgress(unit_access(edit_content_grant, Published))
+        )
+        .is_ok()
+    );
+    assert!(can_edit_published.manage_progress);
+    assert_eq!(
+        can_edit_archived.manage_progress,
+        authorize(
+            &teacher,
+            Action::ManageProgress(unit_access(edit_content_grant, Archived))
+        )
+        .is_ok()
+    );
+    assert!(!can_edit_archived.manage_progress);
     let all = course_can(&actor(Role::Admin), non_member());
     assert!(
-        all.view_grades && all.edit_content && all.grade && all.manage_roster && all.manage_course
+        all.view_grades
+            && all.edit_content
+            && all.grade
+            && all.manage_roster
+            && all.manage_course
+            && all.manage_progress
     );
 }
 
@@ -1695,6 +1902,8 @@ fn an_admin_app_session_keeps_course_oversight() {
         Action::ArchiveCourse(course),
         Action::GradeAssignment(course),
         Action::ViewGradebook(course),
+        Action::ViewProgress(course),
+        Action::ManageProgress(course),
     ];
     for action in actions {
         for who in [actor(Role::Admin), app_actor(Role::Admin)] {
