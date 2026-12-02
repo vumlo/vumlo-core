@@ -149,7 +149,7 @@ export function createSeed(): Db {
   };
   const baseItem = (courseId: string, moduleId: string, key: string, title: string, body: Document, status: "draft" | "published"): Item => ({
     id: uid(`item:${key}`), module_id: moduleId, course_id: courseId, position: pos(moduleId), kind: "resource", type: "lecture", title,
-    body: body as unknown as Item["body"], status, publish_at: null, created_at: at("2026-08-26 10:00"), updated_at: at("2026-10-12 10:00"),
+    body: body as unknown as Item["body"], completion_policy: { kind: "marked" }, status, publish_at: null, created_at: at("2026-08-26 10:00"), updated_at: at("2026-10-12 10:00"),
   });
   const lecture = (courseId: string, moduleId: string, key: string, title: string, body: Document, status: "draft" | "published" = "published", extra: Partial<DbItem> = {}) => {
     const it: DbItem = { ...baseItem(courseId, moduleId, key, title, body, status), last_published_at: status === "published" ? at("2026-10-12 10:00") : null, unpublished_changes: false, ...extra };
@@ -167,6 +167,7 @@ export function createSeed(): Db {
       ...baseItem(courseId, moduleId, key, title, o.body ?? doc(para("Instructions are in the course.")), o.status ?? "published"),
       kind: "assignment",
       type,
+      completion_policy: { kind: type === "no_submission" ? "graded" : "submitted" },
       assignment: {
         config: o.config ?? {}, max_points: o.points, is_bonus: false,
         due_at: due ? at(due) : null,

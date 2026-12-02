@@ -590,7 +590,7 @@ export const coreHandlers = [
     const m = db.modules.find((x) => x.id === params.id);
     if (!m) throw notFound();
     requireStaff(m.course_id, "edit_content");
-    const b = (await request.json()) as { type?: "lecture" | "shared_file"; title: string; body?: unknown; assignment?: Record<string, unknown> };
+    const b = (await request.json()) as { type?: "lecture" | "shared_file"; title: string; body?: unknown; completion_policy?: Item["completion_policy"] | null; assignment?: Record<string, unknown> };
     const title = (b.title ?? "").trim();
     if (!title) throw problem(422, "Validation failed", undefined, [{ field: "title", message: "Give it a title" }]);
     const id = uid(`item:new:${db.items.length}:${title}`);
@@ -598,8 +598,9 @@ export const coreHandlers = [
     const a = b.assignment;
     if (a && a.type === "file") fileSettings((a.config as Record<string, unknown>) ?? {});
     const itemType = a ? String(a.type ?? "text") : (b.type ?? "lecture");
+    const defaultPolicy: Item["completion_policy"] = { kind: a ? (itemType === "no_submission" ? "graded" : "submitted") : "marked" };
     const item: DbItem = {
-      id, module_id: m.id, course_id: m.course_id, position: sibs.length + 1, kind: a ? "assignment" : "resource", type: itemType, title, body: (b.body ?? (itemType === "shared_file" ? {} : { v: 1, blocks: [] })) as Item["body"], status: "draft", publish_at: null,
+      id, module_id: m.id, course_id: m.course_id, position: sibs.length + 1, kind: a ? "assignment" : "resource", type: itemType, title, body: (b.body ?? (itemType === "shared_file" ? {} : { v: 1, blocks: [] })) as Item["body"], completion_policy: b.completion_policy ?? defaultPolicy, status: "draft", publish_at: null,
       created_at: MOCK_NOW.toISOString(), updated_at: MOCK_NOW.toISOString(), last_published_at: null, unpublished_changes: false,
       ...(a ? {
         assignment: {

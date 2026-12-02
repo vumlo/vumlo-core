@@ -1067,6 +1067,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/courses/{id}/completion-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads the course completion mode. Anyone who may view the course. */
+        get: operations["get_completion_settings"];
+        /**
+         * Replaces the course completion mode. Staff, admins, and unit grants with `edit_content` or
+         *     `manage_courses`; not in an archived course.
+         */
+        put: operations["put_completion_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/courses/{id}/content": {
         parameters: {
             query?: never;
@@ -1244,7 +1265,8 @@ export interface paths {
         get?: never;
         /**
          * Replaces the target, the pass mark and the layout of a course. Staff and admins; not in an
-         *     archived course; `409` on the twelve-point scale.
+         *     archived course; `409` on the twelve-point scale or when clearing `pass_mark` while
+         *     `all_tracked_and_pass_mark` is active.
          * @description The layout can be switched back and forth: nothing of the other layout is deleted.
          */
         put: operations["put_settings"];
@@ -1522,6 +1544,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/courses/{id}/my-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads the calling student's own live course progress. Students of a published or archived course
+         *     only.
+         */
+        get: operations["get_my_progress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/courses/{id}/owner": {
         parameters: {
             query?: never;
@@ -1574,6 +1616,26 @@ export interface paths {
         };
         /** What the plugins reported about a course, by plugin and key. Staff and admins of the course. */
         get: operations["list_course_reports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads the staff course progress matrix across active students and visible tracked items.
+         *     Staff, admins, and unit grants with `view_grades`.
+         */
+        get: operations["get_course_progress"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1916,13 +1978,18 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Changes an item's title, body and/or `publish_at` (`null` clears it). A `body` replaces the
-         *     whole body. The title and body of a published item are a working copy: students keep reading the
-         *     published one until `POST /items/{id}/revision/publish` (ADR-0049). An assignment's `config`,
-         *     points and deadline settings apply at once.
+         * Changes an item's title, body, `publish_at` (`null` clears it), `completion_policy` and/or
+         *     `access_rule`. A `body` replaces the whole body. The title and body of a published item are a
+         *     working copy: students keep reading the published one until `POST /items/{id}/revision/publish`
+         *     (ADR-0049). An assignment's `config`, points and deadline settings apply at once.
          * @description For an assignment `config`, `max_points` and `is_bonus` may change too; the grading scale
          *     limits apply when `max_points` is raised or a bonus assignment becomes regular. `class_on` is
          *     for `no_submission` assignments. They are rejected for a `text` item. `type` and `kind` cannot change: sending them has no effect.
+         *
+         *     `completion_policy` must be supported by the activity type (with `score_at_least` threshold
+         *     `0 < points <= max_points`), cannot be set to `none` while an `access_rule` in the course
+         *     depends on this item's completion (`409`), and `max_points` cannot be lowered below an existing
+         *     `score_at_least` threshold without updating the policy (`422`).
          */
         patch: operations["update_item"];
         trace?: never;
@@ -1936,13 +2003,16 @@ export interface paths {
         };
         get?: never;
         /**
-         * A student marks a text or file item done (ADR-0092). Marking it again changes nothing. An
-         *     assignment is done by being submitted or graded and takes no mark (409), and neither does an
-         *     item that a rule still keeps closed (409).
+         * A student marks an item whose `completion_policy` is `marked` done (ADR-0092, ADR-0099).
+         *     Marking it again changes nothing. An item with another completion policy takes no mark (409),
+         *     and neither does an item that a rule still keeps closed (409).
          */
         put: operations["mark_done"];
         post?: never;
-        /** A student takes their mark off an item (ADR-0092). With no mark it does nothing. */
+        /**
+         * A student takes their mark off an item whose `completion_policy` is `marked` (ADR-0092,
+         *     ADR-0099). With no mark it does nothing. An item with another completion policy returns `409`.
+         */
         delete: operations["unmark_done"];
         options?: never;
         head?: never;
@@ -2291,6 +2361,9 @@ export interface paths {
          *     `max_points` is a decimal string such as `"20"` or `"7.5"`; a JSON number is rejected. The
          *     grading scale limits the points (ADR-0022): at most 12 per assignment on `twelve`, at most
          *     100 in total over the regular (not bonus) assignments of the course on `hundred`.
+         *
+         *     `completion_policy` defaults to the activity type's default when omitted and must be supported
+         *     by the type; `score_at_least` requires `0 < points <= max_points` (ADR-0099).
          */
         post: operations["create_item"];
         delete?: never;
@@ -2516,6 +2589,27 @@ export interface paths {
          *     `enrollment.changed` event says when to read it again.
          */
         get: operations["list_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugin-api/courses/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Active students' course completion progress, sorted by user id. A full snapshot: there is no
+         *     `updated_since`; the `activity.completed` and `course.completed` events say when to read again.
+         *     The scope `progress:read`.
+         */
+        get: operations["get_course_progress"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3526,6 +3620,26 @@ export interface components {
             source: string;
         };
         /**
+         * @description How a course decides whether a student has completed it (ADR-0099).
+         * @enum {string}
+         */
+        CompletionMode: "all_tracked" | "all_tracked_and_pass_mark" | "off";
+        /** @description The completion policy of an item (ADR-0099). */
+        CompletionPolicyDto: {
+            kind: components["schemas"]["CompletionPolicyKind"];
+            /** @description Threshold score as a decimal string; present only when `kind` is `score_at_least`. */
+            points?: string | null;
+        };
+        /**
+         * @description How a student completes an item (ADR-0099).
+         * @enum {string}
+         */
+        CompletionPolicyKind: "none" | "marked" | "submitted" | "graded" | "score_at_least";
+        /** @description A course's completion settings (ADR-0099). */
+        CompletionSettingsDto: {
+            mode: components["schemas"]["CompletionMode"];
+        };
+        /**
          * @description One condition of a rule.
          *
          *     `completed` names an item (`item_id`) or a module (`module_id`), not both. An assignment is done
@@ -3602,6 +3716,7 @@ export interface components {
             edit_content: boolean;
             grade: boolean;
             manage_course: boolean;
+            manage_progress: boolean;
             manage_roster: boolean;
             view_grades: boolean;
         };
@@ -3707,6 +3822,14 @@ export interface components {
             groups: components["schemas"]["LinkedGroup"][];
             people: components["schemas"]["PersonRow"][];
         };
+        /** @description The staff course progress matrix across active students and visible tracked items (ADR-0099). */
+        CourseProgressMatrix: {
+            items: components["schemas"]["ProgressItemColumn"][];
+            mode: components["schemas"]["CompletionMode"];
+            /** @description Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise. */
+            pass_mark?: string | null;
+            students: components["schemas"]["ProgressStudentRow"][];
+        };
         /** @description A course, as a line of the teacher's overview. */
         CourseRef: {
             course_code: string;
@@ -3761,6 +3884,7 @@ export interface components {
         CreateItemRequest: {
             assignment?: components["schemas"]["NewAssignment"] | null;
             body?: components["schemas"]["Document"] | null;
+            completion_policy?: components["schemas"]["CompletionPolicyDto"] | null;
             title: string;
             /**
              * @description The type of a resource: `lecture` (the default) or `shared_file`, or any other registered
@@ -4338,6 +4462,7 @@ export interface components {
              *     for a shared file. The server returns the stored body as is.
              */
             body: components["schemas"]["Document"];
+            completion_policy: components["schemas"]["CompletionPolicyDto"];
             /** Format: uuid */
             course_id: string;
             /** Format: date-time */
@@ -4442,6 +4567,7 @@ export interface components {
         ItemSummary: {
             access_rule?: components["schemas"]["AccessRule"] | null;
             assignment?: components["schemas"]["AssignmentSummary"] | null;
+            completion_policy: components["schemas"]["CompletionPolicyDto"];
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["ItemKind"];
@@ -4702,6 +4828,23 @@ export interface components {
          */
         MyGrades: {
             items: components["schemas"]["MyGrade"][];
+        };
+        /** @description A student's own progress in one course (ADR-0099). */
+        MyProgress: {
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** Format: int64 */
+            completed_count: number;
+            course_completed: boolean;
+            /** @description Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise. */
+            current_total?: string | null;
+            mode: components["schemas"]["CompletionMode"];
+            /** @description Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise. */
+            pass_mark?: string | null;
+            /** @description Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise. */
+            pass_mark_met?: boolean | null;
+            /** Format: int64 */
+            total_count: number;
         };
         /**
          * @description The caller's own work on an assignment: the draft, if there is one, and the attempts, newest
@@ -5048,6 +5191,21 @@ export interface components {
             /** @description Pass as `cursor` to get the next page; `null` on the last page. */
             next_cursor?: string | null;
         };
+        Page_PluginStudentProgress: {
+            items: {
+                /** Format: date-time */
+                completed_at?: string | null;
+                /** Format: int64 */
+                completed_count: number;
+                course_completed: boolean;
+                /** Format: uuid */
+                student_id: string;
+                /** Format: int64 */
+                total_count: number;
+            }[];
+            /** @description Pass as `cursor` to get the next page; `null` on the last page. */
+            next_cursor?: string | null;
+        };
         Page_PluginSubmissionItem: {
             items: {
                 /** Format: int32 */
@@ -5339,6 +5497,18 @@ export interface components {
         };
         /** @enum {string} */
         PluginStatus: "enabled" | "disabled";
+        /** @description One active student's progress in a course (ADR-0099). */
+        PluginStudentProgress: {
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** Format: int64 */
+            completed_count: number;
+            course_completed: boolean;
+            /** Format: uuid */
+            student_id: string;
+            /** Format: int64 */
+            total_count: number;
+        };
         /**
          * @description A submitted attempt as a plugin with `submissions:read` sees it: which work, whose, and what it
          *     says. No draft, no score and no grade.
@@ -5394,6 +5564,48 @@ export interface components {
         };
         /** @enum {string} */
         ProfileName: "full" | "question" | "option" | "student";
+        /** @description One student's completion state on one tracked item (ADR-0099). */
+        ProgressCell: {
+            /** Format: date-time */
+            completed_at?: string | null;
+            done: boolean;
+            /** Format: uuid */
+            item_id: string;
+        };
+        /**
+         * @description Completion filter for the staff course progress matrix (ADR-0099).
+         * @enum {string}
+         */
+        ProgressFilterStatus: "all" | "completed" | "in_progress" | "not_started";
+        /** @description One visible tracked item column in the staff course progress matrix (ADR-0099). */
+        ProgressItemColumn: {
+            completion_policy: components["schemas"]["CompletionPolicyDto"];
+            /** Format: uuid */
+            id: string;
+            item_type: string;
+            /** Format: uuid */
+            module_id: string;
+            title: string;
+        };
+        /** @description One active student row in the staff course progress matrix (ADR-0099). */
+        ProgressStudentRow: {
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** Format: int64 */
+            completed_count: number;
+            course_completed: boolean;
+            /** @description Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise. */
+            current_total?: string | null;
+            items: components["schemas"]["ProgressCell"][];
+            name: string;
+            /** @description Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise. */
+            pass_mark_met?: boolean | null;
+            /** Format: uuid */
+            student_id: string;
+            surname: string;
+            /** Format: int64 */
+            total_count: number;
+        };
         /** @description Copies draft to published. The body is required and has no default. */
         PublishGradesRequest: {
             /** @description `"all"` or a list of student ids. */
@@ -5947,6 +6159,10 @@ export interface components {
             body?: string | null;
             title?: string | null;
         };
+        /** @description Replaces a course's completion settings (ADR-0099). */
+        UpdateCompletionSettingsRequest: {
+            mode: components["schemas"]["CompletionMode"];
+        };
         /** @description Only the fields present change. */
         UpdateCourseInfoRequest: {
             /** @description At most 32 characters after trimming; empty clears the code. */
@@ -5975,6 +6191,7 @@ export interface components {
              *     (`YYYY-MM-DD`) to set.
              */
             class_on?: string | null;
+            completion_policy?: components["schemas"]["CompletionPolicyDto"] | null;
             /** @description Assignments only: replaces the config. Omit to keep it. */
             config?: Record<string, never> | null;
             /**
@@ -9261,6 +9478,128 @@ export interface operations {
             };
         };
     };
+    get_completion_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Course completion settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompletionSettingsDto"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    put_completion_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCompletionSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated course completion settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompletionSettingsDto"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller may see the course but not change completion settings */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The course is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid completion mode for the institution scale or pass mark */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     get_tree: {
         parameters: {
             query?: never;
@@ -9853,7 +10192,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The twelve-point scale has no course total */
+            /** @description The twelve-point scale has no course total, the course is archived, or `pass_mark` is required by course completion */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10772,6 +11111,56 @@ export interface operations {
             };
         };
     };
+    get_my_progress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's course progress */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProgress"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller is not an active student of the course */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     transfer_ownership: {
         parameters: {
             query?: never;
@@ -10917,6 +11306,70 @@ export interface operations {
             };
             /** @description No such course, or not visible to the caller */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_course_progress: {
+        parameters: {
+            query?: {
+                /** @description Filters students by name, surname, or email; at most 100 characters. */
+                q?: string;
+                /** @description Filters students by completion status (`all`, `completed`, `in_progress`, `not_started`). */
+                status?: components["schemas"]["ProgressFilterStatus"];
+            };
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The course progress matrix */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseProgressMatrix"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller may see the course but not student progress */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid query filters */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12260,7 +12713,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid title or timestamp, a body that is not a JSON object, assignment fields on a `text` item, an unknown config field, invalid points, or points the grading scale does not allow */
+            /** @description Setting `completion_policy` to `none` while an access rule depends on this item's completion, lowering `max_points` below given scores, changing frozen assignment structure after submissions, or an archived course */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid title or timestamp, a body that is not a JSON object, assignment fields on a `text` item, an unknown config field, invalid points, points the grading scale does not allow, or an invalid `completion_policy` or `access_rule` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12317,7 +12779,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description An assignment, a locked item, or an archived course */
+            /** @description The item's completion policy is not `marked`, the item is locked, or the course is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12374,7 +12836,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The course is archived */
+            /** @description The item's completion policy is not `marked`, or the course is archived */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13212,7 +13674,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description A concurrent change took the position; retry */
+            /** @description A concurrent change took the position, or the course is archived; retry */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13221,7 +13683,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid title, a body that is not a JSON object (or, for a `file` item, not `{file_id?, description?}` with a usable `file_id`), a missing or unexpected `assignment` object, an unknown type or config field, invalid points, or points the grading scale does not allow */
+            /** @description Invalid title, a body that is not a JSON object (or, for a `file` item, not `{file_id?, description?}` with a usable `file_id`), a missing or unexpected `assignment` object, an unknown type or config field, invalid points, points the grading scale does not allow, or an invalid `completion_policy` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14007,6 +14469,69 @@ export interface operations {
                 };
             };
             /** @description A cursor that is not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_course_progress: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description A course */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of student progress */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PluginStudentProgress"];
+                };
+            };
+            /** @description No token, or one that is unknown or disabled */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The plugin was not granted `progress:read`, or not the course */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A cursor or limit that is not valid */
             422: {
                 headers: {
                     [name: string]: unknown;
