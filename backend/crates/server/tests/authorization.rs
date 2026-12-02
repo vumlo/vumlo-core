@@ -252,6 +252,18 @@ fn operations(c: &Ctx, other_user: Uuid) -> Vec<Call> {
             Some(json!({"assignments": [c.assignment], "group": null})),
         ),
         call(
+            "GET",
+            format!("/courses/{}/completion-settings", c.course),
+            None,
+        ),
+        call(
+            "PUT",
+            format!("/courses/{}/completion-settings", c.course),
+            Some(json!({"mode": "all_tracked"})),
+        ),
+        call("GET", format!("/courses/{}/my-progress", c.course), None),
+        call("GET", format!("/courses/{}/progress", c.course), None),
+        call(
             "PUT",
             format!("/assignments/{}/grades/{}", c.assignment, c.student),
             Some(json!({"score": "1", "feedback": "hax"})),
@@ -647,6 +659,8 @@ async fn no_operation_answers_a_caller_who_may_not_use_it() {
                 format!("/items/{}", a.assignment),
                 format!("/courses/{}/my-grades", a.course),
                 format!("/courses/{}/my-grade-summary", a.course),
+                format!("/courses/{}/completion-settings", a.course),
+                format!("/courses/{}/my-progress", a.course),
                 format!("/courses/{}/info", a.course),
                 format!("/courses/{}/people", a.course),
                 format!("/courses/{}/item-meta", a.course),

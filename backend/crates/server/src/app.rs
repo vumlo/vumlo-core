@@ -38,6 +38,7 @@ use learning::{self, LearningState};
 use mail::{MailError, MailState, Mailer};
 use org::{self, OrgState};
 use plugins::PluginsState;
+use progress::ProgressState;
 use teaching::TeachingState;
 use vumlo_config::Settings;
 
@@ -67,6 +68,7 @@ pub struct AppState {
     pub content: ContentState,
     pub assessment: AssessmentState,
     pub gradebook: GradebookState,
+    pub progress: ProgressState,
     pub learning: LearningState,
     pub plugins: PluginsState,
     /// The optional modules compiled in, each after the ones it requires.
@@ -112,6 +114,12 @@ impl FromRef<AppState> for AssessmentState {
 impl FromRef<AppState> for GradebookState {
     fn from_ref(state: &AppState) -> Self {
         state.gradebook.clone()
+    }
+}
+
+impl FromRef<AppState> for ProgressState {
+    fn from_ref(state: &AppState) -> Self {
+        state.progress.clone()
     }
 }
 
@@ -237,6 +245,10 @@ impl AppState {
             },
             assessment: AssessmentState { db: db.clone() },
             gradebook: GradebookState {
+                db: db.clone(),
+                grading_scale: config.institution.grading_scale,
+            },
+            progress: ProgressState {
                 db: db.clone(),
                 grading_scale: config.institution.grading_scale,
             },
@@ -373,6 +385,7 @@ pub fn router(state: AppState) -> Result<Router, SetupError> {
                 .merge(learning::reports::router())
                 .merge(content::router())
                 .merge(gradebook::router())
+                .merge(progress::router())
                 .merge(assessment::router())
                 .merge(org::router())
                 .merge(learning::audit::router())

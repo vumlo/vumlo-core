@@ -825,8 +825,12 @@ async fn matrix_filters_off_mode_audit_copy_and_purge_behave_as_specified() {
         evaluate_student(&mut tx, GradingScale::Hundred, course.id, s_prog.user_id())
             .await
             .unwrap();
+        tx.commit().await.unwrap();
+
+        let recheck_before = outbox_count(&pool, "course.progress_recheck").await;
 
         // Admin updates settings -> audit_implicit writes course.completion_settings + emits recheck.
+        let mut tx = pool.begin().await.unwrap();
         update_completion_settings(
             &mut tx,
             &admin,
@@ -847,7 +851,10 @@ async fn matrix_filters_off_mode_audit_copy_and_purge_behave_as_specified() {
         .await
         .unwrap();
         assert_eq!(audit_count, 1);
-        assert_eq!(outbox_count(&pool, "course.progress_recheck").await, 1);
+        assert_eq!(
+            outbox_count(&pool, "course.progress_recheck").await,
+            recheck_before + 1
+        );
 
         let mut conn = pool.acquire().await.unwrap();
         // Default sorted by surname, name: Adams, Brown, Clark.

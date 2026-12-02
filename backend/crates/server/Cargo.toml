@@ -41,6 +41,7 @@ mail.workspace = true
 module-api.workspace = true
 org.workspace = true
 plugins.workspace = true
+progress.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 teaching.workspace = true
