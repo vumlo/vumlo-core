@@ -7,11 +7,16 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Dialog } from "@/components/Dialog";
 import { Icon } from "@/components/Icon";
 import { UnitSelect } from "@/components/units/UnitSelect";
+import { errorText } from "@/lib/api/client";
+import { useGradebookStructure } from "@/lib/api/hooks/gradebook";
 import { useInstitution } from "@/lib/api/hooks/institution";
+import { useCompletionSettings, useUpdateCompletionSettings } from "@/lib/api/hooks/progress";
 import { useSetCourseUnit } from "@/lib/api/hooks/units";
 import { useArchiveCourse, useContentTree, useCourse, useCourseInfo, useCoursePeople, useDeleteCourse, useMakeTemplate, useTerms, useTransferOwner, useUnlinkGroup, useUpdateCourse, useUpdateCourseInfo } from "@/lib/api/hooks/courses";
+import type { CompletionMode } from "@/lib/api/types";
 import { allItems, isAssignment, linkedGroupName, ownerName } from "@/lib/course";
 import { dayLabel, dayLong, initials, plural } from "@/lib/format";
+import { wholePoints } from "@/lib/points";
 import { CourseHeader } from "./CourseHeader";
 import { useCourseAccess } from "./useCourseAccess";
 import { LinkGroup } from "./People";
@@ -20,7 +25,7 @@ import type { MessageKey } from "@/lib/i18n/core";
 import s from "./Settings.module.css";
 import { courseHref } from "@/lib/routes";
 
-const NAV = [["general", "cs.general"], ["grading", "cs.grading"], ["groups", "cs.groups"], ["team", "cs.owner"], ["template", "cs.reuse"], ["archive", "cs.archive"]] as const satisfies readonly (readonly [string, MessageKey])[];
+const NAV = [["general", "cs.general"], ["grading", "cs.grading"], ["completion", "cs.completion"], ["groups", "cs.groups"], ["team", "cs.owner"], ["template", "cs.reuse"], ["archive", "cs.archive"]] as const satisfies readonly (readonly [string, MessageKey])[];
 
 export function CourseSettings({ courseId }: { courseId: string }) {
   const t = useT();
@@ -33,6 +38,9 @@ export function CourseSettings({ courseId }: { courseId: string }) {
   const institution = useInstitution();
   const people = useCoursePeople(courseId);
   const tree = useContentTree(courseId);
+  const gradebook = useGradebookStructure(courseId, can.view_grades);
+  const completion = useCompletionSettings(courseId);
+  const updateCompletion = useUpdateCompletionSettings(courseId);
   const updateCourse = useUpdateCourse(courseId);
   const updateInfo = useUpdateCourseInfo(courseId);
   const setUnit = useSetCourseUnit(courseId);
@@ -48,6 +56,9 @@ export function CourseSettings({ courseId }: { courseId: string }) {
   const [desc, setDesc] = useState<string | null>(null);
   const [unitId, setUnitId] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [modeDraft, setModeDraft] = useState<CompletionMode | null>(null);
+  const [savedModeOverride, setSavedModeOverride] = useState<{ courseId: string; from: CompletionMode | undefined; to: CompletionMode } | null>(null);
+  const [completionSaved, setCompletionSaved] = useState(false);
   const [dialog, setDialog] = useState<null | "group" | "owner" | "archive" | "delete" | "template">(null);
   const [newOwner, setNewOwner] = useState("");
   // Unlinking a group takes all its students out of the course, so it is confirmed.
@@ -81,6 +92,50 @@ export function CourseSettings({ courseId }: { courseId: string }) {
   const owner = (people.data?.people ?? []).find((p) => p.is_owner);
   const archived = c.status === "archived";
 
+  const fetchedMode = completion.data?.mode;
+  const savedMode =
+    savedModeOverride && savedModeOverride.courseId === courseId && fetchedMode === savedModeOverride.from
+      ? savedModeOverride.to
+      : fetchedMode;
+  const selectedMode = modeDraft ?? savedMode ?? "all_tracked";
+  const completionDirty = modeDraft !== null && savedMode !== undefined && modeDraft !== savedMode;
+  const gradingScale = institution.data?.grading_scale;
+  const scaleBlocked = gradingScale === "twelve";
+  const passMark = gradebook.data?.settings.pass_mark ?? null;
+  const passMarkLoading = !scaleBlocked && can.view_grades && gradebook.isLoading;
+  const passMarkDisabled = scaleBlocked || (can.view_grades && passMark == null);
+  const passMarkHint = scaleBlocked
+    ? t("cs.comp.passMarkDisabledScale")
+    : passMark != null
+      ? t("cs.comp.passMarkDesc", { mark: wholePoints(passMark) })
+      : passMarkLoading
+        ? t("common.loading")
+        : can.view_grades && gradebook.error
+          ? errorText(gradebook.error) ?? null
+          : can.view_grades
+            ? t("cs.comp.passMarkDisabledUnset")
+            : null;
+  const completionOptions: readonly { value: CompletionMode; title: string; desc: string | null; disabled: boolean }[] = [
+    {
+      value: "all_tracked",
+      title: t("cs.comp.allTracked"),
+      desc: t("cs.comp.allTrackedDesc"),
+      disabled: !can.manage_progress || completion.isLoading || updateCompletion.pending,
+    },
+    {
+      value: "all_tracked_and_pass_mark",
+      title: t("cs.comp.passMark"),
+      desc: passMarkHint,
+      disabled: !can.manage_progress || completion.isLoading || updateCompletion.pending || passMarkDisabled,
+    },
+    {
+      value: "off",
+      title: t("cs.comp.off"),
+      desc: t("cs.comp.offDesc"),
+      disabled: !can.manage_progress || completion.isLoading || updateCompletion.pending,
+    },
+  ];
+
   async function save() {
     setSaved(false);
     const a = title !== null || termId !== null ? await updateCourse.run({ ...(title !== null ? { title } : {}), ...(termId !== null ? { term_id: termId || null } : {}) }) : true;
@@ -88,6 +143,16 @@ export function CourseSettings({ courseId }: { courseId: string }) {
     // Moving a course can take it out of the person's sight (a dean loses a course that leaves their unit), so it goes last.
     const u = a && b && unitChanged ? !!(await setUnit.run(unitId || null)) : true;
     if (a && b && u) { setTitle(null); setCode(null); setTermId(null); setDesc(null); setUnitId(null); setSaved(true); }
+  }
+  async function saveCompletion() {
+    if (!completionDirty || modeDraft === null) return;
+    setCompletionSaved(false);
+    const res = await updateCompletion.run({ mode: modeDraft });
+    if (res) {
+      setSavedModeOverride({ courseId, from: fetchedMode, to: res.mode });
+      setModeDraft(null);
+      setCompletionSaved(true);
+    }
   }
   const close = () => setDialog(null);
 
@@ -141,6 +206,62 @@ export function CourseSettings({ courseId }: { courseId: string }) {
               <dt>{t("cs.seen")}</dt><dd>{t("cs.seenValue")}</dd>
             </dl>
             <p className="muted" style={{ marginTop: 16, fontSize: 14 }}>{t("cs.scaleNote")}</p>
+          </section>
+
+          <section id="completion" aria-labelledby="completion-h" className={s.section}>
+            <h2 id="completion-h">{t("cs.completion")}</h2>
+            <p className={s.lead}>{t("cs.completionLead")}</p>
+            {completion.error ? (
+              <p role="alert" className="alert alert-danger">{errorText(completion.error)}</p>
+            ) : (
+              <>
+                <fieldset className={s.radios} disabled={completion.isLoading || updateCompletion.pending}>
+                  <legend>{t("cs.completionMode")}</legend>
+                  {completionOptions.map((opt) => (
+                    <label key={opt.value} className={`check ${s.radio}`} data-disabled={opt.disabled || undefined}>
+                      <input
+                        type="radio"
+                        name="cs-completion-mode"
+                        value={opt.value}
+                        checked={selectedMode === opt.value}
+                        disabled={opt.disabled}
+                        onChange={() => {
+                          setModeDraft(opt.value);
+                          setCompletionSaved(false);
+                          updateCompletion.reset();
+                        }}
+                      />
+                      <span>
+                        <span className={s.radioTitle}>{opt.title}</span>
+                        {opt.desc && <span className={s.radioDesc}>{opt.desc}</span>}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+                {updateCompletion.error && (
+                  <p role="alert" className="alert alert-danger" style={{ marginTop: 16 }}>
+                    {errorText(updateCompletion.error)}
+                  </p>
+                )}
+                <div className="row" style={{ gap: 16, marginTop: 20, flexWrap: "wrap" }}>
+                  {can.manage_progress && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!completionDirty || updateCompletion.pending || (selectedMode === "all_tracked_and_pass_mark" && passMarkDisabled)}
+                      onClick={saveCompletion}
+                    >
+                      {t("cs.save")}
+                    </button>
+                  )}
+                  {(updateCompletion.pending || completionSaved) && (
+                    <span role="status" className="muted" style={{ fontSize: 14 }}>
+                      {updateCompletion.pending ? t("cp.saving") : t("cs.saved")}
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
           </section>
 
           <section id="groups" aria-labelledby="groups-h" className={s.section}>
