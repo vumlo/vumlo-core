@@ -60,6 +60,14 @@ async fn course_access(
         })
 }
 
+fn student_total(
+    pass_mark: Option<Decimal>,
+    totals: &HashMap<Uuid, Decimal>,
+    student_id: Uuid,
+) -> Option<Decimal> {
+    pass_mark.map(|_| totals.get(&student_id).copied().unwrap_or(Decimal::ZERO))
+}
+
 async fn pass_mark_and_totals(
     conn: &mut PgConnection,
     scale: GradingScale,
@@ -140,7 +148,7 @@ async fn evaluate_course_roster(
 
     for student_id in students {
         let completed_count = completed_counts.get(&student_id).copied().unwrap_or(0);
-        let current_total = pass_mark.and_then(|_| totals.get(&student_id).copied());
+        let current_total = student_total(pass_mark, &totals, student_id);
         let now_met = is_course_complete(
             mode,
             tracked_count,
@@ -169,6 +177,13 @@ pub async fn has_pass_mark_mode(
     Ok(repo::course_mode(conn, course_id).await? == CompletionMode::AllTrackedAndPassMark)
 }
 
+/// Serializes `progress.course_settings` updates against `gradebook` `pass_mark` writes for one
+/// course until the transaction ends.
+pub async fn lock_settings(conn: &mut PgConnection, course_id: Uuid) -> Result<(), ProgressError> {
+    repo::lock_settings(conn, course_id).await?;
+    Ok(())
+}
+
 /// Reads the completion mode of a course the caller can view (`Action::ViewCourse`).
 pub async fn get_completion_settings(
     conn: &mut PgConnection,
@@ -191,22 +206,22 @@ pub async fn update_completion_settings(
 ) -> Result<CompletionMode, ProgressError> {
     let access = course_access(conn, actor, course_id).await?;
     access::authorize(actor, Action::ManageProgress(access))?;
-    if mode == CompletionMode::AllTrackedAndPassMark {
-        if scale == GradingScale::Twelve {
-            return Err(ProgressError::InvalidMode {
-                field: "mode",
-                message: "all_tracked_and_pass_mark requires the hundred grading scale",
-            });
-        }
-        if gradebook::course_pass_mark(conn, scale, course_id)
+    if mode == CompletionMode::AllTrackedAndPassMark && scale == GradingScale::Twelve {
+        return Err(ProgressError::InvalidMode {
+            field: "mode",
+            message: "all_tracked_and_pass_mark requires the hundred grading scale",
+        });
+    }
+    repo::lock_settings(conn, course_id).await?;
+    if mode == CompletionMode::AllTrackedAndPassMark
+        && gradebook::course_pass_mark(conn, scale, course_id)
             .await?
             .is_none()
-        {
-            return Err(ProgressError::InvalidMode {
-                field: "mode",
-                message: "all_tracked_and_pass_mark requires a gradebook pass mark",
-            });
-        }
+    {
+        return Err(ProgressError::InvalidMode {
+            field: "mode",
+            message: "all_tracked_and_pass_mark requires a gradebook pass mark",
+        });
     }
     repo::save_course_mode(conn, course_id, mode).await?;
     events::audit_implicit(
@@ -250,12 +265,7 @@ pub async fn my_progress(
 
     let counts = repo::student_item_counts(conn, course_id, actor.user_id()).await?;
     let (pass_mark, totals) = pass_mark_and_totals(conn, scale, course_id, mode).await?;
-    let current_total = pass_mark.map(|_| {
-        totals
-            .get(&actor.user_id())
-            .copied()
-            .unwrap_or(Decimal::ZERO)
-    });
+    let current_total = student_total(pass_mark, &totals, actor.user_id());
     let pass_mark_met = match (pass_mark, current_total) {
         (Some(mark), Some(total)) => Some(total >= mark),
         _ => None,
@@ -299,7 +309,12 @@ pub async fn course_progress(
     access::authorize(actor, Action::ViewProgress(access))?;
 
     let mode = repo::course_mode(conn, course_id).await?;
-    let pattern = filter.q.as_deref().map(like_pattern);
+    let pattern = filter
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(like_pattern);
     let active_students =
         repo::active_students_matching(conn, course_id, pattern.as_deref()).await?;
 
@@ -328,6 +343,7 @@ pub async fn course_progress(
         });
     }
 
+    let open_regular_course = repo::is_open_regular_course(conn, course_id).await?;
     let items = repo::visible_tracked_items(conn, course_id).await?;
     let (pass_mark, totals) = pass_mark_and_totals(conn, scale, course_id, mode).await?;
     let item_ids: Vec<Uuid> = items.iter().map(|item| item.id).collect();
@@ -374,18 +390,13 @@ pub async fn course_progress(
                 .collect();
             let completed_count =
                 i64::try_from(cells.iter().filter(|cell| cell.done).count()).unwrap_or(i64::MAX);
-            let (current_total, pass_mark_met) = match pass_mark {
-                Some(mark) => {
-                    let total = totals
-                        .get(&student.student_id)
-                        .copied()
-                        .unwrap_or(Decimal::ZERO);
-                    (Some(total), Some(total >= mark))
-                }
-                None => (None, None),
+            let current_total = student_total(pass_mark, &totals, student.student_id);
+            let pass_mark_met = match (pass_mark, current_total) {
+                (Some(mark), Some(total)) => Some(total >= mark),
+                _ => None,
             };
-            let course_completed =
-                is_course_complete(mode, total_count, completed_count, pass_mark, current_total);
+            let course_completed = open_regular_course
+                && is_course_complete(mode, total_count, completed_count, pass_mark, current_total);
             if !matches_status(filter.status, course_completed, completed_count) {
                 return None;
             }
@@ -444,7 +455,7 @@ pub async fn evaluate_student(
 
     let counts = repo::student_item_counts(conn, course_id, student_id).await?;
     let (pass_mark, totals) = pass_mark_and_totals(conn, scale, course_id, mode).await?;
-    let current_total = pass_mark.and_then(|_| totals.get(&student_id).copied());
+    let current_total = student_total(pass_mark, &totals, student_id);
     let now_met = is_course_complete(
         mode,
         counts.tracked_count,
@@ -458,6 +469,10 @@ pub async fn evaluate_student(
 /// Re-evaluates all item fact rows and all active students' course completions on a regular
 /// `published` course, emitting `ActivityCompleted` and `CourseCompleted` at most once per
 /// newly completed unannounced target.
+///
+/// Must run inside an open transaction: `content::lock_facts` for `FactScope::Course` acquires
+/// `LOCK TABLE content.facts IN SHARE ROW EXCLUSIVE MODE`, which PostgreSQL allows only inside
+/// a transaction block (matching `learning::rebuild_facts`).
 pub async fn recheck_course(
     conn: &mut PgConnection,
     scale: GradingScale,

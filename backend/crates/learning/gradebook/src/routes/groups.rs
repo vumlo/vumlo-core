@@ -17,7 +17,7 @@ use super::{api_column, points};
 use crate::GradebookState;
 use crate::layout::{GroupDef, Layout, Outcome, Settings, Setup};
 use crate::model::{LayoutView, RowTotals, Summary};
-use crate::service::{self, GradebookError, GroupInput};
+use crate::service::{self, GradebookError, GroupInput, SettingsPatch};
 use access::Actor;
 use common::{ApiError, ValidJson};
 
@@ -41,11 +41,26 @@ fn api_layout(layout: Layout) -> GradebookLayout {
     }
 }
 
-pub(super) fn api_settings(settings: &Settings) -> GradebookSettings {
+fn model_layout(layout: GradebookLayout) -> Layout {
+    match layout {
+        GradebookLayout::Course => Layout::Course,
+        GradebookLayout::Custom => Layout::Custom,
+    }
+}
+
+pub fn api_settings(settings: &Settings) -> GradebookSettings {
     GradebookSettings {
         target: points(settings.target),
         pass_mark: settings.pass_mark.map(points),
         layout: api_layout(settings.layout),
+    }
+}
+
+pub fn settings_patch(request: GradebookSettings) -> SettingsPatch {
+    SettingsPatch {
+        target: Some(request.target),
+        pass_mark: Some(request.pass_mark),
+        layout: Some(model_layout(request.layout)),
     }
 }
 

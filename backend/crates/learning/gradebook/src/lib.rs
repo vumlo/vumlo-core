@@ -15,7 +15,7 @@ pub use model::{
     PublishedGrade, Score, StaffFacts, Students, TeachingOverview, TodoCounts, WorkEntry,
     WorkFacts, WorkStatus,
 };
-pub use routes::router;
+pub use routes::{api_settings, router, settings_patch};
 pub use service::{
     GradebookError, SettingsPatch, copy_layout, course_pass_mark, grade_history, gradebook,
     has_grades_for_assignment, has_grades_in_course, has_grades_in_module, item_meta, max_score,

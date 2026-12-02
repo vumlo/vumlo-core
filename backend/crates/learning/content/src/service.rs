@@ -1389,13 +1389,6 @@ pub async fn publish_revision(
         )
         .await?;
     }
-    events::emit(
-        conn,
-        Event::CourseProgressRecheck {
-            course_id: item.course_id,
-        },
-    )
-    .await?;
     audit(
         conn,
         actor,

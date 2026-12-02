@@ -30,6 +30,8 @@ use common::{ApiError, ValidJson, ValidQuery, content_disposition};
 mod groups;
 mod work;
 
+pub use groups::{api_settings, settings_patch};
+
 pub fn router<S>() -> OpenApiRouter<S>
 where
     S: ActorSource + Clone + 'static,

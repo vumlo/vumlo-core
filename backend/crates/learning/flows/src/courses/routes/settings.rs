@@ -1,42 +1,15 @@
 //! Gradebook settings route coordinated with `progress` completion mode (ADR-0089, ADR-0099).
 
-use api_types::{GradebookLayout, GradebookSettings, ProblemDetails};
+use api_types::{GradebookSettings, ProblemDetails};
 use axum::Json;
 use axum::extract::{Path, State};
-use sqlx::types::Decimal;
 use uuid::Uuid;
 
 use crate::courses::service;
 use crate::{LearningError, LearningState};
 use access::Actor;
 use common::{ApiError, ValidJson};
-use gradebook::{Layout, Settings, SettingsPatch};
-
-fn points(value: Decimal) -> String {
-    format!("{value:.2}")
-}
-
-fn api_layout(layout: Layout) -> GradebookLayout {
-    match layout {
-        Layout::Course => GradebookLayout::Course,
-        Layout::Custom => GradebookLayout::Custom,
-    }
-}
-
-fn model_layout(layout: GradebookLayout) -> Layout {
-    match layout {
-        GradebookLayout::Course => Layout::Course,
-        GradebookLayout::Custom => Layout::Custom,
-    }
-}
-
-fn api_settings(settings: &Settings) -> GradebookSettings {
-    GradebookSettings {
-        target: points(settings.target),
-        pass_mark: settings.pass_mark.map(points),
-        layout: api_layout(settings.layout),
-    }
-}
+use gradebook::{api_settings, settings_patch};
 
 /// Replaces the target, the pass mark and the layout of a course. Staff and admins; not in an
 /// archived course; `409` on the twelve-point scale or when clearing `pass_mark` while
@@ -71,11 +44,7 @@ pub async fn put_settings(
     ValidJson(request): ValidJson<GradebookSettings>,
 ) -> Result<Json<GradebookSettings>, ApiError> {
     let scale = state.config.institution.grading_scale;
-    let patch = SettingsPatch {
-        target: Some(request.target),
-        pass_mark: Some(request.pass_mark),
-        layout: Some(model_layout(request.layout)),
-    };
+    let patch = settings_patch(request);
     let mut tx = state.db.begin().await.map_err(LearningError::from)?;
     let settings =
         service::update_gradebook_settings(&mut tx, &actor, scale, course_id, patch).await?;

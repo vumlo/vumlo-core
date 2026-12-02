@@ -291,6 +291,37 @@ async fn published_totals_ignores_draft_grades_and_returns_empty_on_twelve() {
             HashMap::new()
         );
 
+        // Course with students and zero visible assignments returns 0 for each active student.
+        let mut empty_tx = pool.begin().await.unwrap();
+        let empty_course = create_course(
+            &mut empty_tx,
+            &owner,
+            CourseTitle::parse("Empty").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        put_member(
+            &mut empty_tx,
+            &owner,
+            empty_course.id,
+            s1.user_id(),
+            CourseRole::Student,
+        )
+        .await
+        .unwrap();
+        publish_course(&mut empty_tx, &owner, empty_course.id)
+            .await
+            .unwrap();
+        empty_tx.commit().await.unwrap();
+        assert_eq!(
+            crate::published_totals(&mut conn, GradingScale::Hundred, empty_course.id)
+                .await
+                .unwrap(),
+            HashMap::from([(s1.user_id(), Decimal::ZERO)])
+        );
+
         let totals = crate::published_totals(&mut conn, GradingScale::Hundred, course.id)
             .await
             .unwrap();

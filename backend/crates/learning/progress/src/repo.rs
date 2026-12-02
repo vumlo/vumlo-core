@@ -115,6 +115,18 @@ pub async fn lock_progress_student(
     Ok(())
 }
 
+/// Serializes `progress.course_settings` updates against `gradebook` `pass_mark` writes for one
+/// course until the transaction ends.
+pub async fn lock_settings(conn: &mut PgConnection, course_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock(hashtextextended('progress_settings:' || $1::text, 0))",
+        course_id.to_string()
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 pub async fn is_regular_published_course(
     conn: &mut PgConnection,
     course_id: Uuid,
@@ -124,6 +136,21 @@ pub async fn is_regular_published_course(
                SELECT 1 FROM teaching.course_list
                WHERE id = $1 AND kind = 'regular' AND status = 'published'
            ) AS "live!""#,
+        course_id
+    )
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn is_open_regular_course(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+               SELECT 1 FROM teaching.course_list
+               WHERE id = $1 AND kind = 'regular' AND status IN ('published', 'archived')
+           ) AS "open!""#,
         course_id
     )
     .fetch_one(conn)

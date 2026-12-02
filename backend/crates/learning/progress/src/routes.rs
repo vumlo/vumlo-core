@@ -239,12 +239,7 @@ async fn get_course_progress(
     ValidQuery(query): ValidQuery<CourseProgressQuery>,
 ) -> Result<Json<CourseProgressMatrix>, ApiError> {
     let filter = model::CourseProgressFilter {
-        q: query
-            .q
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
+        q: query.q,
         status: domain_filter_status(query.status.unwrap_or_default()),
     };
     let mut tx = state.db.begin().await.map_err(ProgressError::from)?;

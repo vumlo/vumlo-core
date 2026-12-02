@@ -13,7 +13,7 @@ pub use model::{
 pub use routes::router;
 pub use service::{
     ProgressError, copy_settings, course_mode, course_progress, evaluate_student,
-    get_completion_settings, has_pass_mark_mode, my_progress, purge_course, rebuild_course,
-    recheck_course, update_completion_settings,
+    get_completion_settings, has_pass_mark_mode, lock_settings, my_progress, purge_course,
+    rebuild_course, recheck_course, update_completion_settings,
 };
 pub use state::ProgressState;

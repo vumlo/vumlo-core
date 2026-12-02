@@ -923,14 +923,14 @@ async fn matrix_filters_off_mode_audit_copy_and_purge_behave_as_specified() {
         assert_eq!(not_started.students.len(), 1);
         assert_eq!(not_started.students[0].student_id, s_none.user_id());
 
-        // Email substring search `q`
+        // Email substring search `q` (including service-level trimming and blank handling).
         let by_email = course_progress(
             &mut conn,
             &owner,
             GradingScale::Hundred,
             course.id,
             CourseProgressFilter {
-                q: Some("BETA@".into()),
+                q: Some("  BETA@  ".into()),
                 status: ProgressFilterStatus::All,
             },
         )
@@ -938,6 +938,20 @@ async fn matrix_filters_off_mode_audit_copy_and_purge_behave_as_specified() {
         .unwrap();
         assert_eq!(by_email.students.len(), 1);
         assert_eq!(by_email.students[0].student_id, s_prog.user_id());
+
+        let blank_q = course_progress(
+            &mut conn,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            CourseProgressFilter {
+                q: Some("   ".into()),
+                status: ProgressFilterStatus::All,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(blank_q.students.len(), 3);
 
         // Student cannot call staff matrix; staff cannot call my_progress.
         assert!(matches!(
@@ -1049,4 +1063,27 @@ async fn matrix_filters_off_mode_audit_copy_and_purge_behave_as_specified() {
         );
     })
     .await;
+}
+
+#[test]
+fn student_total_defaults_missing_scores_to_zero_only_when_pass_mark_exists() {
+    let s1 = Uuid::now_v7();
+    let s2 = Uuid::now_v7();
+    let mut totals = HashMap::new();
+    totals.insert(s1, dec("42.50"));
+
+    assert_eq!(student_total(None, &totals, s1), None);
+    assert_eq!(student_total(None, &totals, s2), None);
+    assert_eq!(
+        student_total(Some(dec("60")), &totals, s1),
+        Some(dec("42.50"))
+    );
+    assert_eq!(
+        student_total(Some(dec("60")), &totals, s2),
+        Some(Decimal::ZERO)
+    );
+    assert_eq!(
+        student_total(Some(Decimal::ZERO), &totals, s2),
+        Some(Decimal::ZERO)
+    );
 }

@@ -260,9 +260,15 @@ pub async fn published_totals(
     if students.is_empty() {
         return Ok(HashMap::new());
     }
+    let assignments = repo::visible_assignments(conn, course_id, Utc::now()).await?;
+    if assignments.is_empty() {
+        return Ok(students
+            .into_iter()
+            .map(|student_id| (student_id, Decimal::ZERO))
+            .collect());
+    }
     let settings = repo::settings(conn, course_id).await?;
     let group_rows = repo::groups(conn, course_id).await?;
-    let assignments = repo::visible_assignments(conn, course_id, Utc::now()).await?;
     let scores: HashMap<(Uuid, Uuid), Decimal> = repo::published_scores(conn, course_id)
         .await?
         .into_iter()

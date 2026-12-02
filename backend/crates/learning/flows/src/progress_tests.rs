@@ -17,8 +17,9 @@ use content::{
     ItemRules, NewItemInput, SubmissionSettings,
 };
 use gradebook::{GradeInput, SettingsPatch, Students, publish_grades, save_grade};
-use progress::{self, CompletionMode};
+use progress::{self, CompletionMode, ProgressError};
 use teaching::{self, CourseTitle};
+use test_support::wait_until_blocked;
 use vumlo_config::GradingScale;
 
 static PROFILES: LazyLock<EffectiveProfiles> = LazyLock::new(EffectiveProfiles::unrestricted);
@@ -699,6 +700,158 @@ async fn progress_recheck_worker_lifecycle_copy_purge_and_rebuild_facts() {
         let mut tx = pool.begin().await.unwrap();
         courses::delete(&mut tx, &owner, copy.id).await.unwrap();
         tx.commit().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn concurrent_pass_mark_clear_and_mode_enable_serialize_via_lock_settings() {
+    db_test(async |pool| {
+        let owner = user_actor(&pool, "owner-lock-settings@x.edu", Role::Teacher).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        let course = teaching::create_course(
+            &mut tx,
+            &owner,
+            CourseTitle::parse("Lock Settings").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        courses::update_gradebook_settings(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            SettingsPatch {
+                target: Some("100".into()),
+                pass_mark: Some(Some("60".into())),
+                layout: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // 1. Enabling AllTrackedAndPassMark holds lock_settings -> concurrent pass_mark clear waits and fails 409.
+        let mut first = pool.begin().await.unwrap();
+        progress::update_completion_settings(
+            &mut first,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            CompletionMode::AllTrackedAndPassMark,
+        )
+        .await
+        .unwrap();
+        let second = tokio::spawn({
+            let (pool, owner, course_id) = (pool.clone(), owner.clone(), course.id);
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let res = courses::update_gradebook_settings(
+                    &mut tx,
+                    &owner,
+                    GradingScale::Hundred,
+                    course_id,
+                    SettingsPatch {
+                        target: Some("100".into()),
+                        pass_mark: Some(None),
+                        layout: None,
+                    },
+                )
+                .await;
+                if res.is_ok() {
+                    tx.commit().await.unwrap();
+                }
+                res
+            }
+        });
+        wait_until_blocked(&pool, &second).await;
+        first.commit().await.unwrap();
+
+        let clear_err = second.await.unwrap().unwrap_err();
+        assert!(
+            matches!(clear_err, LearningError::PassMarkRequiredForCompletion),
+            "{clear_err:?}"
+        );
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            gradebook::course_pass_mark(&mut conn, GradingScale::Hundred, course.id)
+                .await
+                .unwrap(),
+            Some("60".parse().unwrap())
+        );
+        assert_eq!(
+            progress::course_mode(&mut conn, course.id).await.unwrap(),
+            CompletionMode::AllTrackedAndPassMark
+        );
+        drop(conn);
+
+        // 2. Clearing pass_mark holds lock_settings -> concurrent mode enable waits and fails 422.
+        let mut tx = pool.begin().await.unwrap();
+        progress::update_completion_settings(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            CompletionMode::AllTracked,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut first = pool.begin().await.unwrap();
+        courses::update_gradebook_settings(
+            &mut first,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            SettingsPatch {
+                target: Some("100".into()),
+                pass_mark: Some(None),
+                layout: None,
+            },
+        )
+        .await
+        .unwrap();
+        let second = tokio::spawn({
+            let (pool, owner, course_id) = (pool.clone(), owner.clone(), course.id);
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let res = progress::update_completion_settings(
+                    &mut tx,
+                    &owner,
+                    GradingScale::Hundred,
+                    course_id,
+                    CompletionMode::AllTrackedAndPassMark,
+                )
+                .await;
+                if res.is_ok() {
+                    tx.commit().await.unwrap();
+                }
+                res
+            }
+        });
+        wait_until_blocked(&pool, &second).await;
+        first.commit().await.unwrap();
+
+        let mode_err = second.await.unwrap().unwrap_err();
+        assert!(
+            matches!(mode_err, ProgressError::InvalidMode { field: "mode", .. }),
+            "{mode_err:?}"
+        );
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            gradebook::course_pass_mark(&mut conn, GradingScale::Hundred, course.id)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            progress::course_mode(&mut conn, course.id).await.unwrap(),
+            CompletionMode::AllTracked
+        );
     })
     .await;
 }

@@ -562,7 +562,10 @@ async fn deleting_last_unfinished_item_rechecks_and_emits_only_for_active_studen
                 204,
             )
             .await;
-        assert!(w.outbox_count("course.progress_recheck").await > rechecks_before);
+        assert_eq!(
+            w.outbox_count("course.progress_recheck").await,
+            rechecks_before + 1
+        );
         assert_eq!(w.outbox_count("course.completed").await, 0);
 
         w.drain_outbox().await;
@@ -697,7 +700,10 @@ async fn gradebook_group_change_triggers_progress_recheck_via_worker() {
                 204,
             )
             .await;
-        assert!(w.outbox_count("course.progress_recheck").await > rechecks_before);
+        assert_eq!(
+            w.outbox_count("course.progress_recheck").await,
+            rechecks_before + 1
+        );
         assert_eq!(w.outbox_count("course.completed").await, 0);
 
         w.drain_outbox().await;
@@ -830,6 +836,16 @@ async fn rebuild_facts_restores_wiped_completions_without_events_and_skips_draft
                 .await
                 .status,
             404
+        );
+        let draft_matrix = w.staff_progress(&w.teacher, draft_course, "").await;
+        assert_eq!(draft_matrix["students"][0]["completed_count"], 1);
+        assert_eq!(draft_matrix["students"][0]["total_count"], 1);
+        assert_eq!(draft_matrix["students"][0]["course_completed"], false);
+        assert_eq!(draft_matrix["students"][0]["completed_at"], Value::Null);
+        assert_eq!(
+            w.staff_progress(&w.teacher, draft_course, "?status=completed")
+                .await["students"],
+            json!([])
         );
 
         // Wipe the published course's completion row, then rebuild.
@@ -1026,6 +1042,18 @@ async fn staff_matrix_filters_and_off_mode_and_openapi_registration() {
         );
         assert_eq!(
             w.env
+                .ok(
+                    "GET",
+                    &w.student.token,
+                    &format!("/courses/{course}/completion-settings"),
+                    None,
+                    200,
+                )
+                .await,
+            json!({"mode": "all_tracked"})
+        );
+        assert_eq!(
+            w.env
                 .call(
                     "PUT",
                     &w.student.token,
@@ -1203,6 +1231,114 @@ async fn staff_matrix_filters_and_off_mode_and_openapi_registration() {
                     .await
             )
             .is_empty()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn restoring_archived_course_emits_progress_recheck_and_evaluates_students() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let draft_course =
+            common::create_course(&w.env.http, &w.teacher.token, "Archived Restore Course").await;
+        common::put_member(
+            &w.env.http,
+            &w.teacher.token,
+            draft_course,
+            w.student.id,
+            "student",
+        )
+        .await;
+        let m = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{draft_course}/modules"),
+                    Some(json!({"title": "M"})),
+                    201,
+                )
+                .await,
+        );
+        w.env
+            .ok(
+                "POST",
+                &w.teacher.token,
+                &format!("/modules/{m}/publish"),
+                Some(json!({"cascade": true})),
+                200,
+            )
+            .await;
+        let assign = w
+            .no_submission_assignment(m, "10", Some(json!({"kind": "graded"})), true)
+            .await;
+        w.save_grade(assign, w.student.id, Some("10")).await;
+        w.publish_grades(assign).await;
+        w.drain_outbox().await;
+
+        assert_eq!(w.outbox_count("course.completed").await, 0);
+        assert_eq!(
+            w.course_completion_row(draft_course, w.student.id).await,
+            None
+        );
+
+        w.env
+            .ok(
+                "POST",
+                &w.teacher.token,
+                &format!("/courses/{draft_course}/archive"),
+                None,
+                200,
+            )
+            .await;
+        let rechecks_before = w.outbox_count("course.progress_recheck").await;
+        w.env
+            .ok(
+                "POST",
+                &w.teacher.token,
+                &format!("/courses/{draft_course}/restore"),
+                None,
+                200,
+            )
+            .await;
+        assert_eq!(
+            w.outbox_count("course.progress_recheck").await,
+            rechecks_before + 1
+        );
+
+        // Restoring an already-published course is a no-op and emits nothing.
+        w.env
+            .ok(
+                "POST",
+                &w.teacher.token,
+                &format!("/courses/{draft_course}/restore"),
+                None,
+                200,
+            )
+            .await;
+        assert_eq!(
+            w.outbox_count("course.progress_recheck").await,
+            rechecks_before + 1
+        );
+        assert_eq!(w.outbox_count("course.completed").await, 0);
+
+        w.drain_outbox().await;
+
+        assert_eq!(w.outbox_count("course.completed").await, 1);
+        assert_eq!(
+            w.course_completed_students(draft_course).await,
+            vec![w.student.id]
+        );
+        let (completed_at, announced_at) = w
+            .course_completion_row(draft_course, w.student.id)
+            .await
+            .expect("restore recheck completed student");
+        assert!(completed_at.is_some());
+        assert!(announced_at.is_some());
+        assert_eq!(
+            w.my_progress(&w.student, draft_course).await["course_completed"],
+            true
         );
     })
     .await;

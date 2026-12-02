@@ -19,7 +19,6 @@ serde_json.workspace = true
 sqlx.workspace = true
 teaching.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
@@ -31,7 +30,6 @@ activity = { workspace = true, features = ["testing"] }
 auth = { workspace = true, features = ["testing"] }
 events = { workspace = true, features = ["testing"] }
 files.workspace = true
-serde_json.workspace = true
 teaching = { workspace = true, features = ["testing"] }
 test-support.workspace = true
 tokio.workspace = true
