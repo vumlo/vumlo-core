@@ -14,7 +14,8 @@ use uuid::Uuid;
 use super::model::{
     Cursor, MailAudience, MailPerson, MailRecipients, MailTarget, PluginAnnouncement,
     PluginAnswers, PluginAssignment, PluginAttempt, PluginContact, PluginDeletion, PluginGrade,
-    PluginList, PluginMember, PluginPage, PluginSubmission, PluginSubmissionRow,
+    PluginList, PluginMember, PluginPage, PluginStudentProgress, PluginSubmission,
+    PluginSubmissionRow,
 };
 use super::repo::{self, After, AssignmentRow};
 use activity::GradedKind;
@@ -28,6 +29,8 @@ pub enum PluginReadError {
     /// The audience of a mail is larger than `mail.max_audience`.
     #[error("the audience has more than {max} people")]
     AudienceTooLarge { max: u32 },
+    #[error(transparent)]
+    Progress(#[from] progress::ProgressError),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -44,6 +47,7 @@ impl From<PluginReadError> for ApiError {
                     "this audience has more than {max} people; send to a smaller group, or ask the administrator to raise mail.max_audience"
                 ),
             ),
+            PluginReadError::Progress(e) => e.into(),
             PluginReadError::Db(e) => Self::from_db("learning", &e),
         }
     }
@@ -279,6 +283,42 @@ pub async fn members(
     .await?;
     Ok(PluginList::from_rows(rows, page.limit, |m| {
         Cursor::by_id(m.user_id)
+    }))
+}
+
+/// Active students' course completion progress, by user id. A full snapshot: use
+/// `activity.completed` and `course.completed` events to learn when to read again.
+pub async fn course_progress(
+    conn: &mut PgConnection,
+    caller: &PluginCaller,
+    course_id: Uuid,
+    page: PluginPage,
+) -> Result<PluginList<PluginStudentProgress>, PluginReadError> {
+    authorize_plugin_course(caller, Scope::ProgressRead, course_id)?;
+    course_must_exist(conn, course_id).await?;
+    // `PluginsState` carries no `GradingScale`, and `progress::update_completion_settings` allows
+    // `all_tracked_and_pass_mark` only on `GradingScale::Hundred` (immutable per installation
+    // under ADR-0031), so `GradingScale::Hundred` applies when pass-mark mode is active.
+    let rows = progress::student_progress_page(
+        conn,
+        vumlo_config::GradingScale::Hundred,
+        course_id,
+        page.after.map(|cursor| cursor.a),
+        limit(&page),
+    )
+    .await?;
+    let items = rows
+        .into_iter()
+        .map(|row| PluginStudentProgress {
+            student_id: row.student_id,
+            completed_count: row.completed_count,
+            total_count: row.total_count,
+            course_completed: row.course_completed,
+            completed_at: row.completed_at,
+        })
+        .collect();
+    Ok(PluginList::from_rows(items, page.limit, |p| {
+        Cursor::by_id(p.student_id)
     }))
 }
 

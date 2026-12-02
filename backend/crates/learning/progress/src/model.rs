@@ -91,6 +91,16 @@ pub struct CourseProgress {
     pub students: Vec<ProgressStudent>,
 }
 
+/// One active student's course progress summary for cross-layer read consumers (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StudentProgressSummary {
+    pub student_id: Uuid,
+    pub completed_count: i64,
+    pub total_count: i64,
+    pub course_completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
 /// Decides whether a student currently satisfies a course's completion criteria (ADR-0099).
 pub fn is_course_complete(
     mode: CompletionMode,

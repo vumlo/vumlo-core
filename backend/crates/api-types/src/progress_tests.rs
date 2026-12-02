@@ -128,3 +128,32 @@ fn completion_settings_and_query_roundtrip() {
     assert_eq!(query.status, Some(ProgressFilterStatus::InProgress));
     assert!(query.validate().is_ok());
 }
+
+#[test]
+fn plugin_student_progress_matches_spec_json_shape() {
+    let student_id = Uuid::nil();
+    let row = PluginStudentProgress {
+        student_id,
+        completed_count: 3,
+        total_count: 5,
+        course_completed: false,
+        completed_at: None,
+    };
+    let roundtrip: PluginStudentProgress =
+        serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
+    assert_eq!(roundtrip.student_id, student_id);
+    assert_eq!(roundtrip.completed_count, 3);
+    assert_eq!(roundtrip.total_count, 5);
+    assert!(!roundtrip.course_completed);
+    assert_eq!(roundtrip.completed_at, None);
+    assert_eq!(
+        serde_json::to_value(&row).unwrap(),
+        json!({
+            "student_id": student_id,
+            "completed_count": 3,
+            "total_count": 5,
+            "course_completed": false,
+            "completed_at": null,
+        })
+    );
+}

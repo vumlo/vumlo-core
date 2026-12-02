@@ -189,6 +189,28 @@ pub async fn active_student_ids(
     .await
 }
 
+pub async fn active_student_ids_page(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+    after_student_id: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT user_id AS "user_id!"
+           FROM teaching.effective_members
+           WHERE course_id = $1
+             AND role = 'student'
+             AND ($2::uuid IS NULL OR user_id > $2)
+           ORDER BY user_id
+           LIMIT $3"#,
+        course_id,
+        after_student_id,
+        limit
+    )
+    .fetch_all(conn)
+    .await
+}
+
 pub struct ActiveStudent {
     pub student_id: Uuid,
     pub name: String,
@@ -286,6 +308,7 @@ pub struct StudentCompletedCount {
 pub async fn student_completed_counts(
     conn: &mut PgConnection,
     course_id: Uuid,
+    student_ids: Option<&[Uuid]>,
 ) -> Result<Vec<StudentCompletedCount>, sqlx::Error> {
     sqlx::query_as!(
         StudentCompletedCount,
@@ -296,6 +319,7 @@ pub async fn student_completed_counts(
            LEFT JOIN content.module_list p ON p.id = m.parent_id
            JOIN content.fact_list f ON f.item_id = i.id
            WHERE i.course_id = $1
+             AND ($2::uuid[] IS NULL OR f.student_id = ANY($2))
              AND i.status = 'published'
              AND (i.publish_at IS NULL OR i.publish_at <= now())
              AND i.completion_policy <> 'none'
@@ -305,7 +329,8 @@ pub async fn student_completed_counts(
                   OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= now())))
              AND f.completed_at IS NOT NULL
            GROUP BY f.student_id"#,
-        course_id
+        course_id,
+        student_ids
     )
     .fetch_all(conn)
     .await

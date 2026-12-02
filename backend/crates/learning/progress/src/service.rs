@@ -20,7 +20,7 @@ use vumlo_config::GradingScale;
 
 use super::model::{
     CompletionMode, CourseProgress, CourseProgressFilter, MyProgress, ProgressCell,
-    ProgressStudent, is_course_complete, matches_status,
+    ProgressStudent, StudentProgressSummary, is_course_complete, matches_status,
 };
 use super::repo;
 
@@ -139,11 +139,12 @@ async fn evaluate_course_roster(
     }
 
     let tracked_count = repo::visible_tracked_item_count(conn, course_id).await?;
-    let completed_counts: HashMap<Uuid, i64> = repo::student_completed_counts(conn, course_id)
-        .await?
-        .into_iter()
-        .map(|row| (row.student_id, row.completed_count))
-        .collect();
+    let completed_counts: HashMap<Uuid, i64> =
+        repo::student_completed_counts(conn, course_id, None)
+            .await?
+            .into_iter()
+            .map(|row| (row.student_id, row.completed_count))
+            .collect();
     let (pass_mark, totals) = pass_mark_and_totals(conn, scale, course_id, mode).await?;
 
     for student_id in students {
@@ -297,6 +298,80 @@ pub async fn my_progress(
     })
 }
 
+struct StudentOutcome {
+    current_total: Option<Decimal>,
+    pass_mark_met: Option<bool>,
+    course_completed: bool,
+    completed_at: Option<DateTime<Utc>>,
+}
+
+struct CourseEvalContext {
+    mode: CompletionMode,
+    open_regular_course: bool,
+    total_count: i64,
+    pass_mark: Option<Decimal>,
+    totals: HashMap<Uuid, Decimal>,
+    completion_map: HashMap<Uuid, DateTime<Utc>>,
+}
+
+async fn course_eval_context(
+    conn: &mut PgConnection,
+    scale: GradingScale,
+    course_id: Uuid,
+    mode: CompletionMode,
+    total_count: i64,
+    student_ids: &[Uuid],
+) -> Result<CourseEvalContext, ProgressError> {
+    let open_regular_course = repo::is_open_regular_course(conn, course_id).await?;
+    let (pass_mark, totals) = pass_mark_and_totals(conn, scale, course_id, mode).await?;
+    let completion_map: HashMap<Uuid, DateTime<Utc>> = if student_ids.is_empty() {
+        HashMap::new()
+    } else {
+        repo::course_completions_for(conn, course_id, student_ids)
+            .await?
+            .into_iter()
+            .map(|row| (row.student_id, row.completed_at))
+            .collect()
+    };
+    Ok(CourseEvalContext {
+        mode,
+        open_regular_course,
+        total_count,
+        pass_mark,
+        totals,
+        completion_map,
+    })
+}
+
+impl CourseEvalContext {
+    fn evaluate(&self, student_id: Uuid, completed_count: i64) -> StudentOutcome {
+        let current_total = student_total(self.pass_mark, &self.totals, student_id);
+        let pass_mark_met = match (self.pass_mark, current_total) {
+            (Some(mark), Some(total)) => Some(total >= mark),
+            _ => None,
+        };
+        let course_completed = self.open_regular_course
+            && is_course_complete(
+                self.mode,
+                self.total_count,
+                completed_count,
+                self.pass_mark,
+                current_total,
+            );
+        let completed_at = if course_completed {
+            self.completion_map.get(&student_id).copied()
+        } else {
+            None
+        };
+        StudentOutcome {
+            current_total,
+            pass_mark_met,
+            course_completed,
+            completed_at,
+        }
+    }
+}
+
 /// The staff progress matrix across active students and visible tracked items (`Action::ViewProgress`).
 pub async fn course_progress(
     conn: &mut PgConnection,
@@ -343,9 +418,7 @@ pub async fn course_progress(
         });
     }
 
-    let open_regular_course = repo::is_open_regular_course(conn, course_id).await?;
     let items = repo::visible_tracked_items(conn, course_id).await?;
-    let (pass_mark, totals) = pass_mark_and_totals(conn, scale, course_id, mode).await?;
     let item_ids: Vec<Uuid> = items.iter().map(|item| item.id).collect();
     let student_ids: Vec<Uuid> = active_students
         .iter()
@@ -363,17 +436,8 @@ pub async fn course_progress(
                 .collect()
         };
 
-    let completion_map: HashMap<Uuid, DateTime<Utc>> = if student_ids.is_empty() {
-        HashMap::new()
-    } else {
-        repo::course_completions_for(conn, course_id, &student_ids)
-            .await?
-            .into_iter()
-            .map(|row| (row.student_id, row.completed_at))
-            .collect()
-    };
-
     let total_count = i64::try_from(items.len()).unwrap_or(i64::MAX);
+    let ctx = course_eval_context(conn, scale, course_id, mode, total_count, &student_ids).await?;
     let students = active_students
         .into_iter()
         .filter_map(|student| {
@@ -390,31 +454,20 @@ pub async fn course_progress(
                 .collect();
             let completed_count =
                 i64::try_from(cells.iter().filter(|cell| cell.done).count()).unwrap_or(i64::MAX);
-            let current_total = student_total(pass_mark, &totals, student.student_id);
-            let pass_mark_met = match (pass_mark, current_total) {
-                (Some(mark), Some(total)) => Some(total >= mark),
-                _ => None,
-            };
-            let course_completed = open_regular_course
-                && is_course_complete(mode, total_count, completed_count, pass_mark, current_total);
-            if !matches_status(filter.status, course_completed, completed_count) {
+            let outcome = ctx.evaluate(student.student_id, completed_count);
+            if !matches_status(filter.status, outcome.course_completed, completed_count) {
                 return None;
             }
-            let completed_at = if course_completed {
-                completion_map.get(&student.student_id).copied()
-            } else {
-                None
-            };
             Some(ProgressStudent {
                 student_id: student.student_id,
                 name: student.name,
                 surname: student.surname,
                 completed_count,
                 total_count,
-                course_completed,
-                completed_at,
-                current_total,
-                pass_mark_met,
+                course_completed: outcome.course_completed,
+                completed_at: outcome.completed_at,
+                current_total: outcome.current_total,
+                pass_mark_met: outcome.pass_mark_met,
                 items: cells,
             })
         })
@@ -422,10 +475,65 @@ pub async fn course_progress(
 
     Ok(CourseProgress {
         mode,
-        pass_mark,
+        pass_mark: ctx.pass_mark,
         items,
         students,
     })
+}
+
+/// Reads one page of active students' progress in `course_id` ordered by `student_id` ascending
+/// (ADR-0099). Internal helper for `learning::plugin_read`; the caller has authorized the plugin
+/// and confirmed the course exists.
+pub async fn student_progress_page(
+    conn: &mut PgConnection,
+    scale: GradingScale,
+    course_id: Uuid,
+    after_student_id: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<StudentProgressSummary>, ProgressError> {
+    if limit <= 0 {
+        return Ok(Vec::new());
+    }
+    let student_ids =
+        repo::active_student_ids_page(conn, course_id, after_student_id, limit).await?;
+    if student_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mode = repo::course_mode(conn, course_id).await?;
+    if mode == CompletionMode::Off {
+        return Ok(student_ids
+            .into_iter()
+            .map(|student_id| StudentProgressSummary {
+                student_id,
+                completed_count: 0,
+                total_count: 0,
+                course_completed: false,
+                completed_at: None,
+            })
+            .collect());
+    }
+    let total_count = repo::visible_tracked_item_count(conn, course_id).await?;
+    let completed_counts: HashMap<Uuid, i64> =
+        repo::student_completed_counts(conn, course_id, Some(&student_ids))
+            .await?
+            .into_iter()
+            .map(|row| (row.student_id, row.completed_count))
+            .collect();
+    let ctx = course_eval_context(conn, scale, course_id, mode, total_count, &student_ids).await?;
+    Ok(student_ids
+        .into_iter()
+        .map(|student_id| {
+            let completed_count = completed_counts.get(&student_id).copied().unwrap_or(0);
+            let outcome = ctx.evaluate(student_id, completed_count);
+            StudentProgressSummary {
+                student_id,
+                completed_count,
+                total_count,
+                course_completed: outcome.course_completed,
+                completed_at: outcome.completed_at,
+            }
+        })
+        .collect())
 }
 
 /// Synchronously evaluates course completion for one student, emitting `Event::CourseCompleted`

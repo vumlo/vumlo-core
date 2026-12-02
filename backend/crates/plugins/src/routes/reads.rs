@@ -4,10 +4,11 @@
 
 use access::{PluginCaller, PluginSource};
 use api_types::{
-    Announcement, MAX_CONTACT_IDS, Page, PluginAnnouncementsQuery, PluginAnswers, PluginAssignment,
-    PluginAssignmentsQuery, PluginAttempt, PluginContact, PluginContactQuery, PluginContacts,
-    PluginDeletedQuery, PluginDeletion, PluginGrade, PluginGradesQuery, PluginListQuery,
-    PluginMember, PluginMembersQuery, PluginSubmission, PluginSubmissionItem, ProblemDetails,
+    Announcement, MAX_CONTACT_IDS, Page, PageQuery, PluginAnnouncementsQuery, PluginAnswers,
+    PluginAssignment, PluginAssignmentsQuery, PluginAttempt, PluginContact, PluginContactQuery,
+    PluginContacts, PluginDeletedQuery, PluginDeletion, PluginGrade, PluginGradesQuery,
+    PluginListQuery, PluginMember, PluginMembersQuery, PluginStudentProgress, PluginSubmission,
+    PluginSubmissionItem, ProblemDetails,
 };
 use axum::Json;
 use axum::extract::{FromRef, Path, State};
@@ -37,6 +38,7 @@ where
         .routes(routes!(get_submission))
         .routes(routes!(list_submissions))
         .routes(routes!(list_members))
+        .routes(routes!(get_course_progress))
         .routes(routes!(list_grades))
         .routes(routes!(list_attempts))
         .routes(routes!(get_contacts))
@@ -294,6 +296,45 @@ async fn list_members(
             _ => api_types::CourseRole::Student,
         },
         source: m.source,
+    }))
+}
+
+/// Active students' course completion progress, sorted by user id. A full snapshot: there is no
+/// `updated_since`; the `activity.completed` and `course.completed` events say when to read again.
+/// The scope `progress:read`.
+#[utoipa::path(
+    get,
+    path = "/plugin-api/courses/{id}/progress",
+    tag = "plugin-api",
+    security(("plugin" = [])),
+    params(("id" = Uuid, Path, description = "A course"), PageQuery),
+    responses(
+        (status = 200, description = "A page of student progress", body = Page<PluginStudentProgress>),
+        (status = 401, description = "No token, or one that is unknown or disabled",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The plugin was not granted `progress:read`, or not the course",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such course", body = ProblemDetails,
+            content_type = "application/problem+json"),
+        (status = 422, description = "A cursor or limit that is not valid", body = ProblemDetails,
+            content_type = "application/problem+json"),
+    )
+)]
+async fn get_course_progress(
+    caller: PluginCaller,
+    State(state): State<PluginsState>,
+    Path(id): Path<Uuid>,
+    ValidQuery(query): ValidQuery<PageQuery>,
+) -> Reply<Page<PluginStudentProgress>> {
+    let page_params = PluginPage::new(query.cursor.as_deref(), query.limit)?;
+    let mut conn = state.db.acquire().await.map_err(db)?;
+    let list = plugin_read::course_progress(&mut conn, &caller, id, page_params).await?;
+    reply(page(list, |p| PluginStudentProgress {
+        student_id: p.student_id,
+        completed_count: p.completed_count,
+        total_count: p.total_count,
+        course_completed: p.course_completed,
+        completed_at: p.completed_at,
     }))
 }
 
