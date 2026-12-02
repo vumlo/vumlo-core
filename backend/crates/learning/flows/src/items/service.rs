@@ -5,7 +5,9 @@ use crate::LearningError;
 use crate::files::{self, UsageOwner};
 use access::Actor;
 use assessment::{self, AttemptResult, PublishedScore};
-use content::{self, AssignmentFacts, Item, ItemPatch, ItemRules, NewItemInput};
+use content::{self, AssignmentFacts, Item, ItemPatch, ItemRules, ItemStatus, NewItemInput};
+use events::{self, Event};
+use vumlo_config::GradingScale;
 
 /// Deletes the module with its sub-modules and items. Drafts of students and empty grade rows go
 /// with it; it is refused when an assignment below has a grade or a submitted attempt.
@@ -19,6 +21,7 @@ pub async fn delete_module(
     id: Uuid,
 ) -> Result<(), LearningError> {
     let deletion = content::begin_delete_module(conn, actor, id).await?;
+    let course_id = deletion.course_id();
     if gradebook::has_grades_in_module(conn, id).await? {
         return Err(LearningError::HasGrades);
     }
@@ -30,6 +33,7 @@ pub async fn delete_module(
     gradebook::purge_module(conn, id).await?;
     assessment::purge_module(conn, id).await?;
     content::finish_delete_module(conn, actor, deletion).await?;
+    events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
     Ok(())
 }
 
@@ -41,6 +45,7 @@ pub async fn delete_item(
     id: Uuid,
 ) -> Result<(), LearningError> {
     let deletion = content::begin_delete_item(conn, actor, id).await?;
+    let course_id = deletion.course_id();
     if deletion.is_assignment() {
         if gradebook::has_grades_for_assignment(conn, id).await? {
             return Err(LearningError::HasGrades);
@@ -52,6 +57,7 @@ pub async fn delete_item(
         assessment::purge_assignment(conn, id).await?;
     }
     content::finish_delete_item(conn, actor, deletion).await?;
+    events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
     Ok(())
 }
 
@@ -69,7 +75,17 @@ pub async fn create_item(
     let creation = content::begin_create_item(conn, actor, rules, module_id, input).await?;
     let owner = UsageOwner::Item(creation.id());
     let verdict = files::check(conn, actor.user_id(), &owner, creation.files()).await?;
-    Ok(content::finish_create_item(conn, actor, creation, &verdict).await?)
+    let item = content::finish_create_item(conn, actor, creation, &verdict).await?;
+    if item.status == ItemStatus::Published {
+        events::emit(
+            conn,
+            Event::CourseProgressRecheck {
+                course_id: item.course_id,
+            },
+        )
+        .await?;
+    }
+    Ok(item)
 }
 
 /// Changes an item. `content` validates and takes the assignment row lock; the files the new body
@@ -84,6 +100,7 @@ pub async fn update_item(
     id: Uuid,
     patch: ItemPatch,
 ) -> Result<Item, LearningError> {
+    let affects_progress = patch.completion_policy.is_some() || patch.publish_at.is_some();
     let update = content::begin_update_item(conn, actor, rules, id, patch).await?;
     let verdict =
         files::check(conn, actor.user_id(), &UsageOwner::Item(id), update.files()).await?;
@@ -98,7 +115,42 @@ pub async fn update_item(
         has_submissions,
         highest_score,
     };
-    Ok(content::finish_update_item(conn, actor, update, facts, &verdict).await?)
+    let item = content::finish_update_item(conn, actor, update, facts, &verdict).await?;
+    if affects_progress {
+        events::emit(
+            conn,
+            Event::CourseProgressRecheck {
+                course_id: item.course_id,
+            },
+        )
+        .await?;
+    }
+    Ok(item)
+}
+
+/// Marks an item done for the calling student and evaluates course completion (ADR-0092, ADR-0099).
+pub async fn mark_done(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    scale: GradingScale,
+    id: Uuid,
+) -> Result<(), LearningError> {
+    let course_id = content::mark_done(conn, actor, id).await?;
+    progress::evaluate_student(conn, scale, course_id, actor.user_id()).await?;
+    Ok(())
+}
+
+/// Removes the calling student's done mark from an item and re-evaluates course completion
+/// (ADR-0092, ADR-0099).
+pub async fn unmark_done(
+    conn: &mut PgConnection,
+    actor: &Actor,
+    scale: GradingScale,
+    id: Uuid,
+) -> Result<(), LearningError> {
+    let course_id = content::unmark_done(conn, actor, id).await?;
+    progress::evaluate_student(conn, scale, course_id, actor.user_id()).await?;
+    Ok(())
 }
 
 /// An item as the actor may read it. An assignment whose type shows the facts of the class (a

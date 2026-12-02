@@ -43,7 +43,6 @@ where
         .routes(routes!(publish_module))
         .routes(routes!(reorder_items))
         .routes(routes!(publish_item))
-        .routes(routes!(mark_done, unmark_done))
         .routes(routes!(get_revision))
         .routes(routes!(publish_revision))
         .routes(routes!(search))
@@ -769,69 +768,6 @@ pub fn item_patch(request: UpdateItemRequest) -> Result<ItemPatch, ApiError> {
         completion_policy: request.completion_policy.map(domain_completion_policy),
         access_rule: request.access_rule.map(domain_rule),
     })
-}
-
-/// A student marks an item whose `completion_policy` is `marked` done (ADR-0092, ADR-0099).
-/// Marking it again changes nothing. An item with another completion policy takes no mark (409),
-/// and neither does an item that a rule still keeps closed (409).
-#[utoipa::path(
-    put,
-    path = "/items/{id}/completion",
-    tag = "content",
-    security(("cookie" = []), ("bearer" = [])),
-    params(("id" = Uuid, Path, description = "Item id")),
-    responses(
-        (status = 204, description = "Marked done"),
-        (status = 401, description = "Not logged in", body = ProblemDetails,
-            content_type = "application/problem+json"),
-        (status = 403, description = "The caller is not a student of the course",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "No such item, or not visible to the caller",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "The item's completion policy is not `marked`, the item is locked, or the course is archived",
-            body = ProblemDetails, content_type = "application/problem+json"),
-    )
-)]
-async fn mark_done(
-    State(state): State<ContentState>,
-    actor: Actor,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, ApiError> {
-    let mut tx = state.db.begin().await.map_err(ContentError::from)?;
-    service::mark_done(&mut tx, &actor, id).await?;
-    tx.commit().await.map_err(ContentError::from)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// A student takes their mark off an item whose `completion_policy` is `marked` (ADR-0092,
-/// ADR-0099). With no mark it does nothing. An item with another completion policy returns `409`.
-#[utoipa::path(
-    delete,
-    path = "/items/{id}/completion",
-    tag = "content",
-    security(("cookie" = []), ("bearer" = [])),
-    params(("id" = Uuid, Path, description = "Item id")),
-    responses(
-        (status = 204, description = "The item is not marked done"),
-        (status = 401, description = "Not logged in", body = ProblemDetails,
-            content_type = "application/problem+json"),
-        (status = 403, description = "The caller is not a student of the course",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "No such item, or not visible to the caller",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "The item's completion policy is not `marked`, or the course is archived", body = ProblemDetails,
-            content_type = "application/problem+json"),
-    )
-)]
-async fn unmark_done(
-    State(state): State<ContentState>,
-    actor: Actor,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, ApiError> {
-    let mut tx = state.db.begin().await.map_err(ContentError::from)?;
-    service::unmark_done(&mut tx, &actor, id).await?;
-    tx.commit().await.map_err(ContentError::from)?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Publishes an item. Idempotent; never changes `publish_at`. A `file` item without a file is

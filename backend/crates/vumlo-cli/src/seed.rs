@@ -306,7 +306,7 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
     }
 
     // The grades above were written straight into the table, so no event told `content` of them.
-    learning::rebuild_facts(&mut tx, Some(course)).await?;
+    learning::rebuild_facts(&mut tx, settings.institution.grading_scale, Some(course)).await?;
 
     db::insert_cli_audit(
         &mut tx,

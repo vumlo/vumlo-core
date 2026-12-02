@@ -8,6 +8,7 @@ mod routes;
 mod service;
 mod state;
 
+pub use layout::{Layout, Settings};
 pub use model::{
     Cell, Column, ColumnStatus, Feedback, FeedbackInput, FieldProblem, GradeInput, GradebookPage,
     GradebookRow, HistoryActor, HistoryEntry, ItemMeta, ModelError, MyGrade, MyWork, Progress,

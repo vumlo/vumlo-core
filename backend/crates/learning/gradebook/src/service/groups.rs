@@ -18,7 +18,7 @@ use crate::model::{Column, FieldProblem, Summary};
 use crate::repo::{self, GroupRow, Placement, Rules};
 use access::Actor;
 use access::{self, Action, CourseAccess};
-use events::{self, AuditEntry};
+use events::{self, AuditEntry, Event};
 use vumlo_config::GradingScale;
 
 const TITLE_MAX_CHARS: usize = 200;
@@ -566,6 +566,9 @@ pub async fn create_group(
         json!({"group_id": id, "assignments": assignments.len()}),
     )
     .await?;
+    if !assignments.is_empty() {
+        events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
+    }
     Ok(id)
 }
 
@@ -605,6 +608,7 @@ pub async fn save_group(
         json!({"group_id": key}),
     )
     .await?;
+    events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
     Ok(())
 }
 
@@ -635,6 +639,7 @@ pub async fn delete_group(
             json!({"group_id": key}),
         )
         .await?;
+        events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
     }
     Ok(())
 }
@@ -697,5 +702,6 @@ pub async fn place(
         json!({"group_id": group, "assignments": assignments.len()}),
     )
     .await?;
+    events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
     Ok(())
 }

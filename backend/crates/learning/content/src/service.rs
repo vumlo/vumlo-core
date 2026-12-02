@@ -18,9 +18,9 @@ use activity::MaxPoints;
 use super::model::{
     Access, Assignment, CompletionPolicyInput, CompletionPolicyKind, ContentModule,
     ContentSubModule, ContentTitle, DraftItem, FactScope, Hit, HitKind, Item, ItemFacts, ItemKind,
-    ItemPatch, ItemStatus, ItemSummary, ModelError, Module, ModulePatch, NextDeadline, OnDeadline,
-    OpenAssignment, OpenedAssignment, Revision, SettingProblem, SettingsPatch, SourceFact,
-    Standing, SubmissionSettings, TemplateCounts,
+    ItemPatch, ItemStatus, ItemSummary, ModelError, Module, ModulePatch, ModuleStatus,
+    NextDeadline, OnDeadline, OpenAssignment, OpenedAssignment, Revision, SettingProblem,
+    SettingsPatch, SourceFact, Standing, SubmissionSettings, TemplateCounts,
 };
 use super::repo::{self, CopiedIds, ItemRow, ModuleRow};
 use super::rules::Node;
@@ -664,6 +664,9 @@ pub async fn update_module(
         course_id,
     )
     .await?;
+    if module.status == ModuleStatus::Published && patch.publish_at.is_some() {
+        events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
+    }
     module.access = node_access(conn, actor, access, course_id, Node::Module(id)).await?;
     Ok(module)
 }
@@ -681,6 +684,10 @@ pub struct ModuleDeletion {
 impl ModuleDeletion {
     pub fn id(&self) -> Uuid {
         self.id
+    }
+
+    pub fn course_id(&self) -> Uuid {
+        self.course_id
     }
 }
 
@@ -807,6 +814,13 @@ pub async fn publish_module(
     // Also without `cascade`: the module may be what hid assignments that were published already.
     announce_visible(conn, Utc::now(), Some(row.module.course_id)).await?;
     if changed {
+        events::emit(
+            conn,
+            Event::CourseProgressRecheck {
+                course_id: row.module.course_id,
+            },
+        )
+        .await?;
         audit(
             conn,
             actor,
@@ -1243,6 +1257,7 @@ pub async fn announce_visible(
     course_id: Option<Uuid>,
 ) -> Result<usize, ContentError> {
     let claimed = repo::claim_unannounced(conn, now, course_id).await?;
+    let mut seen_courses = HashSet::new();
     for &(assignment_id, course_id) in &claimed {
         events::emit(
             conn,
@@ -1252,6 +1267,9 @@ pub async fn announce_visible(
             },
         )
         .await?;
+        if seen_courses.insert(course_id) {
+            events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
+        }
     }
     Ok(claimed.len())
 }
@@ -1371,6 +1389,13 @@ pub async fn publish_revision(
         )
         .await?;
     }
+    events::emit(
+        conn,
+        Event::CourseProgressRecheck {
+            course_id: item.course_id,
+        },
+    )
+    .await?;
     audit(
         conn,
         actor,
@@ -2166,6 +2191,10 @@ impl ItemDeletion {
         self.id
     }
 
+    pub fn course_id(&self) -> Uuid {
+        self.course_id
+    }
+
     /// Only an assignment can have grades and attempts that the delete must respect.
     pub fn is_assignment(&self) -> bool {
         self.is_assignment
@@ -2260,6 +2289,13 @@ pub async fn publish_item(
         Some(item) => {
             sync_published_files(conn, &item).await?;
             announce_visible(conn, Utc::now(), Some(item.course_id)).await?;
+            events::emit(
+                conn,
+                Event::CourseProgressRecheck {
+                    course_id: item.course_id,
+                },
+            )
+            .await?;
             let item = with_assignment(conn, item).await?;
             audit(
                 conn,
@@ -2340,12 +2376,13 @@ pub async fn rebuild_item_completions(
 
 /// The student marks an item done (ADR-0092, ADR-0099). Marking it again changes nothing. Only an
 /// item whose stored `completion_policy` is `marked` takes a mark, and an item that a rule still
-/// keeps closed cannot be marked, because the student has not read it.
+/// keeps closed cannot be marked, because the student has not read it. Returns the item's
+/// `course_id`.
 pub async fn mark_done(
     conn: &mut PgConnection,
     actor: &Actor,
     id: Uuid,
-) -> Result<(), ContentError> {
+) -> Result<Uuid, ContentError> {
     let (row, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
     if row.item.completion_policy != CompletionPolicy::Marked {
@@ -2370,17 +2407,17 @@ pub async fn mark_done(
     }
     repo::mark_done(conn, id, actor.user_id()).await?;
     evaluate_item_completion(conn, id, actor.user_id()).await?;
-    Ok(())
+    Ok(row.item.course_id)
 }
 
 /// The student takes their mark off an item whose stored `completion_policy` is `marked`
 /// (ADR-0092, ADR-0099). With no mark it does nothing. A locked item can lose its mark: the rule
-/// changed after the student marked it.
+/// changed after the student marked it. Returns the item's `course_id`.
 pub async fn unmark_done(
     conn: &mut PgConnection,
     actor: &Actor,
     id: Uuid,
-) -> Result<(), ContentError> {
+) -> Result<Uuid, ContentError> {
     let (row, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
     if row.item.completion_policy != CompletionPolicy::Marked {
@@ -2402,7 +2439,7 @@ pub async fn unmark_done(
     }
     repo::unmark_done(conn, id, actor.user_id()).await?;
     evaluate_item_completion(conn, id, actor.user_id()).await?;
-    Ok(())
+    Ok(row.item.course_id)
 }
 
 /// Holds the facts of `scope` until the end of the transaction. A flow that copies the facts from

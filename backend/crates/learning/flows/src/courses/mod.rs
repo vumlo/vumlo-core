@@ -11,5 +11,5 @@ pub use model::{CourseCardData, CourseInfo, Template, Todo};
 pub use routes::router;
 pub use service::{
     cards, create_from_template, delete, info, make_template, people, publish, templates,
-    update_info,
+    update_gradebook_settings, update_info,
 };

@@ -5,6 +5,7 @@
 mod cards;
 mod header;
 mod lifecycle;
+mod settings;
 
 use access::ActorSource;
 use axum::extract::FromRef;
@@ -27,4 +28,5 @@ where
         .routes(routes!(lifecycle::list_templates))
         .routes(routes!(lifecycle::make_template))
         .routes(routes!(lifecycle::create_from_template))
+        .routes(routes!(settings::put_settings))
 }

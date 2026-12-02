@@ -2226,6 +2226,7 @@ dependencies = [
  "gradebook",
  "object_store",
  "org",
+ "progress",
  "serde_json",
  "sqlx",
  "teaching",
