@@ -3,11 +3,11 @@
 
 use access::ActorSource;
 use api_types::{
-    ContentModule, ContentStatus, ContentSubModule, ContentTree, CourseRef, CreateItemRequest,
-    CreateModuleRequest, EditorProfiles, FieldError, HitKind, HitStatus, Item, ItemRevision,
-    ItemSummary, Module, NewAssignment, ProblemDetails, PublishModuleRequest, ReorderItemsRequest,
-    ReorderModulesRequest, SearchHit as ApiHit, SearchQuery, SearchResults, UpdateItemRequest,
-    UpdateModuleRequest,
+    CompletionPolicyDto, CompletionPolicyKind, ContentModule, ContentStatus, ContentSubModule,
+    ContentTree, CourseRef, CreateItemRequest, CreateModuleRequest, EditorProfiles, FieldError,
+    HitKind, HitStatus, Item, ItemRevision, ItemSummary, Module, NewAssignment, ProblemDetails,
+    PublishModuleRequest, ReorderItemsRequest, ReorderModulesRequest, SearchHit as ApiHit,
+    SearchQuery, SearchResults, UpdateItemRequest, UpdateModuleRequest,
 };
 use axum::Json;
 use axum::extract::FromRef;
@@ -17,7 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use activity::MaxPoints;
+use activity::{CompletionPolicy, MaxPoints};
 
 use super::model::{
     self, ConditionInput, ConditionKind, ContentTitle, ItemKind, ItemPatch, ItemStatus, ModelError,
@@ -255,6 +255,31 @@ fn api_assignment_summary(assignment: model::AssignmentSummary) -> api_types::As
     }
 }
 
+fn api_completion_policy(policy: CompletionPolicy) -> CompletionPolicyDto {
+    match policy {
+        CompletionPolicy::None => CompletionPolicyDto {
+            kind: CompletionPolicyKind::None,
+            points: None,
+        },
+        CompletionPolicy::Marked => CompletionPolicyDto {
+            kind: CompletionPolicyKind::Marked,
+            points: None,
+        },
+        CompletionPolicy::SubmittedOrGraded => CompletionPolicyDto {
+            kind: CompletionPolicyKind::Submitted,
+            points: None,
+        },
+        CompletionPolicy::Graded => CompletionPolicyDto {
+            kind: CompletionPolicyKind::Graded,
+            points: None,
+        },
+        CompletionPolicy::ScoreAtLeast(points) => CompletionPolicyDto {
+            kind: CompletionPolicyKind::ScoreAtLeast,
+            points: Some(format!("{points:.2}")),
+        },
+    }
+}
+
 /// An item as the API shows it; the flows above `content` that answer with one use it too.
 pub fn api_item(mut item: model::Item) -> Item {
     let (access_rule, standing) = api_access(item.access);
@@ -266,6 +291,7 @@ pub fn api_item(mut item: model::Item) -> Item {
             assignment.config.clear();
         }
     }
+    let completion_policy = api_completion_policy(item.item_type.default_completion());
     Item {
         unavailable,
         id: item.id,
@@ -278,6 +304,7 @@ pub fn api_item(mut item: model::Item) -> Item {
         body: item.body,
         status: api_item_status(item.status),
         publish_at: item.publish_at,
+        completion_policy,
         assignment: item.assignment.map(api_assignment),
         created_at: item.created_at,
         updated_at: item.updated_at,
@@ -288,6 +315,7 @@ pub fn api_item(mut item: model::Item) -> Item {
 
 fn api_summary(item: model::ItemSummary) -> ItemSummary {
     let (access_rule, standing) = api_access(item.access);
+    let completion_policy = api_completion_policy(item.item_type.default_completion());
     ItemSummary {
         unavailable: item.item_type.is_missing(),
         id: item.id,
@@ -297,6 +325,7 @@ fn api_summary(item: model::ItemSummary) -> ItemSummary {
         status: api_item_status(item.status),
         publish_at: item.publish_at,
         position: item.position,
+        completion_policy,
         assignment: item.assignment.map(api_assignment_summary),
         access_rule,
         standing,

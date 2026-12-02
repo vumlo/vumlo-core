@@ -581,6 +581,31 @@ pub enum ItemKind {
     Assignment,
 }
 
+/// How a student completes an item (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionPolicyKind {
+    /// Never completed and not tracked for completion.
+    None,
+    /// The student marks it done by hand.
+    Marked,
+    /// A submission or a grade completes it.
+    Submitted,
+    /// Only a grade completes it.
+    Graded,
+    /// A published score of at least `points` completes it.
+    ScoreAtLeast,
+}
+
+/// The completion policy of an item (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CompletionPolicyDto {
+    pub kind: CompletionPolicyKind,
+    /// Threshold score as a decimal string; present only when `kind` is `score_at_least`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<String>,
+}
+
 /// A top-level module or a sub-module (ADR-0020).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Module {
@@ -674,6 +699,7 @@ pub struct Item {
     pub body: Map<String, Value>,
     pub status: ContentStatus,
     pub publish_at: Option<DateTime<Utc>>,
+    pub completion_policy: CompletionPolicyDto,
     /// Present for items of kind `assignment`, absent for a resource.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment: Option<Assignment>,
@@ -703,6 +729,7 @@ pub struct ItemSummary {
     pub status: ContentStatus,
     pub publish_at: Option<DateTime<Utc>>,
     pub position: i32,
+    pub completion_policy: CompletionPolicyDto,
     /// Present for items of kind `assignment`, absent for a resource.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment: Option<AssignmentSummary>,
@@ -882,6 +909,10 @@ pub struct CreateItemRequest {
     #[serde(default)]
     #[garde(skip)]
     pub assignment: Option<NewAssignment>,
+    /// What makes this item complete for a student (ADR-0099). Omit for the type's default.
+    #[serde(default)]
+    #[garde(skip)]
+    pub completion_policy: Option<CompletionPolicyDto>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Validate, ToSchema)]
@@ -947,6 +978,10 @@ pub struct UpdateItemRequest {
     #[schema(value_type = Option<chrono::NaiveDate>)]
     #[garde(skip)]
     pub class_on: Option<Option<chrono::NaiveDate>>,
+    /// What makes this item complete for a student (ADR-0099). Omit (or send `null`) to keep it.
+    #[serde(default)]
+    #[garde(skip)]
+    pub completion_policy: Option<CompletionPolicyDto>,
 }
 
 #[cfg(test)]
