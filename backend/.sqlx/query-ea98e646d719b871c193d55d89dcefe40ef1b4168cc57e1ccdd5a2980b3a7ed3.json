@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO progress.course_settings (course_id, completion_mode)\n         SELECT $2, completion_mode\n         FROM progress.course_settings\n         WHERE course_id = $1\n         ON CONFLICT (course_id) DO UPDATE\n         SET completion_mode = EXCLUDED.completion_mode,\n             updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ea98e646d719b871c193d55d89dcefe40ef1b4168cc57e1ccdd5a2980b3a7ed3"
+}

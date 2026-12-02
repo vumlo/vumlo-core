@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM progress.course_completions pc\n         WHERE ($1::uuid IS NULL OR pc.course_id = $1)\n           AND NOT EXISTS (\n               SELECT 1 FROM teaching.course_list c\n               WHERE c.id = pc.course_id\n                 AND c.kind = 'regular'\n                 AND c.status IN ('published', 'archived')\n           )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6f30e480549d34f2a8dbbec82dc230cbffce50fc8243df98bcdf1d867fb6fee1"
+}

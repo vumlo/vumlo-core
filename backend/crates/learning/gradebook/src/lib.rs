@@ -16,10 +16,10 @@ pub use model::{
 };
 pub use routes::router;
 pub use service::{
-    GradebookError, copy_layout, course_pass_mark, grade_history, gradebook,
+    GradebookError, SettingsPatch, copy_layout, course_pass_mark, grade_history, gradebook,
     has_grades_for_assignment, has_grades_in_course, has_grades_in_module, item_meta, max_score,
     my_grades, my_work, publish_grades, published_grade, published_totals, purge_assignment,
     purge_course, purge_module, save_auto_grade, save_grade, student_next, student_progress,
-    students_with_values, teaching_overview, todo_counts,
+    students_with_values, teaching_overview, todo_counts, update_settings,
 };
 pub use state::GradebookState;

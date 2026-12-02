@@ -2967,6 +2967,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "progress"
+version = "0.7.5"
+dependencies = [
+ "access",
+ "activity",
+ "api-types",
+ "auth",
+ "axum",
+ "chrono",
+ "common",
+ "content",
+ "events",
+ "files",
+ "gradebook",
+ "serde_json",
+ "sqlx",
+ "teaching",
+ "test-support",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "uuid",
+ "vumlo-config",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"

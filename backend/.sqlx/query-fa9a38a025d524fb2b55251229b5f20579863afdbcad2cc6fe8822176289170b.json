@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"tracked_count!\"\n           FROM content.item_list i\n           JOIN content.module_list m ON m.id = i.module_id\n           LEFT JOIN content.module_list p ON p.id = m.parent_id\n           WHERE i.course_id = $1\n             AND i.status = 'published'\n             AND (i.publish_at IS NULL OR i.publish_at <= now())\n             AND i.completion_policy <> 'none'\n             AND m.status = 'published'\n             AND (m.publish_at IS NULL OR m.publish_at <= now())\n             AND (p.id IS NULL\n                  OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= now())))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tracked_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fa9a38a025d524fb2b55251229b5f20579863afdbcad2cc6fe8822176289170b"
+}
