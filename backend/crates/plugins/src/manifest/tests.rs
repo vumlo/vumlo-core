@@ -54,6 +54,25 @@ fn repeats_are_folded_into_one() {
 }
 
 #[test]
+fn a_manifest_may_subscribe_to_every_subscribable_event_up_to_the_limit() {
+    assert_eq!(MAX_SUBSCRIPTIONS, 16);
+
+    let mut all = hello();
+    all["subscribes"] = json!(SUBSCRIBABLE);
+    let manifest = parse(all).unwrap();
+    assert_eq!(manifest.subscribes, SUBSCRIBABLE);
+
+    let mut at_limit = hello();
+    at_limit["subscribes"] = json!(vec![SUBSCRIBABLE[0]; MAX_SUBSCRIPTIONS]);
+    let manifest = parse(at_limit).unwrap();
+    assert_eq!(manifest.subscribes, [SUBSCRIBABLE[0]]);
+
+    let mut too_many = hello();
+    too_many["subscribes"] = json!(vec![SUBSCRIBABLE[0]; 17]);
+    assert!(message(too_many).contains("more than 16 events"));
+}
+
+#[test]
 fn an_unknown_scope_event_or_slot_stops_the_install_and_is_named() {
     let mut value = hello();
     value["scopes"] = json!(["submissions:read", "users:read"]);

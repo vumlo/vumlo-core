@@ -17,8 +17,7 @@ use uuid::Uuid;
 use vumlo_config::Secret;
 
 // Existing tests in this file assert exact event sequences on submission/quiz actions, so keep
-// ALL_EVENTS at the original 9 events (note: `plugins::manifest::MAX_SUBSCRIPTIONS` is 10 while
-// `plugins::SUBSCRIBABLE` now has 11 entries).
+// ALL_EVENTS at the original 9 events even though `plugins::SUBSCRIBABLE` has 11 entries.
 const ALL_EVENTS: [&str; 9] = [
     "submission.submitted",
     "grade.published",

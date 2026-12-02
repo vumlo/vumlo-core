@@ -1,5 +1,6 @@
-//! The read surface of the plugin API (ADR-0074). Every handler takes the plugin's token, opens
-//! no transaction, and asks `learning::plugin_read`, which checks the scope and the course. Every
+//! The read surface of the plugin API (ADR-0074). Every handler takes the plugin's token and asks
+//! `learning::plugin_read`, which checks the scope and the course (opening a `REPEATABLE READ, READ
+//! ONLY` transaction for full-course progress snapshots and a plain connection otherwise). Every
 //! answer is `no-store`: it may name students.
 
 use access::{PluginCaller, PluginSource};
@@ -327,8 +328,13 @@ async fn get_course_progress(
     ValidQuery(query): ValidQuery<PageQuery>,
 ) -> Reply<Page<PluginStudentProgress>> {
     let page_params = PluginPage::new(query.cursor.as_deref(), query.limit)?;
-    let mut conn = state.db.acquire().await.map_err(db)?;
-    let list = plugin_read::course_progress(&mut conn, &caller, id, page_params).await?;
+    let mut tx = state.db.begin().await.map_err(db)?;
+    sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let list = plugin_read::course_progress(&mut tx, &caller, id, page_params).await?;
+    tx.commit().await.map_err(db)?;
     reply(page(list, |p| PluginStudentProgress {
         student_id: p.student_id,
         completed_count: p.completed_count,

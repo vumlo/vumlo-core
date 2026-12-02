@@ -522,18 +522,28 @@ pub async fn student_progress_page(
     let ctx = course_eval_context(conn, scale, course_id, mode, total_count, &student_ids).await?;
     Ok(student_ids
         .into_iter()
-        .map(|student_id| {
-            let completed_count = completed_counts.get(&student_id).copied().unwrap_or(0);
-            let outcome = ctx.evaluate(student_id, completed_count);
-            StudentProgressSummary {
-                student_id,
-                completed_count,
-                total_count,
-                course_completed: outcome.course_completed,
-                completed_at: outcome.completed_at,
-            }
-        })
+        .map(|student_id| student_progress_summary(&ctx, &completed_counts, student_id))
         .collect())
+}
+
+fn student_progress_summary(
+    ctx: &CourseEvalContext,
+    completed_counts: &HashMap<Uuid, i64>,
+    student_id: Uuid,
+) -> StudentProgressSummary {
+    let completed_count = completed_counts
+        .get(&student_id)
+        .copied()
+        .unwrap_or(0)
+        .min(ctx.total_count);
+    let outcome = ctx.evaluate(student_id, completed_count);
+    StudentProgressSummary {
+        student_id,
+        completed_count,
+        total_count: ctx.total_count,
+        course_completed: outcome.course_completed,
+        completed_at: outcome.completed_at,
+    }
 }
 
 /// Synchronously evaluates course completion for one student, emitting `Event::CourseCompleted`

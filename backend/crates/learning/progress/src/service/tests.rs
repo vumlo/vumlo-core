@@ -1128,3 +1128,56 @@ fn course_eval_context_evaluates_open_regular_off_and_pass_mark() {
     assert!(!draft_out.course_completed);
     assert_eq!(draft_out.completed_at, None);
 }
+
+#[test]
+fn student_progress_summary_clamps_completed_count_to_total_count() {
+    let s_inflated = Uuid::now_v7();
+    let s_normal = Uuid::now_v7();
+    let s_missing = Uuid::now_v7();
+    let ts = DateTime::UNIX_EPOCH;
+
+    let mut completion_map = HashMap::new();
+    completion_map.insert(s_inflated, ts);
+
+    let ctx = CourseEvalContext {
+        mode: CompletionMode::AllTracked,
+        open_regular_course: true,
+        total_count: 2,
+        pass_mark: None,
+        totals: HashMap::new(),
+        completion_map: completion_map.clone(),
+    };
+
+    let mut completed_counts = HashMap::new();
+    completed_counts.insert(s_inflated, 3);
+    completed_counts.insert(s_normal, 1);
+
+    let inflated = student_progress_summary(&ctx, &completed_counts, s_inflated);
+    assert_eq!(inflated.completed_count, 2);
+    assert_eq!(inflated.total_count, 2);
+    assert!(inflated.course_completed);
+    assert_eq!(inflated.completed_at, Some(ts));
+
+    let normal = student_progress_summary(&ctx, &completed_counts, s_normal);
+    assert_eq!(normal.completed_count, 1);
+    assert_eq!(normal.total_count, 2);
+    assert!(!normal.course_completed);
+    assert_eq!(normal.completed_at, None);
+
+    let missing = student_progress_summary(&ctx, &completed_counts, s_missing);
+    assert_eq!(missing.completed_count, 0);
+    assert_eq!(missing.total_count, 2);
+    assert!(!missing.course_completed);
+    assert_eq!(missing.completed_at, None);
+
+    let empty_ctx = CourseEvalContext {
+        total_count: 0,
+        completion_map,
+        ..ctx
+    };
+    let zero_total = student_progress_summary(&empty_ctx, &completed_counts, s_inflated);
+    assert_eq!(zero_total.completed_count, 0);
+    assert_eq!(zero_total.total_count, 0);
+    assert!(!zero_total.course_completed);
+    assert_eq!(zero_total.completed_at, None);
+}
