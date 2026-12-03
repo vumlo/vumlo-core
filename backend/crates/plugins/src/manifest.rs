@@ -15,7 +15,7 @@ use crate::model::{
 };
 use crate::settings::{MAX_SETTINGS, SettingSpec, is_key};
 
-const MAX_SUBSCRIPTIONS: usize = 10;
+const MAX_SUBSCRIPTIONS: usize = 16;
 const MAX_SLOTS: usize = 4;
 const MAX_TITLE_CHARS: usize = 60;
 const MAX_PATH_CHARS: usize = 200;

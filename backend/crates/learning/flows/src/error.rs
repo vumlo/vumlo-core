@@ -5,8 +5,10 @@ use access::AccessError;
 use assessment::AssessmentError;
 use auth::AuthError;
 use content::ContentError;
+use events::EventsError;
 use gradebook::GradebookError;
 use org::OrgError;
+use progress::ProgressError;
 use teaching::TeachingError;
 
 /// What goes wrong in a flow that crosses modules: the error of the module that failed.
@@ -25,7 +27,11 @@ pub enum LearningError {
     #[error(transparent)]
     Gradebook(#[from] GradebookError),
     #[error(transparent)]
+    Progress(#[from] ProgressError),
+    #[error(transparent)]
     Assessment(#[from] AssessmentError),
+    #[error(transparent)]
+    Events(#[from] EventsError),
     /// The check of the files a write names failed (ADR-0069); the verdict itself is not an error.
     #[error(transparent)]
     Files(#[from] FileError),
@@ -44,6 +50,10 @@ pub enum LearningError {
     /// A teacher or admin cannot become a student while they own a course (ADR-0037).
     #[error("the user owns courses")]
     OwnsCourses,
+    /// `pass_mark` cannot be cleared while course completion uses `all_tracked_and_pass_mark`
+    /// (ADR-0099).
+    #[error("pass mark cannot be cleared while course completion requires it")]
+    PassMarkRequiredForCompletion,
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -57,7 +67,9 @@ impl From<LearningError> for ApiError {
             LearningError::Teaching(e) => e.into(),
             LearningError::Content(e) => e.into(),
             LearningError::Gradebook(e) => e.into(),
+            LearningError::Progress(e) => e.into(),
             LearningError::Assessment(e) => e.into(),
+            LearningError::Events(e) => e.into(),
             LearningError::Files(e) => e.into(),
             LearningError::HasGrades => Self::Conflict("it has grades: clear them before deleting"),
             LearningError::HasSubmissions => {
@@ -72,6 +84,9 @@ impl From<LearningError> for ApiError {
             LearningError::OwnsCourses => {
                 Self::Conflict("the user owns courses: transfer them to someone else first")
             }
+            LearningError::PassMarkRequiredForCompletion => Self::Conflict(
+                "pass mark cannot be cleared while course completion uses all_tracked_and_pass_mark",
+            ),
             LearningError::Db(e) => Self::from_db("learning", &e),
         }
     }

@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id AS \"id!\",\n                  i.module_id AS \"module_id!\",\n                  i.title AS \"title!\",\n                  i.type AS \"item_type!\",\n                  i.completion_policy AS \"completion_policy!\",\n                  i.completion_min_score\n           FROM content.item_list i\n           JOIN content.module_list m ON m.id = i.module_id\n           LEFT JOIN content.module_list p ON p.id = m.parent_id\n           WHERE i.course_id = $1\n             AND i.status = 'published'\n             AND (i.publish_at IS NULL OR i.publish_at <= now())\n             AND i.completion_policy <> 'none'\n             AND m.status = 'published'\n             AND (m.publish_at IS NULL OR m.publish_at <= now())\n             AND (p.id IS NULL\n                  OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= now())))\n           ORDER BY COALESCE(p.position, m.position), m.parent_id NULLS FIRST, m.position,\n                    i.position, i.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "content.item_list",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "module_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "content.item_list",
+            "name": "module_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content.item_list",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "item_type!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content.item_list",
+            "name": "type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "completion_policy!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content.item_list",
+            "name": "completion_policy"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "completion_min_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "content.item_list",
+            "name": "completion_min_score"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "7f4cb75ffd1239bdda42e841fb38703ac3d8a86eb07d06ae9a7dded0eec5b521"
+}

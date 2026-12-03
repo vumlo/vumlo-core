@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::LearningError;
 use access::Actor;
+use events::{self, Event};
 use teaching::{self, Course, CourseTitle};
 
 /// Moves a draft course to published. Publishing a published course changes nothing. Publishing
@@ -20,6 +21,7 @@ pub async fn publish(
     let publication = teaching::publish_course(conn, actor, course_id).await?;
     if publication.changed {
         content::announce_visible(conn, Utc::now(), Some(course_id)).await?;
+        events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
     }
     Ok(publication.course)
 }
@@ -41,6 +43,7 @@ pub async fn delete(
     if assessment::has_submitted_in_course(conn, course_id).await? {
         return Err(LearningError::CourseHasSubmissions);
     }
+    progress::purge_course(conn, course_id).await?;
     gradebook::purge_course(conn, course_id).await?;
     assessment::purge_course(conn, course_id).await?;
     teaching::finish_delete_course(conn, actor, access, course_id).await?;
@@ -58,6 +61,7 @@ pub async fn make_template(
     let template = teaching::new_template(conn, actor, course_id, title).await?;
     let ids = content::copy_course_content(conn, course_id, template.id).await?;
     gradebook::copy_layout(conn, course_id, template.id, &ids).await?;
+    progress::copy_settings(conn, course_id, template.id).await?;
     Ok(template)
 }
 
@@ -76,5 +80,6 @@ pub async fn create_from_template(
             .await?;
     let ids = content::copy_course_content(conn, template_id, course.id).await?;
     gradebook::copy_layout(conn, template_id, course.id, &ids).await?;
+    progress::copy_settings(conn, template_id, course.id).await?;
     Ok(course)
 }

@@ -28,6 +28,8 @@ use super::model::{
 use super::repo;
 
 mod groups;
+#[cfg(test)]
+mod tests;
 mod work;
 use access::Actor;
 use access::{self, AccessError, Action, CourseAccess, CourseRole, CourseStatus};
@@ -35,8 +37,8 @@ use common::{Page, PageParams};
 use content::{self, ContentError, OpenError, OpenedAssignment};
 use events::{self, AuditEntry, Event, EventsError};
 pub use groups::{
-    GroupInput, SettingsPatch, create_group, delete_group, my_summary, place, save_group,
-    structure, update_settings,
+    GroupInput, SettingsPatch, course_pass_mark, create_group, delete_group, my_summary, place,
+    published_totals, save_group, structure, update_settings,
 };
 use teaching::{self, TeachingError};
 pub use work::{item_meta, my_work, student_next, student_progress, todo_counts};

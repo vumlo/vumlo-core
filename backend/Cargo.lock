@@ -1579,16 +1579,20 @@ dependencies = [
  "access",
  "activity",
  "api-types",
+ "auth",
  "axum",
  "chrono",
  "common",
  "content",
  "events",
+ "files",
  "rust_xlsxwriter",
  "serde_json",
  "sqlx",
  "teaching",
+ "test-support",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "utoipa",
  "utoipa-axum",
@@ -2222,6 +2226,7 @@ dependencies = [
  "gradebook",
  "object_store",
  "org",
+ "progress",
  "serde_json",
  "sqlx",
  "teaching",
@@ -2960,6 +2965,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "progress"
+version = "0.7.5"
+dependencies = [
+ "access",
+ "activity",
+ "api-types",
+ "auth",
+ "axum",
+ "chrono",
+ "common",
+ "content",
+ "events",
+ "files",
+ "gradebook",
+ "serde_json",
+ "sqlx",
+ "teaching",
+ "test-support",
+ "thiserror 2.0.21",
+ "tokio",
+ "utoipa",
+ "utoipa-axum",
+ "uuid",
+ "vumlo-config",
 ]
 
 [[package]]
@@ -3777,6 +3809,7 @@ dependencies = [
  "openidconnect",
  "org",
  "plugins",
+ "progress",
  "reqwest 0.12.28",
  "serde_json",
  "sha2 0.11.1",

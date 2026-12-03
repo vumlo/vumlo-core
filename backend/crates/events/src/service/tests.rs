@@ -283,6 +283,11 @@ fn every_event_has_a_dotted_kind_and_a_payload_of_ids_only() {
             item_id: id(),
             student_id: id(),
         },
+        Event::CourseCompleted {
+            course_id: id(),
+            student_id: id(),
+        },
+        Event::CourseProgressRecheck { course_id: id() },
     ];
     let mut kinds = Vec::new();
     for event in &events {
@@ -323,6 +328,35 @@ fn activity_completed_event_shape() {
             "course_id": course_id,
             "item_id": item_id,
             "student_id": student_id,
+        })
+    );
+}
+
+#[test]
+fn course_completed_and_recheck_event_shapes() {
+    let course_id = Uuid::now_v7();
+    let student_id = Uuid::now_v7();
+    let completed = Event::CourseCompleted {
+        course_id,
+        student_id,
+    };
+    assert_eq!(completed.kind(), "course.completed");
+    assert_eq!(completed.version(), 1);
+    assert_eq!(
+        completed.payload(),
+        serde_json::json!({
+            "course_id": course_id,
+            "student_id": student_id,
+        })
+    );
+
+    let recheck = Event::CourseProgressRecheck { course_id };
+    assert_eq!(recheck.kind(), "course.progress_recheck");
+    assert_eq!(recheck.version(), 1);
+    assert_eq!(
+        recheck.payload(),
+        serde_json::json!({
+            "course_id": course_id,
         })
     );
 }

@@ -1,6 +1,7 @@
 //! SQL of the course settings and the groups (ADR-0089). Like the rest of `repo`, it reads the
 //! tables of `content` with plain JOINs and writes only `gradebook.*`.
 
+use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use sqlx::types::Decimal;
 use uuid::Uuid;
@@ -353,6 +354,90 @@ pub async fn placements(
            WHERE i.course_id = $1
            ORDER BY COALESCE(p.position, m.position), m.parent_id NULLS FIRST, m.position,
                     i.position"#,
+        course_id
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// One visible published assignment of a course, with its point rules and layout placement.
+pub struct VisibleAssignment {
+    pub assignment_id: Uuid,
+    pub max_points: Decimal,
+    pub is_bonus: bool,
+    pub top_module: Uuid,
+    pub top_module_title: String,
+    pub group_id: Option<Uuid>,
+}
+
+/// Visible published assignments of a course at `open_at`, in tree order.
+pub async fn visible_assignments(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+    open_at: DateTime<Utc>,
+) -> Result<Vec<VisibleAssignment>, sqlx::Error> {
+    sqlx::query_as!(
+        VisibleAssignment,
+        r#"SELECT i.id AS "assignment_id!",
+                  a.max_points AS "max_points!",
+                  a.is_bonus AS "is_bonus!",
+                  COALESCE(p.id, m.id) AS "top_module!",
+                  COALESCE(p.title, m.title) AS "top_module_title!",
+                  gi.group_id AS "group_id?"
+           FROM content.assignment_list a
+           JOIN content.item_list i ON i.id = a.item_id
+           JOIN content.module_list m ON m.id = i.module_id
+           LEFT JOIN content.module_list p ON p.id = m.parent_id
+           LEFT JOIN gradebook.group_items gi ON gi.assignment_id = a.item_id
+           WHERE i.course_id = $1
+             AND i.status = 'published' AND (i.publish_at IS NULL OR i.publish_at <= $2)
+             AND m.status = 'published' AND (m.publish_at IS NULL OR m.publish_at <= $2)
+             AND (p.id IS NULL
+                  OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= $2)))
+           ORDER BY COALESCE(p.position, m.position), m.parent_id NULLS FIRST, m.position,
+                    i.position"#,
+        course_id,
+        open_at
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Active student user ids on the course's effective roster.
+pub async fn active_students(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT user_id AS "user_id!"
+           FROM teaching.effective_members
+           WHERE course_id = $1 AND role = 'student'"#,
+        course_id
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// One student's published score for one assignment.
+pub struct PublishedScore {
+    pub student_id: Uuid,
+    pub assignment_id: Uuid,
+    pub score: Decimal,
+}
+
+/// Published scores of the course, read from `gradebook.published_grades` only (never drafts).
+pub async fn published_scores(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+) -> Result<Vec<PublishedScore>, sqlx::Error> {
+    sqlx::query_as!(
+        PublishedScore,
+        r#"SELECT pg.student_id AS "student_id!",
+                  pg.assignment_id AS "assignment_id!",
+                  pg.published_score AS "score!"
+           FROM gradebook.published_grades pg
+           JOIN content.item_list i ON i.id = pg.assignment_id
+           WHERE i.course_id = $1 AND pg.published_score IS NOT NULL"#,
         course_id
     )
     .fetch_all(conn)

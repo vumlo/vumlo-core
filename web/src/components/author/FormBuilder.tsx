@@ -14,6 +14,7 @@ import type { Item } from "@/lib/api/types";
 import { dueLabel, plural } from "@/lib/format";
 import { AssignmentSettings } from "./AssignmentSettings";
 import { AuthorBar, Switch } from "./AuthorBar";
+import { CompletionPolicyField, useAutosaveCompletionPolicy, useCompletionPolicy } from "./CompletionPolicyField";
 import { translate } from "@/lib/i18n/core";
 import type { MessageKey } from "@/lib/i18n/core";
 import { useT } from "@/lib/i18n";
@@ -55,13 +56,28 @@ export function FormBuilder({ item, courseId }: { item: Item; courseId: string }
   const responses = useFormResponses(item.id, item.assignment!.config as unknown as FormConfig);
   const [title, setTitle] = useState(item.title);
   const [cfg, setCfg] = useState<FormConfig>(() => (item.assignment!.config as unknown as FormConfig).fields ? (item.assignment!.config as unknown as FormConfig) : { note: "", fields: [] });
+  const [completionPolicy, setCompletionPolicy] = useCompletionPolicy(item);
   const [sel, setSel] = useState(0);
   const [view, setView] = useState<"fields" | "responses">("fields");
   const [paste, setPaste] = useState<string | null>(null);
   const [reminded, setReminded] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const draft = useMemo(() => ({ title, cfg }), [title, cfg]);
-  const auto = useAutosave(draft, (d) => update.run(item.id, { title: d.title.trim() || item.title, config: d.cfg as unknown as Record<string, unknown>, configType: "form" }));
+  const maxPoints = item.assignment?.max_points;
+  const cpAutosave = useAutosaveCompletionPolicy(item, completionPolicy, maxPoints);
+  const draft = useMemo(
+    () => ({ title, cfg, completionPolicy: cpAutosave.draftPolicy }),
+    [title, cfg, cpAutosave.draftPolicy],
+  );
+  const auto = useAutosave(draft, async (d) => {
+    const updated = await update.run(item.id, {
+      title: d.title.trim() || item.title,
+      config: d.cfg as unknown as Record<string, unknown>,
+      configType: "form",
+      ...cpAutosave.patch(d.completionPolicy, maxPoints),
+    });
+    cpAutosave.markSaved(updated);
+    return updated;
+  });
   const a = item.assignment!;
   const isDraft = item.status === "draft";
   const f = cfg.fields[Math.min(sel, cfg.fields.length - 1)];
@@ -159,34 +175,45 @@ export function FormBuilder({ item, courseId }: { item: Item; courseId: string }
             </div>
           </div>
           <aside aria-labelledby="fs-h" className={`card ${s.panel}`}>
-            {f ? (
-              <div className={s.panelBody}>
-                <h2 id="fs-h" style={{ fontSize: 16, fontWeight: 600 }}>{f.label || t("fb.newField")}</h2>
-                <div className="field">
-                  <label htmlFor="ftype">{t("fb.fieldType")}</label>
-                  <select id="ftype" className="select" disabled={f.has_answers} value={f.type} onChange={(e) => setF(fi, (y) => ({ ...y, type: e.target.value as FormFieldType, rules: {}, options: e.target.value === "choice" && y.options.length === 0 ? [{ id: newId(), text: "", taken_by: null }, { id: newId(), text: "", taken_by: null }] : y.options }))}>
-                    {TYPES.map(([k]) => <option key={k} value={k}>{typeName(k)}</option>)}
-                  </select>
-                  {f.has_answers && <p className="hint">{t("fb.locked")}</p>}
-                </div>
-                <div className={s.switchRow}><span style={{ fontSize: 14 }}>{t("sheet.required")}</span><Switch checked={f.required} onChange={(v) => setF(fi, (y) => ({ ...y, required: v }))} label={t("sheet.required")} /></div>
-                {RULES[f.type].map((rule) => (
-                  <div key={rule.key}>
-                    {rule.kind === "switch" ? (
-                      <div className={s.switchRow}><span><span style={{ display: "block", fontSize: 14 }}>{t(rule.label)}</span>{rule.desc && <span className="muted" style={{ fontSize: 13 }}>{t(rule.desc)}</span>}</span><Switch checked={!!f.rules[rule.key]} onChange={(v) => setF(fi, (y) => ({ ...y, rules: { ...y.rules, [rule.key]: v } }))} label={t(rule.label)} /></div>
-                    ) : (
-                      <div className="field"><label htmlFor={`r-${rule.key}`}>{t(rule.label)}</label><input id={`r-${rule.key}`} className="input" value={String(f.rules[rule.key] ?? "")} onChange={(e) => setF(fi, (y) => ({ ...y, rules: { ...y.rules, [rule.key]: e.target.value } }))} />{rule.desc && <p className="hint">{t(rule.desc)}</p>}</div>
-                    )}
+            <div className={s.panelBody}>
+              {f ? (
+                <>
+                  <h2 id="fs-h" style={{ fontSize: 16, fontWeight: 600 }}>{f.label || t("fb.newField")}</h2>
+                  <div className="field">
+                    <label htmlFor="ftype">{t("fb.fieldType")}</label>
+                    <select id="ftype" className="select" disabled={f.has_answers} value={f.type} onChange={(e) => setF(fi, (y) => ({ ...y, type: e.target.value as FormFieldType, rules: {}, options: e.target.value === "choice" && y.options.length === 0 ? [{ id: newId(), text: "", taken_by: null }, { id: newId(), text: "", taken_by: null }] : y.options }))}>
+                      {TYPES.map(([k]) => <option key={k} value={k}>{typeName(k)}</option>)}
+                    </select>
+                    {f.has_answers && <p className="hint">{t("fb.locked")}</p>}
                   </div>
-                ))}
-                <div className={s.row2}>
-                  <button type="button" className={s.blockBtn} onClick={() => setCfg((c) => { const copy = { ...JSON.parse(JSON.stringify(f)), id: newId(), has_answers: false } as FormField; const list = c.fields.slice(); list.splice(fi + 1, 0, copy); return { ...c, fields: list }; })}><Icon name="copy" size={15} strokeWidth={2} />{t("fb.duplicate")}</button>
-                  <button type="button" className={s.blockBtn} disabled={f.has_answers} title={f.has_answers ? t("fb.answeredHint") : undefined} onClick={() => { setCfg((c) => ({ ...c, fields: c.fields.filter((x) => x.id !== f.id) })); setSel(Math.max(0, fi - 1)); }}><Icon name="trash" size={15} strokeWidth={2} />{t("fb.delete")}</button>
-                </div>
+                  <div className={s.switchRow}><span style={{ fontSize: 14 }}>{t("sheet.required")}</span><Switch checked={f.required} onChange={(v) => setF(fi, (y) => ({ ...y, required: v }))} label={t("sheet.required")} /></div>
+                  {RULES[f.type].map((rule) => (
+                    <div key={rule.key}>
+                      {rule.kind === "switch" ? (
+                        <div className={s.switchRow}><span><span style={{ display: "block", fontSize: 14 }}>{t(rule.label)}</span>{rule.desc && <span className="muted" style={{ fontSize: 13 }}>{t(rule.desc)}</span>}</span><Switch checked={!!f.rules[rule.key]} onChange={(v) => setF(fi, (y) => ({ ...y, rules: { ...y.rules, [rule.key]: v } }))} label={t(rule.label)} /></div>
+                      ) : (
+                        <div className="field"><label htmlFor={`r-${rule.key}`}>{t(rule.label)}</label><input id={`r-${rule.key}`} className="input" value={String(f.rules[rule.key] ?? "")} onChange={(e) => setF(fi, (y) => ({ ...y, rules: { ...y.rules, [rule.key]: e.target.value } }))} />{rule.desc && <p className="hint">{t(rule.desc)}</p>}</div>
+                      )}
+                    </div>
+                  ))}
+                  <div className={s.row2}>
+                    <button type="button" className={s.blockBtn} onClick={() => setCfg((c) => { const copy = { ...JSON.parse(JSON.stringify(f)), id: newId(), has_answers: false } as FormField; const list = c.fields.slice(); list.splice(fi + 1, 0, copy); return { ...c, fields: list }; })}><Icon name="copy" size={15} strokeWidth={2} />{t("fb.duplicate")}</button>
+                    <button type="button" className={s.blockBtn} disabled={f.has_answers} title={f.has_answers ? t("fb.answeredHint") : undefined} onClick={() => { setCfg((c) => ({ ...c, fields: c.fields.filter((x) => x.id !== f.id) })); setSel(Math.max(0, fi - 1)); }}><Icon name="trash" size={15} strokeWidth={2} />{t("fb.delete")}</button>
+                  </div>
+                </>
+              ) : <p id="fs-h" className="muted" style={{ fontSize: 14 }}>{t("fb.addToSet")}</p>}
+              <div className={s.panelDivider}>
+                <CompletionPolicyField
+                  itemType={item.type}
+                  maxPoints={item.assignment?.max_points}
+                  value={completionPolicy}
+                  onChange={setCompletionPolicy}
+                  error={update.error}
+                />
                 <button type="button" className="btn btn-quiet" style={{ justifyContent: "flex-start", padding: 0 }} aria-expanded={showSettings} onClick={() => setShowSettings((v) => !v)}>{t("fb.deadlineIn")}</button>
-                {showSettings && <AssignmentSettings item={item} courseId={courseId} pointsLocked />}
+                {showSettings && <AssignmentSettings item={item} courseId={courseId} pointsLocked hideCompletion />}
               </div>
-            ) : <div className={s.panelBody}><p id="fs-h" className="muted" style={{ fontSize: 14 }}>{t("fb.addToSet")}</p></div>}
+            </div>
           </aside>
         </div>
       ) : (

@@ -49,6 +49,12 @@ function SettingsCard({ courseId, data }: { courseId: string; data: Structure })
   const [pass, setPass] = useState(data.settings.pass_mark ? wholePoints(data.settings.pass_mark) : "");
   const [layout, setLayout] = useState<GradebookLayout>(data.settings.layout);
   const { setup } = data;
+  const isPassMarkCompletionConflict =
+    save.error?.status === 409 &&
+    (/pass.?mark|all_tracked_and_pass_mark|completion/i.test(`${save.error.detail ?? ""} ${save.error.title ?? ""}`) ||
+      (!pass.trim() && !save.error.detail && save.error.errors.length === 0));
+  const hasPassFieldError = isPassMarkCompletionConflict || !!save.error?.errors.some((err) => err.field === "pass_mark");
+  const settingsError = isPassMarkCompletionConflict ? t("gs.passMarkLockedByCompletion") : errorText(save.error);
   return (
     <section className="card" aria-labelledby="gs-settings">
       <div className={s.head}>
@@ -71,7 +77,18 @@ function SettingsCard({ courseId, data }: { courseId: string; data: Structure })
         </div>
         <div className="field">
           <label htmlFor="gs-pass">{t("gs.passMark")}</label>
-          <input id="gs-pass" className="input" inputMode="decimal" value={pass} onChange={(e) => setPass(e.target.value)} aria-describedby="gs-pass-hint" />
+          <input
+            id="gs-pass"
+            className="input"
+            inputMode="decimal"
+            value={pass}
+            aria-invalid={hasPassFieldError || undefined}
+            aria-describedby={hasPassFieldError ? "gs-pass-hint gs-settings-error" : "gs-pass-hint"}
+            onChange={(e) => {
+              setPass(e.target.value);
+              if (save.error) save.reset();
+            }}
+          />
           <p id="gs-pass-hint" className="hint">{t("gs.passMarkHint")}</p>
         </div>
         <fieldset className={s.layouts}>
@@ -86,7 +103,7 @@ function SettingsCard({ courseId, data }: { courseId: string; data: Structure })
         <div>
           <button type="submit" className="btn btn-primary" disabled={save.pending}>{t("gs.saveSettings")}</button>
         </div>
-        {save.error && <p role="alert" className="alert alert-danger">{errorText(save.error)}</p>}
+        {settingsError && <p id="gs-settings-error" role="alert" className="alert alert-danger">{settingsError}</p>}
       </form>
     </section>
   );

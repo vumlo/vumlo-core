@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pg.student_id AS \"student_id!\",\n                  pg.assignment_id AS \"assignment_id!\",\n                  pg.published_score AS \"score!\"\n           FROM gradebook.published_grades pg\n           JOIN content.item_list i ON i.id = pg.assignment_id\n           WHERE i.course_id = $1 AND pg.published_score IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "student_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "gradebook.published_grades",
+            "name": "student_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "assignment_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "gradebook.published_grades",
+            "name": "assignment_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "score!",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "gradebook.published_grades",
+            "name": "published_score"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "27a9dc1bb7f01d3a554c46551822dfb61b05e9a407aa3e4e90638dfabcafff11"
+}

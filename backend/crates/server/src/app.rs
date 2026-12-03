@@ -38,6 +38,7 @@ use learning::{self, LearningState};
 use mail::{MailError, MailState, Mailer};
 use org::{self, OrgState};
 use plugins::PluginsState;
+use progress::ProgressState;
 use teaching::TeachingState;
 use vumlo_config::Settings;
 
@@ -67,6 +68,7 @@ pub struct AppState {
     pub content: ContentState,
     pub assessment: AssessmentState,
     pub gradebook: GradebookState,
+    pub progress: ProgressState,
     pub learning: LearningState,
     pub plugins: PluginsState,
     /// The optional modules compiled in, each after the ones it requires.
@@ -112,6 +114,12 @@ impl FromRef<AppState> for AssessmentState {
 impl FromRef<AppState> for GradebookState {
     fn from_ref(state: &AppState) -> Self {
         state.gradebook.clone()
+    }
+}
+
+impl FromRef<AppState> for ProgressState {
+    fn from_ref(state: &AppState) -> Self {
+        state.progress.clone()
     }
 }
 
@@ -240,6 +248,10 @@ impl AppState {
                 db: db.clone(),
                 grading_scale: config.institution.grading_scale,
             },
+            progress: ProgressState {
+                db: db.clone(),
+                grading_scale: config.institution.grading_scale,
+            },
             learning: LearningState {
                 db: db.clone(),
                 config: config.clone(),
@@ -268,7 +280,10 @@ impl AppState {
         if self.plugins.key.is_some() {
             handlers = handlers.merge(plugins::event_handlers(self.db.clone()));
         }
-        handlers = handlers.merge(learning::event_handlers(self.db.clone()));
+        handlers = handlers.merge(learning::event_handlers(
+            self.db.clone(),
+            self.config.institution.grading_scale,
+        ));
         handlers.merge(crate::modules::event_handlers(self))
     }
 
@@ -296,7 +311,11 @@ impl AppState {
 }
 
 #[derive(OpenApi)]
-#[openapi(info(title = "Vumlo API"), modifiers(&SecurityAddon))]
+#[openapi(
+    info(title = "Vumlo API"),
+    components(schemas(api_types::ProgressFilterStatus)),
+    modifiers(&SecurityAddon)
+)]
 struct ApiDoc;
 
 /// The two ways to authenticate (ADR-0003): the web cookie and the bearer token.
@@ -370,6 +389,7 @@ pub fn router(state: AppState) -> Result<Router, SetupError> {
                 .merge(learning::reports::router())
                 .merge(content::router())
                 .merge(gradebook::router())
+                .merge(progress::router())
                 .merge(assessment::router())
                 .merge(org::router())
                 .merge(learning::audit::router())

@@ -16,7 +16,7 @@ use crate::repo;
 use access::Actor;
 use access::{self, Action, CourseAccess, CourseStatus};
 use common::{CANDIDATE_LIMIT, CANDIDATE_MIN_CHARS, Page, PageParams, like_pattern};
-use events::{self, AuditEntry};
+use events::{self, AuditEntry, Event};
 
 fn course_entry(action: &'static str, course_id: Uuid, meta: serde_json::Value) -> AuditEntry {
     AuditEntry {
@@ -129,6 +129,7 @@ pub async fn restore_course(
         return Ok(course);
     }
     let restored = repo::set_status(conn, course_id, CourseStatus::Published).await?;
+    events::emit(conn, Event::CourseProgressRecheck { course_id }).await?;
     events::audit_implicit(
         conn,
         actor,

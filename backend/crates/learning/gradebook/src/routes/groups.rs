@@ -28,7 +28,6 @@ where
 {
     OpenApiRouter::new()
         .routes(routes!(get_structure))
-        .routes(routes!(put_settings))
         .routes(routes!(post_group))
         .routes(routes!(put_group, delete_group))
         .routes(routes!(put_placement))
@@ -49,11 +48,19 @@ fn model_layout(layout: GradebookLayout) -> Layout {
     }
 }
 
-pub(super) fn api_settings(settings: &Settings) -> GradebookSettings {
+pub fn api_settings(settings: &Settings) -> GradebookSettings {
     GradebookSettings {
         target: points(settings.target),
         pass_mark: settings.pass_mark.map(points),
         layout: api_layout(settings.layout),
+    }
+}
+
+pub fn settings_patch(request: GradebookSettings) -> SettingsPatch {
+    SettingsPatch {
+        target: Some(request.target),
+        pass_mark: Some(request.pass_mark),
+        layout: Some(model_layout(request.layout)),
     }
 }
 
@@ -211,49 +218,6 @@ async fn get_structure(
             })
             .collect(),
     }))
-}
-
-/// Replaces the target, the pass mark and the layout of a course. Staff and admins; not in an
-/// archived course; `409` on the twelve-point scale.
-///
-/// The layout can be switched back and forth: nothing of the other layout is deleted.
-#[utoipa::path(
-    put,
-    path = "/courses/{id}/gradebook/settings",
-    tag = "gradebook",
-    security(("cookie" = []), ("bearer" = [])),
-    params(("id" = Uuid, Path, description = "Course id")),
-    request_body = GradebookSettings,
-    responses(
-        (status = 200, description = "The settings", body = GradebookSettings),
-        (status = 401, description = "Not logged in", body = ProblemDetails,
-            content_type = "application/problem+json"),
-        (status = 403, description = "The caller may see the course but not change it",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 404, description = "No such course, or not visible to the caller",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "The twelve-point scale has no course total",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid `target` or `pass_mark`", body = ProblemDetails,
-            content_type = "application/problem+json"),
-    )
-)]
-async fn put_settings(
-    State(state): State<GradebookState>,
-    actor: Actor,
-    Path(course_id): Path<Uuid>,
-    ValidJson(request): ValidJson<GradebookSettings>,
-) -> Result<Json<GradebookSettings>, ApiError> {
-    let scale = state.grading_scale;
-    let patch = SettingsPatch {
-        target: Some(request.target),
-        pass_mark: Some(request.pass_mark),
-        layout: Some(model_layout(request.layout)),
-    };
-    let mut tx = state.db.begin().await.map_err(GradebookError::from)?;
-    let settings = service::update_settings(&mut tx, &actor, scale, course_id, patch).await?;
-    tx.commit().await.map_err(GradebookError::from)?;
-    Ok(Json(api_settings(&settings)))
 }
 
 /// Adds a group of the teacher's own, with the assignments to put in it. Staff and admins.

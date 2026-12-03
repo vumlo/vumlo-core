@@ -349,7 +349,9 @@ async fn a_rebuild_makes_the_rows_the_events_made() {
             .unwrap();
         assert_ne!(w.snapshot().await, made, "the wipe took the source columns");
         let mut tx = w.env.pool.begin().await.unwrap();
-        learning::rebuild_facts(&mut tx, None).await.unwrap();
+        learning::rebuild_facts(&mut tx, w.state.config.institution.grading_scale, None)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         assert_eq!(w.snapshot().await, made);
@@ -371,9 +373,13 @@ async fn a_rebuild_of_a_course_keeps_the_marks() {
         let before = w.fact(lecture).await.unwrap();
         let mut tx = w.env.pool.begin().await.unwrap();
 
-        learning::rebuild_facts(&mut tx, Some(course))
-            .await
-            .unwrap();
+        learning::rebuild_facts(
+            &mut tx,
+            w.state.config.institution.grading_scale,
+            Some(course),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         assert!(before.2, "the student marked it");
@@ -1393,9 +1399,13 @@ async fn rebuild_facts_restores_completed_at_without_emitting_events() {
         .unwrap();
 
         let mut tx = w.env.pool.begin().await.unwrap();
-        learning::rebuild_facts(&mut tx, Some(w.course))
-            .await
-            .unwrap();
+        learning::rebuild_facts(
+            &mut tx,
+            w.state.config.institution.grading_scale,
+            Some(w.course),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         for item in [lec, text_task, passing] {

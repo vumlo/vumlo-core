@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE progress.course_completions\n         SET completed_at = NULL, updated_at = now()\n         WHERE course_id = $1 AND completed_at IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9916de26a46a4aabcf7880522e8043dc21206135817e08c606db8adba8e4823f"
+}

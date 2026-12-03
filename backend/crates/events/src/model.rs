@@ -96,6 +96,12 @@ pub enum Event {
         item_id: Uuid,
         student_id: Uuid,
     },
+    /// A student first met the course's completion criteria while the course was published
+    /// (ADR-0099).
+    CourseCompleted { course_id: Uuid, student_id: Uuid },
+    /// Course-wide completion re-evaluation requested after a teacher or roster edit (ADR-0099).
+    /// Internal only.
+    CourseProgressRecheck { course_id: Uuid },
 }
 
 impl Event {
@@ -116,6 +122,8 @@ impl Event {
             Self::GroupMembersChanged { .. } => "group.members_changed",
             Self::GradePublicationChanged { .. } => "grade.publication_changed",
             Self::ActivityCompleted { .. } => "activity.completed",
+            Self::CourseCompleted { .. } => "course.completed",
+            Self::CourseProgressRecheck { .. } => "course.progress_recheck",
         }
     }
 
@@ -135,7 +143,9 @@ impl Event {
             | Self::AnnouncementPublished { .. }
             | Self::GroupMembersChanged { .. }
             | Self::GradePublicationChanged { .. }
-            | Self::ActivityCompleted { .. } => 1,
+            | Self::ActivityCompleted { .. }
+            | Self::CourseCompleted { .. }
+            | Self::CourseProgressRecheck { .. } => 1,
         }
     }
 
@@ -215,6 +225,16 @@ impl Event {
                 "course_id": course_id,
                 "item_id": item_id,
                 "student_id": student_id,
+            }),
+            Self::CourseCompleted {
+                course_id,
+                student_id,
+            } => serde_json::json!({
+                "course_id": course_id,
+                "student_id": student_id,
+            }),
+            Self::CourseProgressRecheck { course_id } => serde_json::json!({
+                "course_id": course_id,
             }),
         }
     }

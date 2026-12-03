@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"tracked_count!\",\n                  count(*) FILTER (WHERE f.completed_at IS NOT NULL) AS \"completed_count!\"\n           FROM content.item_list i\n           JOIN content.module_list m ON m.id = i.module_id\n           LEFT JOIN content.module_list p ON p.id = m.parent_id\n           LEFT JOIN content.fact_list f ON f.item_id = i.id AND f.student_id = $2\n           WHERE i.course_id = $1\n             AND i.status = 'published'\n             AND (i.publish_at IS NULL OR i.publish_at <= now())\n             AND i.completion_policy <> 'none'\n             AND m.status = 'published'\n             AND (m.publish_at IS NULL OR m.publish_at <= now())\n             AND (p.id IS NULL\n                  OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= now())))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tracked_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "completed_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "1f7fda7c018daad56f1931078742ae482ce66a0d83140f6c7cbda683f91f761a"
+}

@@ -17,6 +17,7 @@ import { ownerName } from "@/lib/course";
 import { initials, timeOf } from "@/lib/format";
 import { toCents } from "@/lib/points";
 import { useMe } from "@/lib/session";
+import { DoneButton } from "./DoneButton";
 import { DueBar } from "./DueBar";
 import { ItemFrame, PreviewBanner } from "./ItemFrame";
 import { isAnswered, QuestionSheet, sheetStyles as qs, type Q, type QResult } from "./QuestionSheet";
@@ -249,6 +250,7 @@ export function SheetPage({ item, courseId, staff, mode }: { item: Item; courseI
                     <button type="button" className="btn btn-submit btn-lg" onClick={review} disabled={submit.pending}><Icon name="check" size={16} strokeWidth={2.4} />{t(mode === "quiz" ? "sheet.submitQuiz" : "sheet.submitForm")}</button>
                   </div>
                 )}
+                {!staff && <DoneButton item={item} courseId={courseId} />}
               </>
             )}
           </div>

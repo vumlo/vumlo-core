@@ -2,7 +2,7 @@
 // courses of an installation, and one scheme serves the web app and the desktop app.
 const q = encodeURIComponent;
 
-export type CourseTab = "grades" | "people" | "settings";
+export type CourseTab = "grades" | "people" | "progress" | "settings";
 
 export const courseHref = (courseId: string, tab?: CourseTab) => `/course${tab ? `/${tab}` : ""}?id=${q(courseId)}`;
 /** The grading workspace of one assignment; `studentId` opens that student's submission, else the first one is shown. */

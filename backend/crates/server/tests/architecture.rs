@@ -30,7 +30,8 @@ struct Unit {
     dir: &'static str,
     schema: Option<&'static str>,
     /// Higher layers may use lower ones, never the other way round. The crates of `learning` are
-    /// ordered `teaching < content < assessment < gradebook < learning` (ADR-0093).
+    /// ordered `teaching < content < assessment < gradebook < progress < learning` (ADR-0093,
+    /// ADR-0099).
     layer: u8,
 }
 
@@ -111,12 +112,18 @@ const UNITS: &[Unit] = &[
         schema: Some("gradebook"),
         layer: 10,
     },
-    // The flows above those four (a person with their courses, the audit report, ...): no schema.
+    Unit {
+        name: "progress",
+        dir: "learning/progress/src",
+        schema: Some("progress"),
+        layer: 11,
+    },
+    // The flows above those five (a person with their courses, the audit report, ...): no schema.
     Unit {
         name: "learning",
         dir: "learning/flows/src",
         schema: None,
-        layer: 11,
+        layer: 12,
     },
     // The plugins (ADR-0066) sit on `learning` and write only the schema `plugins`. They read the
     // submissions of `assessment` through its public functions, never its tables.
@@ -124,14 +131,14 @@ const UNITS: &[Unit] = &[
         name: "plugins",
         dir: "plugins/src",
         schema: Some("plugins"),
-        layer: 12,
+        layer: 13,
     },
     // The composition root and the middleware that has a table of its own.
     Unit {
         name: "server",
         dir: "server/src",
         schema: Some("idempotency"),
-        layer: 13,
+        layer: 14,
     },
 ];
 
@@ -163,8 +170,8 @@ const DECLARED_VIEWS: &[&str] = &[
     "org.unit_grants",
 ];
 
-/// The four crates below `learning`, lowest first.
-const MODULES: &[&str] = &["teaching", "content", "assessment", "gradebook"];
+/// The five crates below `learning`, lowest first.
+const MODULES: &[&str] = &["teaching", "content", "assessment", "gradebook", "progress"];
 
 /// (text no unit but the owner may mention, the unit that owns it)
 const OWNED: &[(&str, &str)] = &[
@@ -420,7 +427,8 @@ fn the_four_crates_list_nothing_above_them() {
     assert!(
         found.is_empty(),
         "a crate of the learning domain lists one above it (teaching < content < assessment < \
-         gradebook < learning); the call belongs in a flow in `learning` (ADR-0093):\n{}",
+         gradebook < progress < learning); the call belongs in a flow in `learning` (ADR-0093, \
+         ADR-0099):\n{}",
         found.join("\n")
     );
 }

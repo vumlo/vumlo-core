@@ -8,13 +8,13 @@ import { isDone } from "@/lib/course";
 import { useT } from "@/lib/i18n";
 
 /**
- * A student's own mark that a text or file item is done (ADR-0092). It is what lets a rule wait for
- * an item that has nothing to submit. Staff and an item without a standing have no mark to make.
+ * A student's own mark that an item (lecture, file, or marked assignment) is done (ADR-0092, ADR-0099).
+ * Staff, items without a standing, and items whose completion policy is not `marked` render nothing.
  */
 export function DoneButton({ item, courseId }: { item: Item; courseId: string }) {
   const t = useT();
   const mark = useMarkDone(courseId);
-  if (!item.standing) return null;
+  if (!item.standing || item.completion_policy.kind !== "marked") return null;
   const done = isDone(item);
   return (
     <div style={{ marginTop: 32 }}>

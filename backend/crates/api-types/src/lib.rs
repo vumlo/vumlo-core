@@ -502,6 +502,7 @@ pub struct CourseCan {
     pub grade: bool,
     pub manage_roster: bool,
     pub manage_course: bool,
+    pub manage_progress: bool,
 }
 
 /// A course with what the caller may do in it.
@@ -984,5 +985,114 @@ pub struct UpdateItemRequest {
     pub completion_policy: Option<CompletionPolicyDto>,
 }
 
+/// How a course decides whether a student has completed it (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionMode {
+    AllTracked,
+    AllTrackedAndPassMark,
+    Off,
+}
+
+/// A course's completion settings (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CompletionSettingsDto {
+    pub mode: CompletionMode,
+}
+
+/// Replaces a course's completion settings (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Validate, ToSchema)]
+pub struct UpdateCompletionSettingsRequest {
+    #[garde(skip)]
+    pub mode: CompletionMode,
+}
+
+/// A student's own progress in one course (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MyProgress {
+    pub mode: CompletionMode,
+    pub completed_count: i64,
+    pub total_count: i64,
+    pub course_completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+    /// Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark: Option<String>,
+    /// Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub current_total: Option<String>,
+    /// Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark_met: Option<bool>,
+}
+
+/// One visible tracked item column in the staff course progress matrix (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProgressItemColumn {
+    pub id: Uuid,
+    pub module_id: Uuid,
+    pub title: String,
+    pub item_type: String,
+    pub completion_policy: CompletionPolicyDto,
+}
+
+/// One student's completion state on one tracked item (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProgressCell {
+    pub item_id: Uuid,
+    pub done: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+/// One active student row in the staff course progress matrix (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProgressStudentRow {
+    pub student_id: Uuid,
+    pub name: String,
+    pub surname: String,
+    pub completed_count: i64,
+    pub total_count: i64,
+    pub course_completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+    /// Student's published gradebook total when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub current_total: Option<String>,
+    /// Whether `current_total >= pass_mark` when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark_met: Option<bool>,
+    pub items: Vec<ProgressCell>,
+}
+
+/// The staff course progress matrix across active students and visible tracked items (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CourseProgressMatrix {
+    pub mode: CompletionMode,
+    /// Decimal string when `mode` is `all_tracked_and_pass_mark`; `null` otherwise.
+    pub pass_mark: Option<String>,
+    pub items: Vec<ProgressItemColumn>,
+    pub students: Vec<ProgressStudentRow>,
+}
+
+/// Completion filter for the staff course progress matrix (ADR-0099).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressFilterStatus {
+    #[default]
+    All,
+    Completed,
+    InProgress,
+    NotStarted,
+}
+
+/// Query filters for `GET /courses/{id}/progress` (ADR-0099).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CourseProgressQuery {
+    /// Filters students by name, surname, or email; at most 100 characters.
+    #[garde(inner(length(chars, max = 100)))]
+    pub q: Option<String>,
+    /// Filters students by completion status (`all`, `completed`, `in_progress`, `not_started`).
+    #[garde(skip)]
+    pub status: Option<ProgressFilterStatus>,
+}
+
 #[cfg(test)]
 mod content_tests;
+
+#[cfg(test)]
+mod progress_tests;

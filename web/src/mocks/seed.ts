@@ -2,6 +2,7 @@ import type { Document, Item, Module } from "@/lib/api/types";
 import type { FormConfig, QuizConfig } from "@/lib/api/gaps";
 import { bullet, code, doc, fileBlock, heading, image, math, numbered, para, quote, table, video } from "./docs";
 import { at, auditRow, NOW_ISO, uid, type Db, type DbCourse, type DbItem, type DbMember, type DbSubmission, type DbUser } from "./db";
+import { backfillSeedProgress } from "./logic";
 
 import { DOMAIN, PASSWORD, TEMP_PASSWORD } from "./identities";
 
@@ -149,7 +150,7 @@ export function createSeed(): Db {
   };
   const baseItem = (courseId: string, moduleId: string, key: string, title: string, body: Document, status: "draft" | "published"): Item => ({
     id: uid(`item:${key}`), module_id: moduleId, course_id: courseId, position: pos(moduleId), kind: "resource", type: "lecture", title,
-    body: body as unknown as Item["body"], status, publish_at: null, created_at: at("2026-08-26 10:00"), updated_at: at("2026-10-12 10:00"),
+    body: body as unknown as Item["body"], completion_policy: { kind: "marked" }, status, publish_at: null, created_at: at("2026-08-26 10:00"), updated_at: at("2026-10-12 10:00"),
   });
   const lecture = (courseId: string, moduleId: string, key: string, title: string, body: Document, status: "draft" | "published" = "published", extra: Partial<DbItem> = {}) => {
     const it: DbItem = { ...baseItem(courseId, moduleId, key, title, body, status), last_published_at: status === "published" ? at("2026-10-12 10:00") : null, unpublished_changes: false, ...extra };
@@ -167,6 +168,7 @@ export function createSeed(): Db {
       ...baseItem(courseId, moduleId, key, title, o.body ?? doc(para("Instructions are in the course.")), o.status ?? "published"),
       kind: "assignment",
       type,
+      completion_policy: { kind: type === "no_submission" ? "graded" : "submitted" },
       assignment: {
         config: o.config ?? {}, max_points: o.points, is_bonus: false,
         due_at: due ? at(due) : null,
@@ -325,7 +327,7 @@ export function createSeed(): Db {
   const aBfs = assignment(cs305, m305, "bfs", "Lab 2: breadth-first search", { points: "20.00", due: "2026-10-15 23:59", attempts: 1 });
   const aPaths = assignment(cs305, m305, "paths", "Shortest paths quiz", { type: "quiz", points: "10.00", due: "2026-10-21 23:59", config: pathsQuiz as unknown as Record<string, unknown> });
   const aDijk = assignment(cs305, m305, "dijkstra", "Lab 3: Dijkstra", { points: "30.00", due: "2026-10-26 12:00", status: "draft" });
-  lecture(cs305, m305, "bfs-lec", "Breadth-first search", doc(para("Visit the nearest nodes first.")), "published", { read_minutes: 11 });
+  const lBfs = lecture(cs305, m305, "bfs-lec", "Breadth-first search", doc(para("Visit the nearest nodes first.")), "published", { read_minutes: 11 });
   // Templates
   const mT = mod(tplAlgo, "tpl:algo", "Sorting", "draft", 1);
   lecture(tplAlgo, mT, "tpl-l1", "Divide and conquer", doc(para("Template lecture.")), "draft", { read_minutes: 15 });
@@ -493,8 +495,19 @@ export function createSeed(): Db {
   courses.find((c) => c.id === cs215)!.unit_id = "unit-cs";
   courses.find((c) => c.id === math112)!.unit_id = "unit-science";
 
-  return {
+  const completionModes: Db["completionModes"] = Object.fromEntries(courses.map((c) => [c.id, "all_tracked"]));
+  const gradebookSettings: Db["gradebookSettings"] = {
+    [cs201]: { target: "100.00", pass_mark: "60.00" },
+  };
+  const itemMarks: Db["itemMarks"] = {
+    [lBfs]: { [s305[0]!]: at("2026-10-16 14:00"), [s305[1]!]: at("2026-10-16 15:00") },
+  };
+
+  const db: Db = {
     users, units, unitRoles, unitAbilities, terms, groups, subgroups, groupMembers, courses, members, links, modules, items, submissions, grades, sessions, audit, institution,
     mail: [], signups: [], resets: [], formResponses: {}, quizResults, files, fileMax: 52428800,
+    completionModes, gradebookSettings, itemMarks, itemCompletions: {}, courseCompletions: {},
   };
+  backfillSeedProgress(db);
+  return db;
 }

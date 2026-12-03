@@ -1,5 +1,5 @@
 import { MOCK_NOW } from "@/lib/clock";
-import type { Attempt, Course, CourseGroupLink, Group, Item, Membership, Module, Session, Subgroup, SubmissionRow, Term, User } from "@/lib/api/types";
+import type { Attempt, CompletionMode, Course, CourseGroupLink, Group, Item, Membership, Module, Session, Subgroup, SubmissionRow, Term, User } from "@/lib/api/types";
 import type { MockMail } from "@/lib/api/gaps";
 import type { AdminInstitution, AuditKind, AuditRecord, Institution } from "@/lib/api/types";
 import type { Document } from "@/lib/api/types";
@@ -38,6 +38,7 @@ export type DbHistory = { action: "save_draft" | "publish"; score: string | null
 export type DbGroupMember = { group_id: string; subgroup_id: string | null; user_id: string; since: string };
 export type DbLink = CourseGroupLink & { linked_on: string };
 export type DbUnit = { id: string; name: string; parent_id: string | null; created_at: string };
+export type DbCompletionRecord = { completed_at: string | null; completed_announced_at: string | null };
 
 export type Db = {
   users: DbUser[];
@@ -69,6 +70,16 @@ export type Db = {
   /** `owner` and `target` (`assignment:{id}`) are set for a student's upload: only that student's drafts and attempts for that assignment may name it (a new draft after an earlier attempt included). */
   files: Map<string, { name: string; mime: string; bytes: ArrayBuffer; owner?: string; target?: string }>;
   fileMax: number;
+  /** Course completion modes (ADR-0099); missing defaults to `"all_tracked"`. */
+  completionModes: Record<string, CompletionMode>;
+  /** Gradebook settings per course (ADR-0089, ADR-0099); missing defaults to `{ target: "100.00", pass_mark: null }`. */
+  gradebookSettings: Record<string, { target: string; pass_mark: string | null }>;
+  /** Manual item completion marks: `itemId -> studentId -> marked_at ISO` (ADR-0092, ADR-0099). */
+  itemMarks: Record<string, Record<string, string>>;
+  /** Live + monotonic item completion timestamps: `itemId -> studentId -> completion record`. */
+  itemCompletions: Record<string, Record<string, DbCompletionRecord>>;
+  /** Live + monotonic course completion timestamps: `courseId -> studentId -> completion record`. */
+  courseCompletions: Record<string, Record<string, DbCompletionRecord>>;
 };
 
 export const NOW_ISO = MOCK_NOW.toISOString();

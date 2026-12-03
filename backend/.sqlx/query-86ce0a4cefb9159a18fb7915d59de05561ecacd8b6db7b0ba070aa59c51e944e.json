@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO progress.course_completions AS cc\n             (course_id, student_id, completed_at, completed_announced_at)\n         VALUES ($1, $2, now(), now())\n         ON CONFLICT (course_id, student_id) DO UPDATE\n         SET completed_at = COALESCE(cc.completed_at, now()),\n             completed_announced_at = COALESCE(cc.completed_announced_at, cc.completed_at, now()),\n             updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86ce0a4cefb9159a18fb7915d59de05561ecacd8b6db7b0ba070aa59c51e944e"
+}

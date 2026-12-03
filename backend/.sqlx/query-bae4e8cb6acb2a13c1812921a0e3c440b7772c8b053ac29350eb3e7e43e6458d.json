@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT completion_mode AS \"mode: CompletionMode\"\n           FROM progress.course_settings\n           WHERE course_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "mode: CompletionMode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "progress.course_settings",
+            "name": "completion_mode"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bae4e8cb6acb2a13c1812921a0e3c440b7772c8b053ac29350eb3e7e43e6458d"
+}

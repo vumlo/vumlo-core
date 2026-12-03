@@ -1295,14 +1295,14 @@ async fn the_course_tells_its_unit_and_what_the_caller_may_do_in_it() {
         assert_eq!(
             owner["can"],
             json!({"view_grades": true, "edit_content": true, "grade": true,
-                   "manage_roster": true, "manage_course": true})
+                   "manage_roster": true, "manage_course": true, "manage_progress": true})
         );
         let student = w.get(&w.student, &path).await;
         assert_eq!(student["id"], owner["id"]);
         assert_eq!(
             student["can"],
             json!({"view_grades": false, "edit_content": false, "grade": false,
-                   "manage_roster": false, "manage_course": false})
+                   "manage_roster": false, "manage_course": false, "manage_progress": false})
         );
 
         // An admin puts the course in a unit; its owner holds no role there and cannot take it out.

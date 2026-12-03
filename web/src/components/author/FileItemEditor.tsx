@@ -14,6 +14,7 @@ import { uploadFile } from "@/lib/files";
 import { useT } from "@/lib/i18n";
 import { itemHref } from "@/lib/routes";
 import { AuthorBar } from "./AuthorBar";
+import { CompletionPolicyField, completionPolicyPatch, useCompletionPolicy } from "./CompletionPolicyField";
 import s from "./Author.module.css";
 
 const FULL: Feature[] = ["headings", "text_styles", "links", "lists", "quote", "divider", "table", "code", "math", "mermaid", "video"];
@@ -36,6 +37,7 @@ export function FileItemEditor({ item, courseId }: { item: Item; courseId: strin
   const [description, setDescription] = useState(initialDescription);
   const [title, setTitle] = useState(item.title);
   const [fileId, setFileId] = useState<string | null>(initial.file_id ?? null);
+  const [completionPolicy, setCompletionPolicy] = useCompletionPolicy(item);
   // The file just uploaded is known in full; a stored one is read from the server.
   const [uploaded, setUploaded] = useState<FileRef | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,8 +46,14 @@ export function FileItemEditor({ item, courseId }: { item: Item; courseId: strin
   const file = uploaded && uploaded.id === fileId ? uploaded : stored.data;
   const features = profiles.data?.profiles.find((p) => p.name === "full")?.features ?? FULL;
 
-  const draft = useMemo(() => ({ title, description, fileId }), [title, description, fileId]);
-  const auto = useAutosave(draft, (d) => update.run(item.id, { title: d.title.trim() || item.title, body: fileBodyToWire(d.fileId, d.description) }));
+  const draft = useMemo(() => ({ title, description, fileId, completionPolicy }), [title, description, fileId, completionPolicy]);
+  const auto = useAutosave(draft, (d) =>
+    update.run(item.id, {
+      title: d.title.trim() || item.title,
+      body: fileBodyToWire(d.fileId, d.description),
+      ...completionPolicyPatch(d.completionPolicy, item.completion_policy),
+    }),
+  );
   const rev = revision.data;
   const isDraft = item.status === "draft";
   const changed = !isDraft && !!rev?.has_unpublished_changes;
@@ -114,6 +122,9 @@ export function FileItemEditor({ item, courseId }: { item: Item; courseId: strin
           <h2 className="card-title" style={{ marginTop: 24 }}>{t("fe.description")}</h2>
           <p className="muted" style={{ margin: "0 0 8px", fontSize: 14 }}>{t("fe.descriptionHint")}</p>
           <BlockEditor value={initialDescription} onChange={setDescription} features={features} label={t("fe.description")} mode="float" minHeight={160} uploadTarget={target} errors={update.error?.errors} errorPath="body.description" />
+          <div style={{ marginTop: 24 }}>
+            <CompletionPolicyField itemType={item.type} value={completionPolicy} onChange={setCompletionPolicy} error={update.error} />
+          </div>
         </div>
       </div>
     </div>

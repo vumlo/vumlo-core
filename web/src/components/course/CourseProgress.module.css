@@ -1,0 +1,256 @@
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  margin: var(--space-5) 0 var(--space-4);
+}
+
+.title {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.summaryPills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.searchBox {
+  flex: 1 1 240px;
+  max-width: 320px;
+  background: var(--surface);
+}
+
+.filterGroup {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.offCard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+
+.offIcon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-inner);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+.offTitle {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.tableCard {
+  overflow: hidden;
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+
+.tableCard[aria-busy="true"] {
+  opacity: 0.72;
+}
+
+.matrix {
+  min-width: 100%;
+}
+
+.stickyCol {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 210px;
+  border-right: 1px solid var(--border);
+}
+
+.matrix thead .stickyCol {
+  background: var(--sunken);
+}
+
+.matrix tbody .stickyCol {
+  background: var(--surface);
+}
+
+.studentCell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.studentName {
+  font-weight: 500;
+}
+
+.metricCol {
+  min-width: 112px;
+  white-space: nowrap;
+}
+
+.statusCol {
+  min-width: 144px;
+}
+
+.itemCol {
+  min-width: 156px;
+  max-width: 220px;
+  white-space: normal;
+  vertical-align: top;
+}
+
+.itemLink {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.itemLink:hover {
+  text-decoration: underline;
+}
+
+.itemMeta {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.itemPolicy {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent-fg);
+}
+
+.progressCell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.progressFrac {
+  font-weight: 600;
+}
+
+.rowMeter {
+  height: 6px;
+  margin-top: 6px;
+}
+
+.rowMeter > span {
+  height: 6px;
+}
+
+.rowMeter > span[data-done="true"] {
+  background: var(--ok-fg);
+}
+
+.totalMet {
+  font-weight: 600;
+  color: var(--ok-fg);
+}
+
+.totalUnmet {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.statusCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.cellSub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.itemCell {
+  text-align: center;
+}
+
+.cellDone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cellDate {
+  font-weight: 500;
+}
+
+.cellPending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+}
+
+.dash {
+  display: block;
+  width: 12px;
+  height: 1.5px;
+  background: var(--border-strong);
+}
+
+@media (max-width: 720px) {
+  .searchBox {
+    max-width: none;
+    flex-basis: 100%;
+  }
+
+  .stickyCol {
+    position: static;
+    min-width: 170px;
+  }
+}

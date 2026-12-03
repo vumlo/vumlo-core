@@ -83,6 +83,7 @@ mail = { path = "crates/mail" }
 module-api = { path = "crates/module-api" }
 org = { path = "crates/org" }
 plugins = { path = "crates/plugins" }
+progress = { path = "crates/learning/progress" }
 server = { path = "crates/server" }
 teaching = { path = "crates/learning/teaching" }
 test-support = { path = "crates/test-support" }

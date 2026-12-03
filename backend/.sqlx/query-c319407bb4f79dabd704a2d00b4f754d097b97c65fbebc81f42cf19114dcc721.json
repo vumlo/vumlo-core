@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT completed_at, completed_announced_at\n         FROM progress.course_completions\n         WHERE course_id = $1 AND student_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "progress.course_completions",
+            "name": "completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "completed_announced_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "progress.course_completions",
+            "name": "completed_announced_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "c319407bb4f79dabd704a2d00b4f754d097b97c65fbebc81f42cf19114dcc721"
+}

@@ -18,7 +18,7 @@ pub async fn rebuild(options: &Options, course: Option<Uuid>) -> anyhow::Result<
         .await
         .context("the database is not ready")?;
     let mut tx = pool.begin().await.context("cannot start a transaction")?;
-    learning::rebuild_facts(&mut tx, course).await?;
+    learning::rebuild_facts(&mut tx, loaded.settings.institution.grading_scale, course).await?;
     db::insert_cli_audit(
         &mut tx,
         "facts.rebuild",
