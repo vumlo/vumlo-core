@@ -11,12 +11,13 @@ mod service;
 pub use model::{
     Cursor, MailAudience, MailPerson, MailRecipients, MailTarget, PluginAnnouncement,
     PluginAnswers, PluginAssignment, PluginAttempt, PluginContact, PluginDeletion, PluginGrade,
-    PluginList, PluginMember, PluginPage, PluginSubmission, PluginSubmissionRow,
+    PluginList, PluginMember, PluginPage, PluginStudentProgress, PluginSubmission,
+    PluginSubmissionRow,
 };
 pub use service::{
     Deleted, PluginReadError, announcements, answers, assignment, assignments, attempts, contacts,
-    deleted, grades, mail_recipients, members, reportable_assignment, reportable_course,
-    reportable_submission, submission, submissions,
+    course_progress, deleted, grades, mail_recipients, members, reportable_assignment,
+    reportable_course, reportable_submission, submission, submissions,
 };
 
 #[cfg(test)]

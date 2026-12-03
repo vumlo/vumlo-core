@@ -16,6 +16,7 @@ import { ownerName, typeLabel } from "@/lib/course";
 import { dateTime, dayLong, initials, sinceLabel, timeOf } from "@/lib/format";
 import { bodyOf, type Document, type Feature, type Item } from "@/lib/api/types";
 import { attemptRule, lateRule } from "@/components/course/StudentContent";
+import { DoneButton } from "./DoneButton";
 import { DueBar } from "./DueBar";
 import { ItemFrame, PreviewBanner } from "./ItemFrame";
 import { useT } from "@/lib/i18n";
@@ -175,7 +176,8 @@ export function AssignmentPage({ item, courseId, staff }: { item: Item; courseId
           )}
 
           {loading ? <p className="loading" role="status">{t("common.loading")}</p> : (
-            <div className={s.blocks}>
+            <>
+              <div className={s.blocks}>
               {view !== "focus" && instructions}
 
               {(view === "draft" || view === "focus") && (
@@ -272,7 +274,9 @@ export function AssignmentPage({ item, courseId, staff }: { item: Item; courseId
                   )}
                 </section>
               )}
-            </div>
+              </div>
+              {!staff && view !== "focus" && <DoneButton item={item} courseId={courseId} />}
+            </>
           )}
         </>
       )}

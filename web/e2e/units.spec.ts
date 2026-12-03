@@ -202,7 +202,7 @@ test("the owner restores an archived course from its settings", async ({ page })
   await page.getByRole("button", { name: "Restore course" }).click();
   await expect(page.getByRole("button", { name: "Archive course" })).toBeVisible();
   await expect(page.getByLabel("Course title")).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+  await expect(page.getByLabel("General").getByRole("button", { name: "Save changes" })).toBeVisible();
 });
 
 test("a student of an archived course has no Settings", async ({ page }) => {

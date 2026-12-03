@@ -1203,7 +1203,7 @@ fn a_plugin_may_do_only_what_it_was_granted() {
 
 #[test]
 fn scopes_have_the_names_the_manifest_and_the_cli_use() {
-    for (text, scope) in [
+    let expected = [
         ("submissions:read", Scope::SubmissionsRead),
         ("reports:write", Scope::ReportsWrite),
         ("settings:read", Scope::SettingsRead),
@@ -1214,10 +1214,14 @@ fn scopes_have_the_names_the_manifest_and_the_cli_use() {
         ("users:contact", Scope::UsersContact),
         ("announcements:read", Scope::AnnouncementsRead),
         ("mail:send", Scope::MailSend),
-    ] {
+        ("progress:read", Scope::ProgressRead),
+    ];
+    for (text, scope) in expected {
         assert_eq!(text.parse::<Scope>(), Ok(scope));
         assert_eq!(scope.as_str(), text);
+        assert!(Scope::ALL.contains(&scope));
     }
+    assert_eq!(Scope::ALL.len(), expected.len());
     assert!("submissions:write".parse::<Scope>().is_err());
 }
 

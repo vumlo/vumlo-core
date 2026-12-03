@@ -2,16 +2,17 @@
 
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
-import { useUpdateItem } from "@/lib/api/hooks/content";
+import { useUpdateItem, type ItemPatch } from "@/lib/api/hooks/content";
 import { useItemMeta } from "@/lib/api/hooks/courses";
 import { acceptProblem, fileConfigOf, parseAccept, splitAccept, validMaxFiles } from "@/lib/fileAssignment";
 import { isoToLocal, localToIso } from "@/lib/format";
 import type { Item } from "@/lib/api/types";
 import { AcceptPicker } from "./AcceptPicker";
 import { Switch } from "./AuthorBar";
+import { CompletionPolicyField, completionPolicyPatch, isCompletionPolicyError, useCompletionPolicy } from "./CompletionPolicyField";
 
 /** Points, deadline, attempts and late rules of an assignment (ADR-0021, ADR-0035). Saved with its own button. */
-export function AssignmentSettings({ item, courseId, pointsLocked }: { item: Item; courseId: string; pointsLocked?: boolean }) {
+export function AssignmentSettings({ item, courseId, pointsLocked, hideCompletion }: { item: Item; courseId: string; pointsLocked?: boolean; hideCompletion?: boolean }) {
   const t = useT();
   const a = item.assignment!;
   const meta = useItemMeta(courseId);
@@ -36,12 +37,13 @@ export function AssignmentSettings({ item, courseId, pointsLocked }: { item: Ite
   const maxBad = !validMaxFiles(maxFiles);
   const classOn = meta.data?.items[item.id]?.class_on;
   const [classDay, setClassDay] = useState<string | null>(null);
+  const [completionPolicy, setCompletionPolicy] = useCompletionPolicy(item);
   const [saved, setSaved] = useState(false);
   const err = (f: string) => update.error?.errors.find((x) => x.field === f)?.message;
 
   async function save() {
     setSaved(false);
-    const patch: Record<string, unknown> = { ...(pointsLocked ? {} : { max_points: points }), };
+    const patch: ItemPatch = { ...(pointsLocked ? {} : { max_points: points }) };
     if (!noSubmission) {
       if (hasDue && due) Object.assign(patch, { due_at: localToIso(due), on_deadline: onDeadline, accept_late: late, late_until: late && lateUntil ? localToIso(lateUntil) : null });
       else Object.assign(patch, { due_at: null, on_deadline: null, accept_late: null, late_until: null });
@@ -49,7 +51,12 @@ export function AssignmentSettings({ item, courseId, pointsLocked }: { item: Ite
     }
     if (isFile) patch.config = { max_files: Number(maxFiles), ...(accept.length > 0 ? { accept } : {}) };
     if (noSubmission && classDay !== null) patch.class_on = classDay || null;
-    if (await update.run(item.id, patch)) setSaved(true);
+    if (!hideCompletion) Object.assign(patch, completionPolicyPatch(completionPolicy, item.completion_policy));
+    const updated = await update.run(item.id, patch);
+    if (updated) {
+      if (!hideCompletion) setCompletionPolicy(updated.completion_policy);
+      setSaved(true);
+    }
   }
 
   return (
@@ -128,7 +135,16 @@ export function AssignmentSettings({ item, courseId, pointsLocked }: { item: Ite
           </div>
         </>
       )}
-      {update.error && !update.error.errors.length && <p role="alert" className="alert alert-danger">{update.error.detail ?? update.error.title}</p>}
+      {!hideCompletion && (
+        <CompletionPolicyField
+          itemType={item.type}
+          maxPoints={points}
+          value={completionPolicy}
+          onChange={(next) => { setCompletionPolicy(next); setSaved(false); }}
+          error={update.error}
+        />
+      )}
+      {update.error && !update.error.errors.length && (hideCompletion || !isCompletionPolicyError(update.error, completionPolicy.kind)) && <p role="alert" className="alert alert-danger">{update.error.detail ?? update.error.title}</p>}
       <div className="row" style={{ gap: 12 }}>
         <button type="button" className="btn btn-primary" onClick={save} disabled={update.pending || (isFile && (maxBad || !!acceptBad))}>{t("as.save")}</button>
         <span role="status" className="muted" style={{ fontSize: 14 }}>{saved ? t("cs.saved") : ""}</span>

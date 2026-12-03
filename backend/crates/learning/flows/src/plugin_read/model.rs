@@ -154,6 +154,16 @@ pub struct PluginMember {
     pub source: String,
 }
 
+/// One active student's progress in a course (ADR-0099).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginStudentProgress {
+    pub student_id: Uuid,
+    pub completed_count: i64,
+    pub total_count: i64,
+    pub course_completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
 /// A published grade. The score and the feedback of a draft are not here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginGrade {

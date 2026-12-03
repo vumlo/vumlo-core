@@ -56,8 +56,8 @@ export function CourseOutline({ courseId, tree, meta, code, title, currentItemId
                   const k = kindOf(i);
                   const mark = !staff && k === "assignment" ? outlineMark(meta[i.id]) : null;
                   const locked = !staff && isLocked(i);
-                  // A text or file item has no status of its own; the student's mark is what shows.
-                  const marked = !staff && k !== "assignment" && isDone(i);
+                  // A resource shows a checkmark when done; a marked assignment without a grade/submission also shows it.
+                  const marked = !staff && isDone(i) && (k !== "assignment" || (i.completion_policy.kind === "marked" && !["graded", "submitted"].includes(meta[i.id]?.status ?? "")));
                   return (
                     <Link
                       key={i.id}

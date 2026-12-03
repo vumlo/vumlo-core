@@ -31,8 +31,33 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 - The Buddy of an administrator in the student app has the teacher's tools; the tools for people and the organisation
   need the console (ADR-0095), where the Buddy has no launcher yet.
 - Plugins and the API of items are what changes for an installation; the API of the people does not.
+- **Progress and completion policies** (ADR-0099). Migration `0059` adds `content.items.completion_policy`,
+  `completion_min_score`, and `content.facts.{completed_at, completed_announced_at}`, recreates `content.item_list`,
+  adds `content.fact_list`, and silently backfills item completion policies and facts without emitting events.
+  Migration `0060` creates schema `progress` (`progress.course_settings`, `progress.course_completions`) and silently
+  backfills course completions for active students on published and archived regular courses under `all_tracked`. Run
+  `db migrate` while services are stopped (`0059` rewrites `content.item_list`). Plugin additions (`activity.completed`,
+  `course.completed`, scope `progress:read`, `GET /plugin-api/courses/{id}/progress`) are additive to `api = "2"`.
+
+### Added
+
+- **Per-activity completion policies and course completion** (ADR-0099): teachers choose per-item completion policies
+  (`none`, `marked`, `submitted`, `graded`, `score_at_least`) constrained by each activity type's capabilities (`none`
+  and `marked` work on every available type, including assignments); courses track completion under `all_tracked`
+  (default), `all_tracked_and_pass_mark` (coupled to `gradebook.pass_mark` on the `hundred` scale), or `off`.
+- **Emit-once completion events, student progress UI, and staff progress matrix** (ADR-0099): live completion updates
+  synchronously on student actions and asynchronously via internal `course.progress_recheck` on teacher or roster edits,
+  while monotonic `completed_announced_at` emits `activity.completed` and `course.completed` at most once per student
+  when visible on a regular published course; `vumlo-cli facts rebuild` restores item and course completion silently.
+  Students see a course progress bar, completion badge, item requirement hints, and `DoneButton` on any `marked` item;
+  staff see a filterable Students × Tracked Items matrix at `/course/progress`; plugins gain `activity.completed`,
+  `course.completed`, and `GET /plugin-api/courses/{id}/progress` under `progress:read`.
 
 ### Changed
+
+- `PUT /items/{id}/completion` and `DELETE /items/{id}/completion` follow the item's `completion_policy == "marked"`
+  rather than its kind (`409` otherwise); access rules refuse targeting `none` (`422`) and block setting `none` while
+  depended on (`409`); clearing `gradebook.pass_mark` while `all_tracked_and_pass_mark` is active returns `409` (ADR-0099).
 
 - The built-in activity types live in the crate `activity`, behind a contract in tiers (`ActivityType`, `Graded`,
   `Submissions`, `AutoGrading`). The quiz result, the form responses, the form's "taken" overlay and the plugin reads are

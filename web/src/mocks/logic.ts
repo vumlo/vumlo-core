@@ -2,10 +2,24 @@ import { HttpResponse } from "msw";
 import { MOCK_NOW } from "@/lib/clock";
 import { fromCents, sumPoints, toCents } from "@/lib/points";
 import type { FormConfig, QuizConfig, QuizQuestion } from "@/lib/api/gaps";
-import type { MyWorkItem, WorkStatus } from "@/lib/api/types";
-import type { ContentModule, ContentTree, CourseCan, ItemSummary, Module } from "@/lib/api/types";
+import type {
+  AccessRule,
+  CompletionMode,
+  CompletionPolicyDto,
+  ContentModule,
+  ContentTree,
+  CourseCan,
+  ItemSummary,
+  Module,
+  MyWorkItem,
+  ProgressFilterStatus,
+  RuleCondition,
+  Standing,
+  UnmetCondition,
+  WorkStatus,
+} from "@/lib/api/types";
 import type { UnitAbility } from "@/lib/api/hooks/units";
-import { getDb, type DbCourse, type DbGrade, type DbItem, type DbMember, type DbSubmission, type DbUnit, type DbUser } from "./db";
+import { getDb, NOW_ISO, type Db, type DbCourse, type DbGrade, type DbItem, type DbMember, type DbSubmission, type DbUnit, type DbUser } from "./db";
 
 export const SESSION_KEY = "vumlo.mock.session";
 
@@ -130,10 +144,17 @@ export function canOf(user: DbUser, course: DbCourse): CourseCan {
   const staff = onStaff(user, course);
   const g = unitGrantOf(user, course.id);
   const can = staff
-    ? { view_grades: true, edit_content: true, grade: true, manage_roster: true, manage_course: true }
-    : { view_grades: g.has("view_grades"), edit_content: g.has("edit_content"), grade: g.has("grade"), manage_roster: g.has("manage_roster"), manage_course: g.has("manage_courses") };
+    ? { view_grades: true, edit_content: true, grade: true, manage_roster: true, manage_course: true, manage_progress: true }
+    : {
+        view_grades: g.has("view_grades"),
+        edit_content: g.has("edit_content"),
+        grade: g.has("grade"),
+        manage_roster: g.has("manage_roster"),
+        manage_course: g.has("manage_courses"),
+        manage_progress: g.has("edit_content") || g.has("manage_courses"),
+      };
   // An archived course is read only: every write reads as false (`access::course_can`, ADR-0048). Restoring, deleting and handing it over are not in `can`.
-  return course.status === "archived" ? { ...can, edit_content: false, grade: false, manage_roster: false, manage_course: false } : can;
+  return course.status === "archived" ? { ...can, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false } : can;
 }
 
 /** Students see a course only once it is published (or archived, read only) and only when on its roster. */
@@ -154,13 +175,29 @@ export function requireView(courseId: string, user = requireUser()) {
  * action maps to (ADR-0094, spec 5). `null` is for what a unit never allows: deleting a course and handing it to another owner.
  */
 export function requireStaff(courseId: string, ability: UnitAbility | null, user = requireUser()) {
+  return requireStaffAny(courseId, ability ? [ability] : [], user);
+}
+
+export function requireStaffAny(courseId: string, abilities: UnitAbility[], user = requireUser()) {
   const course = courseById(courseId);
   if (!canView(user, course)) throw notFound();
-  if (!onStaff(user, course) && !(ability && unitGrantOf(user, course.id).has(ability))) throw forbidden();
+  const grant = unitGrantOf(user, course.id);
+  if (!onStaff(user, course) && !abilities.some((ability) => grant.has(ability))) throw forbidden();
   return { course, user };
 }
 
-export const activeStudents = (courseId: string) => getDb().members.filter((m) => m.course_id === courseId && m.role === "student" && !m.left_on);
+export function requireNotArchived(course: DbCourse) {
+  if (course.status === "archived") throw problem(409, "Conflict", "the course is archived");
+}
+
+export const activeStudents = (courseId: string, db = getDb()) =>
+  db.members.filter((m) => m.course_id === courseId && m.role === "student" && !m.left_on);
+
+export function activeStudentUsers(courseId: string, db = getDb()): DbUser[] {
+  return activeStudents(courseId, db)
+    .map((m) => db.users.find((u) => u.id === m.user_id))
+    .filter((u): u is DbUser => !!u && u.status === "active");
+}
 
 export function ownerOf(course: DbCourse): DbUser {
   return userById(course.owner_id);
@@ -189,15 +226,27 @@ export function itemById(id: string): DbItem {
   return i;
 }
 
-/** The rule of ADR-0010: course, module and item published and publish_at reached. */
-export function itemVisibleToStudent(item: DbItem, course: DbCourse): boolean {
-  const m = moduleOf(item);
+/** The rule of ADR-0010: course, module, parent module, and item published and publish_at reached. */
+export function itemVisibleToStudent(item: DbItem, course: DbCourse, db = getDb()): boolean {
+  const m = db.modules.find((x) => x.id === item.module_id);
+  if (!m) return false;
+  const parent = m.parent_id ? db.modules.find((x) => x.id === m.parent_id) : undefined;
   const reached = (d: string | null | undefined) => !d || new Date(d) <= MOCK_NOW;
-  return course.status !== "draft" && m.status === "published" && reached(m.publish_at) && item.status === "published" && reached(item.publish_at);
+  return (
+    course.status !== "draft" &&
+    m.status === "published" &&
+    reached(m.publish_at) &&
+    (!parent || (parent.status === "published" && reached(parent.publish_at))) &&
+    item.status === "published" &&
+    reached(item.publish_at)
+  );
 }
 
-export const summary = (i: DbItem): ItemSummary => ({
+export const summary = (i: DbItem, access?: { access_rule?: AccessRule | null; standing?: Standing | null }): ItemSummary => ({
   id: i.id, kind: i.kind, type: i.type, title: i.title, status: i.status, publish_at: i.publish_at, position: i.position,
+  completion_policy: i.completion_policy,
+  ...(access?.access_rule !== undefined ? { access_rule: access.access_rule } : {}),
+  ...(access?.standing !== undefined ? { standing: access.standing } : {}),
   ...(i.assignment ? { assignment: stripConfig(i.assignment) } : {}),
 });
 
@@ -206,18 +255,26 @@ function stripConfig(a: NonNullable<DbItem["assignment"]>) {
   return rest;
 }
 
-export function contentTree(course: DbCourse, staff: boolean): ContentTree {
+export function contentTree(course: DbCourse, staff: boolean, userId?: string): ContentTree {
   const db = getDb();
-  const visible = (i: DbItem) => staff || itemVisibleToStudent(i, course);
+  const visible = (i: DbItem) => staff || itemVisibleToStudent(i, course, db);
   const modOk = (m: Module) => staff || (m.status === "published" && (!m.publish_at || new Date(m.publish_at) <= MOCK_NOW));
+  const standings = !staff && userId ? computeCourseStandings(course, userId, db) : null;
+  const modAccess = (m: Module) => (staff ? { access_rule: m.access_rule ?? null } : { access_rule: null, standing: standings?.module(m.id) ?? null });
+  const itemAccess = (i: DbItem) => (staff ? { access_rule: i.access_rule ?? null } : { access_rule: null, standing: standings?.item(i.id) ?? null });
   const tops = db.modules.filter((m) => m.course_id === course.id && !m.parent_id).sort((a, b) => a.position - b.position);
   const modules: ContentModule[] = tops.filter(modOk).map((m) => ({
     ...m,
+    ...modAccess(m),
     submodules: db.modules
       .filter((s) => s.parent_id === m.id && modOk(s))
       .sort((a, b) => a.position - b.position)
-      .map((s) => ({ ...s, items: db.items.filter((i) => i.module_id === s.id && visible(i)).sort((a, b) => a.position - b.position).map(summary) })),
-    items: db.items.filter((i) => i.module_id === m.id && visible(i)).sort((a, b) => a.position - b.position).map(summary),
+      .map((s) => ({
+        ...s,
+        ...modAccess(s),
+        items: db.items.filter((i) => i.module_id === s.id && visible(i)).sort((a, b) => a.position - b.position).map((i) => summary(i, itemAccess(i))),
+      })),
+    items: db.items.filter((i) => i.module_id === m.id && visible(i)).sort((a, b) => a.position - b.position).map((i) => summary(i, itemAccess(i))),
   }));
   return { modules };
 }
@@ -419,4 +476,491 @@ export function checkFileContent(item: DbItem, userId: string, content: unknown,
   const comment = c.comment as { blocks?: { type?: string; content?: { text?: string }[] }[] } | undefined;
   const blank = !comment || (comment.blocks ?? []).every((b) => b.type === "paragraph" && (b.content ?? []).every((r) => !(r.text ?? "").trim()));
   return { files: files as string[], ...(blank ? {} : { comment }) };
+}
+
+// ---- gradebook settings, completion policies, access rules, and course progress (ADR-0089, ADR-0092, ADR-0099) ----
+
+type Capabilities = { submissions: boolean; graded: boolean };
+const BUILTIN_CAPABILITIES: Record<string, Capabilities> = {
+  lecture: { submissions: false, graded: false },
+  shared_file: { submissions: false, graded: false },
+  no_submission: { submissions: false, graded: true },
+  text: { submissions: true, graded: true },
+  file: { submissions: true, graded: true },
+  form: { submissions: true, graded: true },
+  quiz: { submissions: true, graded: true },
+};
+
+export function defaultCompletionPolicy(itemType: string): CompletionPolicyDto {
+  if (itemType === "lecture" || itemType === "shared_file") return { kind: "marked" };
+  if (itemType === "no_submission") return { kind: "graded" };
+  return { kind: "submitted" };
+}
+
+export function resolveCompletionPolicy(
+  itemType: string,
+  effectiveMaxPoints: string | null,
+  input: CompletionPolicyDto,
+): CompletionPolicyDto {
+  const cap = BUILTIN_CAPABILITIES[itemType];
+  if (!cap) throw bad("completion_policy", "unknown activity type");
+  const validKind = (["none", "marked", "submitted", "graded", "score_at_least"] as const).includes(input.kind);
+  if (!validKind) throw bad("completion_policy", "invalid completion policy");
+  const allowed =
+    input.kind === "none" ||
+    input.kind === "marked" ||
+    (input.kind === "submitted" && cap.submissions) ||
+    ((input.kind === "graded" || input.kind === "score_at_least") && cap.graded);
+  if (!allowed) throw bad("completion_policy", "this activity type does not support this completion policy");
+
+  if (input.kind !== "score_at_least") {
+    if (input.points != null) throw bad("completion_policy.points", "points are only used with score_at_least");
+    return { kind: input.kind };
+  }
+  if (effectiveMaxPoints == null) throw bad("completion_policy", "this activity type does not support this completion policy");
+  const raw = typeof input.points === "string" ? input.points.trim() : "";
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+    throw bad("completion_policy.points", "must be above 0 and at most what the assignment is worth, with at most two decimals");
+  }
+  const cents = toCents(raw);
+  if (Number.isNaN(cents) || cents <= 0 || cents > toCents(effectiveMaxPoints)) {
+    throw bad("completion_policy.points", "must be above 0 and at most what the assignment is worth");
+  }
+  return { kind: "score_at_least", points: fromCents(cents) };
+}
+
+export function courseModeOf(courseId: string, db = getDb()): CompletionMode {
+  return db.completionModes[courseId] ?? "all_tracked";
+}
+
+export function gradebookSettingsOf(courseId: string, db = getDb()) {
+  return { ...(db.gradebookSettings[courseId] ?? { target: "100.00", pass_mark: null }), layout: "course" as const };
+}
+
+function topModuleOf(item: DbItem, db = getDb()): string {
+  const m = db.modules.find((x) => x.id === item.module_id);
+  if (!m) throw notFound();
+  return m.parent_id ?? m.id;
+}
+
+export function courseOutcome(courseId: string, items: DbItem[], score: (id: string) => string | null, db = getDb()) {
+  const { target, pass_mark } = gradebookSettingsOf(courseId, db);
+  const sums = new Map<string, number>();
+  for (const i of items) {
+    const key = topModuleOf(i, db);
+    sums.set(key, (sums.get(key) ?? 0) + (toCents(score(i.id) ?? "0") || 0));
+  }
+  const earned = [...sums.values()].reduce((a, b) => a + b, 0);
+  const total = Math.min(earned, toCents(target));
+  return {
+    total: fromCents(total),
+    earned: fromCents(earned),
+    passed: pass_mark === null ? null : total >= toCents(pass_mark),
+    groups: [...sums].map(([key, c]) => ({ key, total: fromCents(c), capped: false, dropped: [] as string[] })),
+  };
+}
+
+export function gradebookLayout(course: DbCourse, items: DbItem[], db = getDb()) {
+  const settings = gradebookSettingsOf(course.id, db);
+  const mods = new Map(db.modules.map((m) => [m.id, m]));
+  const keys = [...new Set(items.map((i) => topModuleOf(i, db)))];
+  const groups = keys.map((k) => ({ key: k, title: mods.get(k)?.title ?? "", cap: null, best_k: null, counts: true, bonus: false }));
+  const possible = fromCents(items.filter((i) => !i.assignment!.is_bonus).reduce((a, i) => a + toCents(i.assignment!.max_points), 0));
+  const setup = { unsorted: 0, empty_groups: [] as string[], possible, target: settings.target, reaches_target: toCents(possible) >= toCents(settings.target) };
+  return { settings, groups, possible, setup };
+}
+
+export function publishedScoreOf(itemId: string, studentId: string, db = getDb()): string | null {
+  const g = db.grades.find((x) => x.assignment_id === itemId && x.student_id === studentId);
+  return g && g.published_at !== null && g.published_score !== null ? g.published_score : null;
+}
+
+export function publishedCourseTotal(course: DbCourse, studentId: string, db = getDb()): string {
+  const graded = db.items.filter(
+    (i) => i.course_id === course.id && i.assignment && toCents(i.assignment.max_points) > 0 && itemVisibleToStudent(i, course, db),
+  );
+  return courseOutcome(course.id, graded, (id) => publishedScoreOf(id, studentId, db), db).total;
+}
+
+export function isItemPolicyMet(item: DbItem, studentId: string, db = getDb()): boolean {
+  const sub = db.submissions.find((s) => s.assignment_id === item.id && s.student_id === studentId);
+  const submitted = (sub?.attempts.length ?? 0) > 0;
+  const pubScore = publishedScoreOf(item.id, studentId, db);
+  const graded = pubScore !== null;
+  const marked = !!db.itemMarks[item.id]?.[studentId];
+
+  switch (item.completion_policy.kind) {
+    case "none":
+      return false;
+    case "marked":
+      return marked;
+    case "submitted":
+      return submitted || graded;
+    case "graded":
+      return graded;
+    case "score_at_least":
+      return pubScore !== null && toCents(pubScore) >= toCents(item.completion_policy.points ?? "0");
+  }
+}
+
+function itemCompletionTimestamp(item: DbItem, studentId: string, db: Db): string {
+  const mark = db.itemMarks[item.id]?.[studentId];
+  const pubAt = db.grades.find((x) => x.assignment_id === item.id && x.student_id === studentId)?.published_at;
+  const subAt = db.submissions.find((s) => s.assignment_id === item.id && s.student_id === studentId)?.attempts[0]?.submitted_at;
+  if (item.completion_policy.kind === "marked") return mark ?? NOW_ISO;
+  if (item.completion_policy.kind === "graded" || item.completion_policy.kind === "score_at_least") return pubAt ?? NOW_ISO;
+  return subAt ?? pubAt ?? NOW_ISO;
+}
+
+export function visibleTrackedItems(course: DbCourse, db = getDb()): DbItem[] {
+  const modById = new Map(db.modules.filter((m) => m.course_id === course.id).map((m) => [m.id, m]));
+  return db.items
+    .filter((i) => i.course_id === course.id && i.completion_policy.kind !== "none" && itemVisibleToStudent(i, course, db))
+    .sort((a, b) => {
+      const ma = modById.get(a.module_id)!;
+      const mb = modById.get(b.module_id)!;
+      const pa = ma.parent_id ? modById.get(ma.parent_id) : undefined;
+      const pb = mb.parent_id ? modById.get(mb.parent_id) : undefined;
+      return (
+        (pa?.position ?? ma.position) - (pb?.position ?? mb.position) ||
+        Number(ma.parent_id !== null) - Number(mb.parent_id !== null) ||
+        ma.position - mb.position ||
+        a.position - b.position ||
+        a.id.localeCompare(b.id)
+      );
+    });
+}
+
+export function isCourseComplete(
+  mode: CompletionMode,
+  trackedCount: number,
+  completedCount: number,
+  passMark: string | null,
+  currentTotal: string | null,
+): boolean {
+  if (mode === "off") return false;
+  const allTrackedDone = trackedCount > 0 && completedCount >= trackedCount;
+  if (mode === "all_tracked") return allTrackedDone;
+  return allTrackedDone && passMark !== null && currentTotal !== null && toCents(currentTotal) >= toCents(passMark);
+}
+
+export function matchesProgressStatus(status: ProgressFilterStatus, courseCompleted: boolean, completedCount: number): boolean {
+  switch (status) {
+    case "all":
+      return true;
+    case "completed":
+      return courseCompleted;
+    case "in_progress":
+      return !courseCompleted && completedCount > 0;
+    case "not_started":
+      return !courseCompleted && completedCount === 0;
+  }
+}
+
+export function evaluateItemCompletion(
+  item: DbItem,
+  studentId: string,
+  nowIso = MOCK_NOW.toISOString(),
+  allowAnnounce = true,
+  db = getDb(),
+) {
+  const course = db.courses.find((c) => c.id === item.course_id);
+  if (!course) return;
+  const nowMet = isItemPolicyMet(item, studentId, db);
+  const byItem = (db.itemCompletions[item.id] ??= {});
+  const existing = byItem[studentId];
+
+  if (nowMet) {
+    const active = activeStudentUsers(course.id, db).some((u) => u.id === studentId);
+    const visible = course.kind === "regular" && course.status === "published" && itemVisibleToStudent(item, course, db);
+    const shouldAnnounce = allowAnnounce && active && visible && !existing?.completed_announced_at;
+    byItem[studentId] = {
+      completed_at: existing?.completed_at ?? nowIso,
+      completed_announced_at: existing?.completed_announced_at ?? (shouldAnnounce ? nowIso : null),
+    };
+    return;
+  }
+
+  if (existing?.completed_announced_at) {
+    byItem[studentId] = { completed_at: null, completed_announced_at: existing.completed_announced_at };
+  } else {
+    delete byItem[studentId];
+  }
+}
+
+export function evaluateCourseCompletionForStudent(
+  course: DbCourse,
+  studentId: string,
+  nowIso = MOCK_NOW.toISOString(),
+  allowAnnounce = true,
+  db = getDb(),
+  allowArchivedBackfill = false,
+) {
+  const live = course.kind === "regular" && (course.status === "published" || (allowArchivedBackfill && course.status === "archived"));
+  if (!live) return;
+
+  const byCourse = (db.courseCompletions[course.id] ??= {});
+  const existing = byCourse[studentId];
+  const isActive = activeStudentUsers(course.id, db).some((u) => u.id === studentId);
+  const mode = courseModeOf(course.id, db);
+  if (!isActive || mode === "off") {
+    if (existing?.completed_announced_at) {
+      byCourse[studentId] = { completed_at: null, completed_announced_at: existing.completed_announced_at };
+    } else {
+      delete byCourse[studentId];
+    }
+    return;
+  }
+
+  const tracked = visibleTrackedItems(course, db);
+  const completedCount = tracked.filter((i) => db.itemCompletions[i.id]?.[studentId]?.completed_at != null).length;
+  const passMark = mode === "all_tracked_and_pass_mark" && db.institution.grading_scale === "hundred" ? gradebookSettingsOf(course.id, db).pass_mark : null;
+  const currentTotal = passMark !== null ? publishedCourseTotal(course, studentId, db) : null;
+  const nowMet = isCourseComplete(mode, tracked.length, completedCount, passMark, currentTotal);
+
+  if (nowMet) {
+    const canAnnounce = allowAnnounce && course.status === "published";
+    const announceAt = existing?.completed_announced_at ?? (canAnnounce ? nowIso : null);
+    byCourse[studentId] = { completed_at: existing?.completed_at ?? nowIso, completed_announced_at: announceAt };
+    return;
+  }
+
+  if (existing?.completed_announced_at) {
+    byCourse[studentId] = { completed_at: null, completed_announced_at: existing.completed_announced_at };
+  } else {
+    delete byCourse[studentId];
+  }
+}
+
+export function recheckCourseProgress(courseId: string, nowIso = MOCK_NOW.toISOString(), db = getDb()) {
+  const course = db.courses.find((c) => c.id === courseId);
+  if (!course || course.kind !== "regular" || course.status !== "published") return;
+  const courseItems = db.items.filter((i) => i.course_id === courseId);
+  const studentIds = new Set<string>(activeStudentUsers(courseId, db).map((u) => u.id));
+  for (const item of courseItems) {
+    for (const sid of Object.keys(db.itemCompletions[item.id] ?? {})) studentIds.add(sid);
+    for (const sid of Object.keys(db.itemMarks[item.id] ?? {})) studentIds.add(sid);
+  }
+  for (const sid of Object.keys(db.courseCompletions[courseId] ?? {})) studentIds.add(sid);
+
+  for (const item of courseItems) {
+    for (const sid of studentIds) evaluateItemCompletion(item, sid, nowIso, true, db);
+  }
+  for (const sid of studentIds) evaluateCourseCompletionForStudent(course, sid, nowIso, true, db);
+}
+
+export function backfillSeedProgress(db: Db) {
+  for (const course of db.courses) {
+    if (course.kind !== "regular" || course.status === "draft") continue;
+    const courseItems = db.items.filter((i) => i.course_id === course.id);
+    const students = activeStudentUsers(course.id, db);
+    for (const item of courseItems) {
+      for (const student of students) {
+        if (!isItemPolicyMet(item, student.id, db)) continue;
+        const ts = itemCompletionTimestamp(item, student.id, db);
+        const visible = itemVisibleToStudent(item, course, db);
+        (db.itemCompletions[item.id] ??= {})[student.id] = {
+          completed_at: ts,
+          completed_announced_at: visible ? ts : null,
+        };
+      }
+    }
+    for (const student of students) {
+      evaluateCourseCompletionForStudent(course, student.id, NOW_ISO, false, db, true);
+      const rec = db.courseCompletions[course.id]?.[student.id];
+      if (rec?.completed_at && !rec.completed_announced_at) {
+        rec.completed_announced_at = rec.completed_at;
+      }
+    }
+  }
+}
+
+// ---- access rules & standing (ADR-0092, ADR-0099) ----
+
+type RuleOwner = { kind: "item" | "module"; id: string };
+const nodeKey = (kind: "item" | "module", id: string) => `${kind}:${id}`;
+
+export function hasCompletedRuleForItem(courseId: string, itemId: string, db = getDb()): boolean {
+  const matches = (rule: AccessRule | null | undefined) =>
+    !!rule?.all.some((c) => c.kind === "completed" && c.item_id === itemId);
+  return (
+    db.items.some((i) => i.course_id === courseId && matches(i.access_rule)) ||
+    db.modules.some((m) => m.course_id === courseId && matches(m.access_rule))
+  );
+}
+
+export function removeRuleReferences(courseId: string, deletedItemIds: Set<string>, deletedModuleIds: Set<string>, db = getDb()) {
+  const clean = (rule: AccessRule | null | undefined): AccessRule | null | undefined => {
+    if (!rule) return rule;
+    const all = rule.all.filter((c) => !(c.item_id && deletedItemIds.has(c.item_id)) && !(c.module_id && deletedModuleIds.has(c.module_id)));
+    return all.length > 0 ? { all } : null;
+  };
+  for (const m of db.modules.filter((x) => x.course_id === courseId)) m.access_rule = clean(m.access_rule);
+  for (const i of db.items.filter((x) => x.course_id === courseId)) i.access_rule = clean(i.access_rule);
+}
+
+export function validateAccessRule(courseId: string, owner: RuleOwner, rawRule: unknown, db = getDb()): AccessRule | null {
+  if (rawRule === null) return null;
+  if (typeof rawRule !== "object" || Array.isArray(rawRule) || !Array.isArray((rawRule as { all?: unknown }).all)) {
+    throw bad("access_rule", "must contain an `all` list");
+  }
+  const rawList = (rawRule as { all: unknown[] }).all;
+  if (rawList.length > 10) throw bad("access_rule.all", "has at most 10 conditions");
+
+  const ownerKey = nodeKey(owner.kind, owner.id);
+  const conditions: RuleCondition[] = rawList.map((entry, idx) => {
+    const field = (name: string) => `access_rule.all[${idx}].${name}`;
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw bad(field("item_id"), "invalid condition");
+    const c = entry as Record<string, unknown>;
+    const itemId = typeof c.item_id === "string" && c.item_id ? c.item_id : null;
+    const moduleId = typeof c.module_id === "string" && c.module_id ? c.module_id : null;
+    const points = typeof c.points === "string" ? c.points.trim() : null;
+
+    if (c.kind === "completed") {
+      if (c.points != null) throw bad(field("points"), "a completed condition has no points");
+      if ((itemId && moduleId) || (!itemId && !moduleId)) throw bad(field("item_id"), "name either an item or a module");
+      if (itemId) {
+        if (nodeKey("item", itemId) === ownerKey) throw bad(field("item_id"), "cannot wait for itself");
+        const target = db.items.find((i) => i.id === itemId && i.course_id === courseId);
+        if (!target) throw bad(field("item_id"), "is not in this course");
+        if (target.completion_policy.kind === "none") {
+          throw bad(field("item_id"), "cannot require completion of an item whose completion policy is none");
+        }
+        return { kind: "completed", item_id: itemId };
+      }
+      if (nodeKey("module", moduleId!) === ownerKey) throw bad(field("module_id"), "cannot wait for itself");
+      const mod = db.modules.find((m) => m.id === moduleId && m.course_id === courseId);
+      if (!mod) throw bad(field("module_id"), "is not in this course");
+      return { kind: "completed", module_id: moduleId! };
+    }
+
+    if (c.kind === "score_at_least") {
+      if (!itemId || !points) throw bad(field("item_id"), "a score condition names an assignment and the points");
+      if (nodeKey("item", itemId) === ownerKey) throw bad(field("item_id"), "cannot wait for itself");
+      const target = db.items.find((i) => i.id === itemId && i.course_id === courseId);
+      if (!target) throw bad(field("item_id"), "is not in this course");
+      if (!target.assignment) throw bad(field("item_id"), "is not an assignment");
+      if (!/^\d+(\.\d{1,2})?$/.test(points) || toCents(points) <= 0 || toCents(points) > toCents(target.assignment.max_points)) {
+        throw bad(field("points"), "must be above 0 and at most what the assignment is worth");
+      }
+      return { kind: "score_at_least", item_id: itemId, points: fromCents(toCents(points)) };
+    }
+
+    throw bad(field("kind"), "unknown condition kind");
+  });
+
+  // Check for dependency cycles across all nodes of the course.
+  const courseMods = db.modules.filter((m) => m.course_id === courseId);
+  const courseItems = db.items.filter((i) => i.course_id === courseId);
+  const modParent = new Map(courseMods.map((m) => [m.id, m.parent_id ?? null]));
+  const itemMod = new Map(courseItems.map((i) => [i.id, i.module_id]));
+  const rules = new Map<string, RuleCondition[]>();
+  for (const m of courseMods) if (m.access_rule?.all.length) rules.set(nodeKey("module", m.id), m.access_rule.all);
+  for (const i of courseItems) if (i.access_rule?.all.length) rules.set(nodeKey("item", i.id), i.access_rule.all);
+  if (conditions.length > 0) rules.set(ownerKey, conditions);
+  else rules.delete(ownerKey);
+
+  const chain = (k: string): string[] => {
+    const out = [k];
+    const [kind, id] = k.split(":") as ["item" | "module", string];
+    const mId = kind === "item" ? itemMod.get(id) : id;
+    if (kind === "item" && mId) out.push(nodeKey("module", mId));
+    const pId = mId ? modParent.get(mId) : null;
+    if (pId) out.push(nodeKey("module", pId));
+    return out;
+  };
+  const waitsFor = (k: string): string[] => {
+    const targets = chain(k).flatMap((o) =>
+      (rules.get(o) ?? []).map((c) => (c.module_id ? nodeKey("module", c.module_id) : nodeKey("item", c.item_id!))),
+    );
+    if (k.startsWith("module:")) {
+      const mId = k.slice("module:".length);
+      for (const it of courseItems) {
+        const home = it.module_id;
+        if (home === mId || modParent.get(home) === mId) targets.push(nodeKey("item", it.id));
+      }
+    }
+    return targets;
+  };
+
+  const marks = new Map<string, "on" | "clear">();
+  const hasCycle = (k: string): boolean => {
+    const m = marks.get(k);
+    if (m === "on") return true;
+    if (m === "clear") return false;
+    marks.set(k, "on");
+    if (waitsFor(k).some(hasCycle)) return true;
+    marks.set(k, "clear");
+    return false;
+  };
+  const allKeys = [...courseItems.map((i) => nodeKey("item", i.id)), ...courseMods.map((m) => nodeKey("module", m.id))];
+  if (allKeys.some(hasCycle)) {
+    throw bad("access_rule", "would lock part of the course until something that waits for it is done");
+  }
+
+  return conditions.length > 0 ? { all: conditions } : null;
+}
+
+export function computeCourseStandings(course: DbCourse, studentId: string, db = getDb()) {
+  const reached = (d: string | null | undefined) => !d || new Date(d) <= MOCK_NOW;
+  const visibleMods = db.modules.filter((m) => m.course_id === course.id && m.status === "published" && reached(m.publish_at));
+  const visModIds = new Set(visibleMods.map((m) => m.id));
+  const visMods = visibleMods.filter((m) => !m.parent_id || visModIds.has(m.parent_id));
+  const modMap = new Map(visMods.map((m) => [m.id, m]));
+  const visItems = db.items.filter((i) => i.course_id === course.id && itemVisibleToStudent(i, course, db));
+  const itemMap = new Map(visItems.map((i) => [i.id, i]));
+  const trackedSet = new Set(visItems.filter((i) => i.completion_policy.kind !== "none").map((i) => i.id));
+  const doneSet = new Set(visItems.filter((i) => trackedSet.has(i.id) && isItemPolicyMet(i, studentId, db)).map((i) => i.id));
+
+  const isNodeDone = (kind: "item" | "module", id: string): boolean => {
+    if (kind === "item") return trackedSet.has(id) && doneSet.has(id);
+    const itemsUnder = visItems.filter((i) => {
+      if (!trackedSet.has(i.id)) return false;
+      const m = modMap.get(i.module_id);
+      return !!m && (m.id === id || m.parent_id === id);
+    });
+    return itemsUnder.length > 0 && itemsUnder.every((i) => doneSet.has(i.id));
+  };
+
+  const isMet = (c: RuleCondition): boolean => {
+    if (c.kind === "completed") {
+      return c.module_id ? isNodeDone("module", c.module_id) : isNodeDone("item", c.item_id!);
+    }
+    const pubScore = c.item_id && itemMap.has(c.item_id) ? publishedScoreOf(c.item_id, studentId, db) : null;
+    return pubScore !== null && toCents(pubScore) >= toCents(c.points ?? "0");
+  };
+
+  const titleOf = (c: RuleCondition): string | null =>
+    c.module_id ? (modMap.get(c.module_id)?.title ?? null) : (itemMap.get(c.item_id!)?.title ?? null);
+
+  const unmet = (rules: (AccessRule | null | undefined)[]): UnmetCondition[] => {
+    const out: UnmetCondition[] = [];
+    const seen = new Set<string>();
+    for (const rule of rules) {
+      for (const c of rule?.all ?? []) {
+        if (!isMet(c)) {
+          const key = `${c.kind}:${c.item_id ?? ""}:${c.module_id ?? ""}:${c.points ?? ""}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push({ condition: c, title: titleOf(c) });
+          }
+        }
+      }
+    }
+    return out;
+  };
+
+  return {
+    module(moduleId: string): Standing {
+      const m = modMap.get(moduleId);
+      const parent = m?.parent_id ? modMap.get(m.parent_id) : undefined;
+      return { done: isNodeDone("module", moduleId), locked: unmet([m?.access_rule, parent?.access_rule]) };
+    },
+    item(itemId: string): Standing {
+      const it = itemMap.get(itemId);
+      const m = it ? modMap.get(it.module_id) : undefined;
+      const parent = m?.parent_id ? modMap.get(m.parent_id) : undefined;
+      return { done: isNodeDone("item", itemId), locked: unmet([it?.access_rule, m?.access_rule, parent?.access_rule]) };
+    },
+  };
 }

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT user_id AS \"user_id!\"\n           FROM teaching.effective_members\n           WHERE course_id = $1\n             AND role = 'student'\n             AND ($2::uuid IS NULL OR user_id > $2)\n           ORDER BY user_id\n           LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "teaching.effective_members",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "22de535490d0f19f11d348d5268bba0b6332053742527ba1b667ecde4aa7ed26"
+}

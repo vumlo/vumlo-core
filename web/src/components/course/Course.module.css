@@ -12,11 +12,11 @@
 .rowMeta { display: block; font-size: 13px; color: var(--muted); }
 .due { flex: none; min-width: 128px; text-align: right; }
 .dueMain { display: block; font-size: 14px; }
-.pillCol { flex: none; min-width: 116px; display: flex; justify-content: center; }
+.pillCol { flex: none; min-width: 116px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .swatch { width: 8px; height: 8px; border-radius: var(--radius-pill); }
 .facts { display: flex; flex-direction: column; gap: 8px; margin: 16px 0 0; padding: 16px 0 0; border-top: 1px solid var(--border); font-size: 14px; color: var(--muted); }
 .sub { margin: 0 4px 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
 @media (max-width: 720px) { .due { display: none; }
-  .pillCol { min-width: 0; }
+  .pillCol { min-width: 0; align-items: flex-end; }
   .aside { max-width: none; flex-basis: 100%; }
 }
