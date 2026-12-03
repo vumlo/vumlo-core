@@ -24,7 +24,9 @@ pub async fn rebuild_facts(
     course_id: Option<Uuid>,
 ) -> Result<(), LearningError> {
     let scope = course_id.map_or(FactScope::All, FactScope::Course);
-    sync(conn, scope).await
+    sync(conn, scope.clone()).await?;
+    content::rebuild_item_completions(conn, &scope).await?;
+    Ok(())
 }
 
 /// The synchronous subscribers of the facts: a submitted attempt and a change of what a student
@@ -72,5 +74,9 @@ async fn sync_pair(
         },
     )
     .await
-    .map_err(SubscriberError::api)
+    .map_err(SubscriberError::api)?;
+    content::evaluate_item_completion(conn, item_id, student_id)
+        .await
+        .map_err(SubscriberError::api)?;
+    Ok(())
 }

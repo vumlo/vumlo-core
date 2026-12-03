@@ -153,6 +153,7 @@ const DECLARED_VIEWS: &[&str] = &[
     "content.item_list",
     "content.assignment_list",
     "content.item_file_list",
+    "content.fact_list",
     "assessment.submission_index",
     "assessment.submitted_attempts",
     "assessment.submission_file_list",

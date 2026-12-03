@@ -3,11 +3,11 @@
 
 use access::ActorSource;
 use api_types::{
-    ContentModule, ContentStatus, ContentSubModule, ContentTree, CourseRef, CreateItemRequest,
-    CreateModuleRequest, EditorProfiles, FieldError, HitKind, HitStatus, Item, ItemRevision,
-    ItemSummary, Module, NewAssignment, ProblemDetails, PublishModuleRequest, ReorderItemsRequest,
-    ReorderModulesRequest, SearchHit as ApiHit, SearchQuery, SearchResults, UpdateItemRequest,
-    UpdateModuleRequest,
+    CompletionPolicyDto, CompletionPolicyKind, ContentModule, ContentStatus, ContentSubModule,
+    ContentTree, CourseRef, CreateItemRequest, CreateModuleRequest, EditorProfiles, FieldError,
+    HitKind, HitStatus, Item, ItemRevision, ItemSummary, Module, NewAssignment, ProblemDetails,
+    PublishModuleRequest, ReorderItemsRequest, ReorderModulesRequest, SearchHit as ApiHit,
+    SearchQuery, SearchResults, UpdateItemRequest, UpdateModuleRequest,
 };
 use axum::Json;
 use axum::extract::FromRef;
@@ -17,7 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use activity::MaxPoints;
+use activity::{CompletionPolicy, MaxPoints};
 
 use super::model::{
     self, ConditionInput, ConditionKind, ContentTitle, ItemKind, ItemPatch, ItemStatus, ModelError,
@@ -106,12 +106,18 @@ impl From<ContentError> for ApiError {
                 Self::Conflict("work was submitted: the questions or fields can no longer change")
             }
             ContentError::Rule { ref field, message } => Self::invalid_field(field, message),
+            ContentError::CompletionPolicy { field, message } => {
+                Self::invalid_field(field, message)
+            }
+            ContentError::RuleDependsOnCompletion => Self::Conflict(
+                "an access rule depends on this item's completion; remove the rule before setting completion policy to none",
+            ),
             ContentError::Locked => {
                 Self::Conflict("the item is locked until its conditions are met")
             }
-            ContentError::CompletesItself => Self::Conflict(
-                "an assignment is done when it is submitted or graded, not when it is marked",
-            ),
+            ContentError::CompletesItself => {
+                Self::Conflict("this item is not completed by marking done")
+            }
             ContentError::Teaching(e) => e.into(),
             ContentError::Events(e) => e.into(),
             ContentError::Db(e) => Self::from_db("content", &e),
@@ -255,6 +261,44 @@ fn api_assignment_summary(assignment: model::AssignmentSummary) -> api_types::As
     }
 }
 
+fn api_completion_policy(policy: CompletionPolicy) -> CompletionPolicyDto {
+    match policy {
+        CompletionPolicy::None => CompletionPolicyDto {
+            kind: CompletionPolicyKind::None,
+            points: None,
+        },
+        CompletionPolicy::Marked => CompletionPolicyDto {
+            kind: CompletionPolicyKind::Marked,
+            points: None,
+        },
+        CompletionPolicy::SubmittedOrGraded => CompletionPolicyDto {
+            kind: CompletionPolicyKind::Submitted,
+            points: None,
+        },
+        CompletionPolicy::Graded => CompletionPolicyDto {
+            kind: CompletionPolicyKind::Graded,
+            points: None,
+        },
+        CompletionPolicy::ScoreAtLeast(points) => CompletionPolicyDto {
+            kind: CompletionPolicyKind::ScoreAtLeast,
+            points: Some(format!("{points:.2}")),
+        },
+    }
+}
+
+fn domain_completion_policy(dto: CompletionPolicyDto) -> model::CompletionPolicyInput {
+    model::CompletionPolicyInput {
+        kind: match dto.kind {
+            CompletionPolicyKind::None => model::CompletionPolicyKind::None,
+            CompletionPolicyKind::Marked => model::CompletionPolicyKind::Marked,
+            CompletionPolicyKind::Submitted => model::CompletionPolicyKind::Submitted,
+            CompletionPolicyKind::Graded => model::CompletionPolicyKind::Graded,
+            CompletionPolicyKind::ScoreAtLeast => model::CompletionPolicyKind::ScoreAtLeast,
+        },
+        points: dto.points,
+    }
+}
+
 /// An item as the API shows it; the flows above `content` that answer with one use it too.
 pub fn api_item(mut item: model::Item) -> Item {
     let (access_rule, standing) = api_access(item.access);
@@ -266,6 +310,7 @@ pub fn api_item(mut item: model::Item) -> Item {
             assignment.config.clear();
         }
     }
+    let completion_policy = api_completion_policy(item.completion_policy);
     Item {
         unavailable,
         id: item.id,
@@ -278,6 +323,7 @@ pub fn api_item(mut item: model::Item) -> Item {
         body: item.body,
         status: api_item_status(item.status),
         publish_at: item.publish_at,
+        completion_policy,
         assignment: item.assignment.map(api_assignment),
         created_at: item.created_at,
         updated_at: item.updated_at,
@@ -288,6 +334,7 @@ pub fn api_item(mut item: model::Item) -> Item {
 
 fn api_summary(item: model::ItemSummary) -> ItemSummary {
     let (access_rule, standing) = api_access(item.access);
+    let completion_policy = api_completion_policy(item.completion_policy);
     ItemSummary {
         unavailable: item.item_type.is_missing(),
         id: item.id,
@@ -297,6 +344,7 @@ fn api_summary(item: model::ItemSummary) -> ItemSummary {
         status: api_item_status(item.status),
         publish_at: item.publish_at,
         position: item.position,
+        completion_policy,
         assignment: item.assignment.map(api_assignment_summary),
         access_rule,
         standing,
@@ -410,13 +458,14 @@ fn domain_assignment(new: NewAssignment) -> Result<model::Assignment, ApiError> 
 
 /// A 422 about the assignment part of a create request names its field under `assignment.`.
 pub fn under_assignment(error: ContentError) -> ApiError {
-    // The document, and the file of a `file` item, are the item's own `body`, not part of the
-    // assignment object.
+    // The document, the file of a `file` item, and `completion_policy` are top-level fields on
+    // `CreateItemRequest`, not part of the `assignment` object.
     if matches!(
         error,
         ContentError::Document(_)
             | ContentError::FileUnusable { .. }
             | ContentError::NotAnImage { .. }
+            | ContentError::CompletionPolicy { .. }
     ) {
         return error.into();
     }
@@ -623,6 +672,7 @@ async fn publish_module(
 /// that has no points.
 pub fn new_item(request: CreateItemRequest) -> Result<NewItemInput, ApiError> {
     let title = title(&request.title)?;
+    let completion_policy = request.completion_policy.map(domain_completion_policy);
     if let Some(new) = request.assignment {
         if request.item_type.is_some() {
             return Err(ApiError::invalid_field(
@@ -631,7 +681,8 @@ pub fn new_item(request: CreateItemRequest) -> Result<NewItemInput, ApiError> {
             ));
         }
         let assignment = domain_assignment(new)?;
-        return Ok(NewItemInput::assignment(title, request.body, assignment));
+        return Ok(NewItemInput::assignment(title, request.body, assignment)
+            .with_completion_policy(completion_policy));
     }
     let id = request
         .item_type
@@ -653,7 +704,8 @@ pub fn new_item(request: CreateItemRequest) -> Result<NewItemInput, ApiError> {
             "a type that has points needs an assignment object",
         ));
     }
-    Ok(NewItemInput::resource(title, item_type, request.body))
+    Ok(NewItemInput::resource(title, item_type, request.body)
+        .with_completion_policy(completion_policy))
 }
 
 /// Sets the order of the items of a module. `ids` must be exactly the current items, each once.
@@ -714,13 +766,14 @@ pub fn item_patch(request: UpdateItemRequest) -> Result<ItemPatch, ApiError> {
             max_attempts: request.max_attempts,
         },
         class_on: request.class_on,
+        completion_policy: request.completion_policy.map(domain_completion_policy),
         access_rule: request.access_rule.map(domain_rule),
     })
 }
 
-/// A student marks a text or file item done (ADR-0092). Marking it again changes nothing. An
-/// assignment is done by being submitted or graded and takes no mark (409), and neither does an
-/// item that a rule still keeps closed (409).
+/// A student marks an item whose `completion_policy` is `marked` done (ADR-0092, ADR-0099).
+/// Marking it again changes nothing. An item with another completion policy takes no mark (409),
+/// and neither does an item that a rule still keeps closed (409).
 #[utoipa::path(
     put,
     path = "/items/{id}/completion",
@@ -735,7 +788,7 @@ pub fn item_patch(request: UpdateItemRequest) -> Result<ItemPatch, ApiError> {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such item, or not visible to the caller",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "An assignment, a locked item, or an archived course",
+        (status = 409, description = "The item's completion policy is not `marked`, the item is locked, or the course is archived",
             body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
@@ -750,7 +803,8 @@ async fn mark_done(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// A student takes their mark off an item (ADR-0092). With no mark it does nothing.
+/// A student takes their mark off an item whose `completion_policy` is `marked` (ADR-0092,
+/// ADR-0099). With no mark it does nothing. An item with another completion policy returns `409`.
 #[utoipa::path(
     delete,
     path = "/items/{id}/completion",
@@ -765,7 +819,7 @@ async fn mark_done(
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such item, or not visible to the caller",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "The course is archived", body = ProblemDetails,
+        (status = 409, description = "The item's completion policy is not `marked`, or the course is archived", body = ProblemDetails,
             content_type = "application/problem+json"),
     )
 )]

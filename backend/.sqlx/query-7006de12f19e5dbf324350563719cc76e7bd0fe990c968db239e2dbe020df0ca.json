@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO content.facts (item_id, student_id, submitted_at, published_score, completed_at, completed_announced_at)\n             VALUES ($1, $2, now(), 8.00, now(), now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7006de12f19e5dbf324350563719cc76e7bd0fe990c968db239e2dbe020df0ca"
+}

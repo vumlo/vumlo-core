@@ -24,7 +24,7 @@ impl ActivityType for NoSubmission {
         ID
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::Graded
     }
 

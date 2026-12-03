@@ -25,7 +25,7 @@ impl ActivityType for Lecture {
         ID
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::Marked
     }
 

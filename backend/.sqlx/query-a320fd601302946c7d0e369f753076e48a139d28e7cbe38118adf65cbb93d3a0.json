@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE content.items\n           SET status = 'published', published_title = title, published_body = body,\n               last_published_at = now(), updated_at = now()\n           WHERE status = 'draft'\n             AND (module_id = $1\n                  OR module_id IN (SELECT id FROM content.modules WHERE parent_id = $1))\n           RETURNING id, module_id, course_id, position, kind AS \"kind: ItemKind\",\n                     type AS \"item_type: activity::Kind\", title,\n                     body AS \"body: Body\", status AS \"status: ItemStatus\", publish_at,\n                     published_title, published_body AS \"published_body?: Body\",\n                     last_published_at, created_at, updated_at",
+  "query": "UPDATE content.items\n           SET status = 'published', published_title = title, published_body = body,\n               last_published_at = now(), updated_at = now()\n           WHERE status = 'draft'\n             AND (module_id = $1\n                  OR module_id IN (SELECT id FROM content.modules WHERE parent_id = $1))\n           RETURNING id, module_id, course_id, position, kind AS \"kind: ItemKind\",\n                     type AS \"item_type: activity::Kind\", title,\n                     body AS \"body: Body\", status AS \"status: ItemStatus\", publish_at,\n                     completion_policy, completion_min_score,\n                     published_title, published_body AS \"published_body?: Body\",\n                     last_published_at, created_at, updated_at",
   "describe": {
     "columns": [
       {
@@ -115,6 +115,28 @@
       },
       {
         "ordinal": 10,
+        "name": "completion_policy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content.items",
+            "name": "completion_policy"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "completion_min_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "content.items",
+            "name": "completion_min_score"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "published_title",
         "type_info": "Text",
         "origin": {
@@ -125,7 +147,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "published_body?: Body",
         "type_info": "Jsonb",
         "origin": {
@@ -136,7 +158,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "last_published_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +169,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 15,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -158,7 +180,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 16,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -185,6 +207,8 @@
       false,
       false,
       true,
+      false,
+      true,
       true,
       true,
       true,
@@ -192,5 +216,5 @@
       false
     ]
   },
-  "hash": "a95437e6517be50b1522ab945ed936c743a5332c3f12fc297890002884e08aa1"
+  "hash": "a320fd601302946c7d0e369f753076e48a139d28e7cbe38118adf65cbb93d3a0"
 }

@@ -18,6 +18,7 @@ fn a_revision_knows_what_changed_since_the_item_was_published() {
         body: Map::new(),
         status: ItemStatus::Draft,
         publish_at: None,
+        completion_policy: CompletionPolicy::Marked,
         assignment: None,
         published: None,
         created_at: Utc::now(),
@@ -317,6 +318,15 @@ fn empty_patches_are_recognised() {
     };
     assert!(!sets_points.is_empty());
     assert!(sets_points.touches_assignment());
+    let sets_policy = ItemPatch {
+        completion_policy: Some(CompletionPolicyInput {
+            kind: CompletionPolicyKind::Marked,
+            points: None,
+        }),
+        ..ItemPatch::default()
+    };
+    assert!(!sets_policy.is_empty());
+    assert!(!sets_policy.touches_assignment());
     let clears = ModulePatch {
         publish_at: Some(None),
         ..ModulePatch::default()

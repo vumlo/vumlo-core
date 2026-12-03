@@ -637,7 +637,7 @@ impl ActivityType for Quiz {
         ID
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::SubmittedOrGraded
     }
 

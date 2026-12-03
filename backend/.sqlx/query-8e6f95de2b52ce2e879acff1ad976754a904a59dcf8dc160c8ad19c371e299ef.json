@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE content.facts f\n         SET marked_at = NULL,\n             completed_at = CASE WHEN i.completion_policy = 'marked' THEN NULL ELSE f.completed_at END\n         FROM content.items i\n         WHERE i.id = f.item_id\n           AND f.item_id = $1\n           AND f.student_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e6f95de2b52ce2e879acff1ad976754a904a59dcf8dc160c8ad19c371e299ef"
+}

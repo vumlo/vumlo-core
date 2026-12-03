@@ -158,6 +158,10 @@ fn a_text_item_serializes_without_an_assignment_key() {
         body: Map::new(),
         status: ContentStatus::Draft,
         publish_at: None,
+        completion_policy: CompletionPolicyDto {
+            kind: CompletionPolicyKind::Marked,
+            points: None,
+        },
         assignment,
         created_at: DateTime::UNIX_EPOCH,
         updated_at: DateTime::UNIX_EPOCH,
@@ -247,6 +251,10 @@ fn a_tree_summary_without_an_assignment_has_no_key() {
         status: ContentStatus::Draft,
         publish_at: None,
         position: 1,
+        completion_policy: CompletionPolicyDto {
+            kind: CompletionPolicyKind::Marked,
+            points: None,
+        },
         assignment: None,
         access_rule: None,
         standing: None,
@@ -256,5 +264,78 @@ fn a_tree_summary_without_an_assignment_has_no_key() {
             .unwrap()
             .get("assignment")
             .is_none()
+    );
+}
+
+#[test]
+fn completion_policy_dto_roundtrips() {
+    let marked: CompletionPolicyDto = serde_json::from_value(json!({ "kind": "marked" })).unwrap();
+    assert_eq!(
+        marked,
+        CompletionPolicyDto {
+            kind: CompletionPolicyKind::Marked,
+            points: None,
+        }
+    );
+    let marked_json = serde_json::to_value(&marked).unwrap();
+    assert_eq!(marked_json, json!({ "kind": "marked" }));
+    assert!(marked_json.get("points").is_none());
+
+    let score: CompletionPolicyDto =
+        serde_json::from_value(json!({ "kind": "score_at_least", "points": "80" })).unwrap();
+    assert_eq!(
+        score,
+        CompletionPolicyDto {
+            kind: CompletionPolicyKind::ScoreAtLeast,
+            points: Some("80".into()),
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&score).unwrap(),
+        json!({ "kind": "score_at_least", "points": "80" })
+    );
+
+    for (wire, kind) in [
+        ("none", CompletionPolicyKind::None),
+        ("marked", CompletionPolicyKind::Marked),
+        ("submitted", CompletionPolicyKind::Submitted),
+        ("graded", CompletionPolicyKind::Graded),
+    ] {
+        let dto: CompletionPolicyDto = serde_json::from_value(json!({ "kind": wire })).unwrap();
+        assert_eq!(dto.kind, kind);
+        assert_eq!(dto.points, None);
+        assert_eq!(serde_json::to_value(&dto).unwrap(), json!({ "kind": wire }));
+    }
+}
+
+#[test]
+fn item_requests_read_optional_completion_policy() {
+    let create_omitted: CreateItemRequest = serde_json::from_value(json!({"title": "t"})).unwrap();
+    assert_eq!(create_omitted.completion_policy, None);
+    let create_set: CreateItemRequest = serde_json::from_value(
+        json!({"title": "t", "completion_policy": {"kind": "score_at_least", "points": "80"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        create_set.completion_policy,
+        Some(CompletionPolicyDto {
+            kind: CompletionPolicyKind::ScoreAtLeast,
+            points: Some("80".into()),
+        })
+    );
+
+    let update_omitted: UpdateItemRequest = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(update_omitted.completion_policy, None);
+    let update_null: UpdateItemRequest =
+        serde_json::from_value(json!({"completion_policy": null})).unwrap();
+    assert_eq!(update_null.completion_policy, None);
+    let update_set: UpdateItemRequest =
+        serde_json::from_value(json!({"completion_policy": {"kind": "none"}})).unwrap();
+    assert_eq!(
+        update_set.completion_policy,
+        Some(CompletionPolicyDto {
+            kind: CompletionPolicyKind::None,
+            points: None,
+        })
     );
 }

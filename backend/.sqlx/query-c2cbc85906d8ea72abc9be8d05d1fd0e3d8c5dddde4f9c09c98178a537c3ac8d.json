@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1\n               FROM content.items i\n               JOIN content.modules m ON m.id = i.module_id\n               LEFT JOIN content.modules p ON p.id = m.parent_id\n               JOIN teaching.course_list c ON c.id = i.course_id\n               WHERE i.id = $1\n                 AND c.kind = 'regular' AND c.status = 'published'\n                 AND i.status = 'published' AND (i.publish_at IS NULL OR i.publish_at <= now())\n                 AND m.status = 'published' AND (m.publish_at IS NULL OR m.publish_at <= now())\n                 AND (p.id IS NULL\n                      OR (p.status = 'published' AND (p.publish_at IS NULL OR p.publish_at <= now())))\n           ) AS \"visible!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "visible!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c2cbc85906d8ea72abc9be8d05d1fd0e3d8c5dddde4f9c09c98178a537c3ac8d"
+}

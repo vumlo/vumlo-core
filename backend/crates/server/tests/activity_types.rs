@@ -23,7 +23,7 @@ impl ActivityType for InPerson {
         IN_PERSON
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::Graded
     }
 

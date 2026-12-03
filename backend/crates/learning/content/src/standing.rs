@@ -52,7 +52,7 @@ fn register(
     structure.add_module(module.id, parent);
     titles.insert(Node::Module(module.id), module.title.clone());
     for item in items {
-        structure.add_item(item.id, module.id);
+        structure.add_item(item.id, module.id, item.completion_policy.is_tracked());
         titles.insert(Node::Item(item.id), item.title.clone());
     }
 }
@@ -186,13 +186,29 @@ async fn check(
             if target == owner {
                 return Err(invalid("item_id", "cannot wait for itself"));
             }
-            if !in_course(conn, course_id, target).await? {
-                let name = if item.is_some() {
-                    "item_id"
-                } else {
-                    "module_id"
-                };
-                return Err(invalid(name, "is not in this course"));
+            match target {
+                Node::Item(id) => {
+                    let Some(row) = repo::find_item(conn, id).await? else {
+                        return Err(invalid("item_id", "is not in this course"));
+                    };
+                    if row.item.course_id != course_id {
+                        return Err(invalid("item_id", "is not in this course"));
+                    }
+                    if !row.item.completion_policy.is_tracked() {
+                        return Err(invalid(
+                            "item_id",
+                            "cannot require completion of an item whose completion policy is none",
+                        ));
+                    }
+                }
+                Node::Module(id) => {
+                    let in_course = repo::find_module(conn, id)
+                        .await?
+                        .is_some_and(|row| row.module.course_id == course_id);
+                    if !in_course {
+                        return Err(invalid("module_id", "is not in this course"));
+                    }
+                }
             }
             Ok(Condition::Completed(target))
         }
@@ -231,20 +247,4 @@ fn parse_points(raw: &str, worth: Decimal) -> Result<Decimal, &'static str> {
         }
         _ => Err("must be above 0 and at most what the assignment is worth"),
     }
-}
-
-/// Whether the item or the module is part of the course.
-async fn in_course(
-    conn: &mut PgConnection,
-    course_id: Uuid,
-    node: Node,
-) -> Result<bool, sqlx::Error> {
-    Ok(match node {
-        Node::Item(id) => repo::find_item(conn, id)
-            .await?
-            .is_some_and(|row| row.item.course_id == course_id),
-        Node::Module(id) => repo::find_module(conn, id)
-            .await?
-            .is_some_and(|row| row.module.course_id == course_id),
-    })
 }

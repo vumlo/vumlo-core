@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT completion_policy, completion_min_score FROM content.items WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "completion_policy",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "content.items",
+            "name": "completion_policy"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "completion_min_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "content.items",
+            "name": "completion_min_score"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "f965fb399fddcc98bfa0649f9b8e1ed3720c5aa86ba3f83300e6da4df0c24186"
+}

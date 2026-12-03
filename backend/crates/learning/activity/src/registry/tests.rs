@@ -21,7 +21,7 @@ impl ActivityType for Dummy {
         self.id
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::Graded
     }
 
@@ -142,7 +142,7 @@ fn a_stored_id_nobody_registered_is_a_stand_in_and_a_registered_one_is_itself() 
         missing.graded().is_none(),
         "an item of it had no points we know of"
     );
-    assert_eq!(missing.completion(), CompletionPolicy::Graded);
+    assert_eq!(missing.default_completion(), CompletionPolicy::Graded);
     assert_eq!(missing, types.stored("gone_module"));
     // A registered id is the registered type, not a stand-in.
     let real = types.stored("zeta");
@@ -271,7 +271,7 @@ fn only_a_graded_type_is_a_graded_kind() {
     let zeta = types.get_graded("zeta").expect("graded");
     assert!(zeta.submissions().is_some());
     assert_eq!(zeta.capabilities(), ZETA.capabilities);
-    assert_eq!(zeta.completion(), CompletionPolicy::Graded);
+    assert_eq!(zeta.default_completion(), CompletionPolicy::Graded);
     assert!(matches!(
         types.get_graded("plain"),
         Err(RegistryError::NotGraded(id)) if id == "plain"

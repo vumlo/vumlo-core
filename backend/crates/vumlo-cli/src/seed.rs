@@ -225,12 +225,13 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
 
     let text = Uuid::now_v7();
     let quiz = Uuid::now_v7();
-    for (id, position, kind, item_type, title, body) in [
+    for (id, position, kind, item_type, completion_policy, title, body) in [
         (
             text,
             1,
             "resource",
             activity::types::lecture::ID,
+            "marked",
             "Welcome",
             doc("Welcome to the demo course. Start with the quiz."),
         ),
@@ -239,6 +240,7 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
             2,
             "assignment",
             activity::types::quiz::ID,
+            "submitted",
             "Warm-up quiz",
             doc("Ten points, two questions."),
         ),
@@ -246,8 +248,8 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
         sqlx::query!(
             "INSERT INTO content.items
                  (id, module_id, course_id, position, kind, type, title, body, status,
-                  published_title, published_body, last_published_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'published', $7, $8, now())",
+                  completion_policy, published_title, published_body, last_published_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'published', $9, $7, $8, now())",
             id,
             module,
             course,
@@ -255,7 +257,8 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
             kind,
             item_type,
             title,
-            body
+            body,
+            completion_policy
         )
         .execute(&mut *tx)
         .await?;

@@ -251,7 +251,7 @@ impl ActivityType for File {
         ID
     }
 
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::SubmittedOrGraded
     }
 

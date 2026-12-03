@@ -80,7 +80,7 @@ impl activity::ActivityType for Note {
         NOTE_TYPE
     }
 
-    fn completion(&self) -> activity::CompletionPolicy {
+    fn default_completion(&self) -> activity::CompletionPolicy {
         activity::CompletionPolicy::Marked
     }
 

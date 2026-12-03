@@ -46,6 +46,8 @@ pub type Rules = HashMap<Node, Vec<Condition>>;
 pub struct Structure {
     /// The module each item is in.
     module_of: HashMap<Uuid, Uuid>,
+    /// Items tracked for completion (`completion_policy != CompletionPolicy::None`).
+    tracked: HashSet<Uuid>,
     /// The top-level module of each sub-module.
     parent_of: HashMap<Uuid, Uuid>,
     modules: HashSet<Uuid>,
@@ -59,15 +61,32 @@ impl Structure {
         }
     }
 
-    pub fn add_item(&mut self, id: Uuid, module: Uuid) {
+    pub fn add_item(&mut self, id: Uuid, module: Uuid, tracked: bool) {
         self.module_of.insert(id, module);
+        if tracked {
+            self.tracked.insert(id);
+        } else {
+            self.tracked.remove(&id);
+        }
     }
 
-    /// The items in the module and in its sub-modules.
+    /// Every item in the module and in its sub-modules.
     pub fn items_under(&self, module: Uuid) -> Vec<Uuid> {
         self.module_of
             .iter()
             .filter(|&(_, &home)| home == module || self.parent_of.get(&home) == Some(&module))
+            .map(|(&item, _)| item)
+            .collect()
+    }
+
+    /// Tracked items (`completion_policy != none`) in the module and in its sub-modules.
+    pub fn tracked_items_under(&self, module: Uuid) -> Vec<Uuid> {
+        self.module_of
+            .iter()
+            .filter(|&(item, &home)| {
+                self.tracked.contains(item)
+                    && (home == module || self.parent_of.get(&home) == Some(&module))
+            })
             .map(|(&item, _)| item)
             .collect()
     }
@@ -110,13 +129,13 @@ pub struct Facts {
     pub scores: HashMap<Uuid, Decimal>,
 }
 
-/// Whether the student has done the item, or every item in the module. A module with no items
-/// that the student can see is not done: nothing was finished.
+/// Whether the student has done the item, or every tracked item in the module. A module with no
+/// tracked items that the student can see is not done: nothing was finished.
 pub fn is_done(node: Node, structure: &Structure, facts: &Facts) -> bool {
     match node {
-        Node::Item(item) => facts.done_items.contains(&item),
+        Node::Item(item) => structure.tracked.contains(&item) && facts.done_items.contains(&item),
         Node::Module(module) => {
-            let items = structure.items_under(module);
+            let items = structure.tracked_items_under(module);
             !items.is_empty() && items.iter().all(|item| facts.done_items.contains(item))
         }
     }

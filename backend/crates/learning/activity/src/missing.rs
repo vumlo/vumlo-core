@@ -47,7 +47,7 @@ impl ActivityType for Missing {
     }
 
     /// Only a grade completes it: a student cannot mark an item they cannot see.
-    fn completion(&self) -> CompletionPolicy {
+    fn default_completion(&self) -> CompletionPolicy {
         CompletionPolicy::Graded
     }
 

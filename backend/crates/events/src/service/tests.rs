@@ -278,6 +278,11 @@ fn every_event_has_a_dotted_kind_and_a_payload_of_ids_only() {
             student_id: id(),
             course_id: id(),
         },
+        Event::ActivityCompleted {
+            course_id: id(),
+            item_id: id(),
+            student_id: id(),
+        },
     ];
     let mut kinds = Vec::new();
     for event in &events {
@@ -297,6 +302,29 @@ fn every_event_has_a_dotted_kind_and_a_payload_of_ids_only() {
     kinds.sort();
     kinds.dedup();
     assert_eq!(kinds.len(), events.len(), "each kind once");
+}
+
+#[test]
+fn activity_completed_event_shape() {
+    let course_id = Uuid::now_v7();
+    let item_id = Uuid::now_v7();
+    let student_id = Uuid::now_v7();
+    let event = Event::ActivityCompleted {
+        course_id,
+        item_id,
+        student_id,
+    };
+
+    assert_eq!(event.kind(), "activity.completed");
+    assert_eq!(event.version(), 1);
+    assert_eq!(
+        event.payload(),
+        serde_json::json!({
+            "course_id": course_id,
+            "item_id": item_id,
+            "student_id": student_id,
+        })
+    );
 }
 
 #[tokio::test]

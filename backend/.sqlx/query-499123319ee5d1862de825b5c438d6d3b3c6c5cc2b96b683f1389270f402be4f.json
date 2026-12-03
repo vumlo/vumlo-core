@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE content.facts SET completed_at = $3\n                 WHERE item_id = $1 AND student_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "499123319ee5d1862de825b5c438d6d3b3c6c5cc2b96b683f1389270f402be4f"
+}
