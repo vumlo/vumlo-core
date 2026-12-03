@@ -133,13 +133,28 @@ export function CourseProgress({ courseId }: { courseId: string }) {
               onChange={(e) => setSearchText(e.target.value)}
             />
           </label>
-          <div role="radiogroup" aria-label={t("pm.filterLabel")} className={`segmented ${s.filterGroup}`}>
+          <div
+            role="radiogroup"
+            aria-label={t("pm.filterLabel")}
+            className={`segmented ${s.filterGroup}`}
+            onKeyDown={(e) => {
+              const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+              if (!step) return;
+              e.preventDefault();
+              const idx = FILTERS.findIndex((f) => f.value === status);
+              const next = FILTERS[((idx < 0 ? 0 : idx) + step + FILTERS.length) % FILTERS.length]!;
+              setStatus(next.value);
+              e.currentTarget.querySelector<HTMLElement>(`[data-filter="${next.value}"]`)?.focus();
+            }}
+          >
             {FILTERS.map((f) => (
               <button
                 key={f.value}
                 type="button"
                 role="radio"
+                data-filter={f.value}
                 aria-checked={status === f.value}
+                tabIndex={status === f.value ? 0 : -1}
                 onClick={() => setStatus(f.value)}
               >
                 {t(f.label)}

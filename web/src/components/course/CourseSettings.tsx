@@ -38,7 +38,7 @@ export function CourseSettings({ courseId }: { courseId: string }) {
   const institution = useInstitution();
   const people = useCoursePeople(courseId);
   const tree = useContentTree(courseId);
-  const gradebook = useGradebookStructure(courseId, can.view_grades);
+  const gradebook = useGradebookStructure(courseId, can.view_grades && institution.data?.grading_scale === "hundred");
   const completion = useCompletionSettings(courseId);
   const updateCompletion = useUpdateCompletionSettings(courseId);
   const updateCourse = useUpdateCourse(courseId);
@@ -102,19 +102,21 @@ export function CourseSettings({ courseId }: { courseId: string }) {
   const gradingScale = institution.data?.grading_scale;
   const scaleBlocked = gradingScale === "twelve";
   const passMark = gradebook.data?.settings.pass_mark ?? null;
-  const passMarkLoading = !scaleBlocked && can.view_grades && gradebook.isLoading;
-  const passMarkDisabled = scaleBlocked || (can.view_grades && passMark == null);
+  const passMarkLoading = !scaleBlocked && (institution.isLoading || (can.view_grades && gradebook.isLoading));
+  const passMarkDisabled = scaleBlocked || !!institution.error || passMarkLoading || (can.view_grades && passMark == null);
   const passMarkHint = scaleBlocked
     ? t("cs.comp.passMarkDisabledScale")
     : passMark != null
       ? t("cs.comp.passMarkDesc", { mark: wholePoints(passMark) })
       : passMarkLoading
         ? t("common.loading")
-        : can.view_grades && gradebook.error
-          ? errorText(gradebook.error) ?? null
-          : can.view_grades
-            ? t("cs.comp.passMarkDisabledUnset")
-            : null;
+        : institution.error
+          ? errorText(institution.error) ?? null
+          : can.view_grades && gradebook.error
+            ? errorText(gradebook.error) ?? null
+            : can.view_grades
+              ? t("cs.comp.passMarkDisabledUnset")
+              : null;
   const completionOptions: readonly { value: CompletionMode; title: string; desc: string | null; disabled: boolean }[] = [
     {
       value: "all_tracked",

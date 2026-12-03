@@ -13,7 +13,7 @@ import { dueLabel } from "@/lib/format";
 import { normalizePoints, sumPoints, toCents } from "@/lib/points";
 import { AssignmentSettings } from "./AssignmentSettings";
 import { AuthorBar, Switch } from "./AuthorBar";
-import { CompletionPolicyField, completionPolicyPatch, useCompletionPolicy } from "./CompletionPolicyField";
+import { CompletionPolicyField, useAutosaveCompletionPolicy, useCompletionPolicy } from "./CompletionPolicyField";
 import { translate } from "@/lib/i18n/core";
 import type { MessageKey } from "@/lib/i18n/core";
 import { useT } from "@/lib/i18n";
@@ -51,16 +51,23 @@ export function QuizBuilder({ item, courseId }: { item: Item; courseId: string }
 
   const total = useMemo(() => sumPoints(cfg.questions.map((q) => (Number.isNaN(toCents(q.points)) ? "0" : q.points))), [cfg.questions]);
   const maxPoints = toCents(total) > 0 ? total : item.assignment?.max_points;
-  const draft = useMemo(() => ({ title, cfg, total, completionPolicy }), [title, cfg, total, completionPolicy]);
-  const auto = useAutosave(draft, (d) =>
-    update.run(item.id, {
+  const cpAutosave = useAutosaveCompletionPolicy(item, completionPolicy, maxPoints);
+  const draft = useMemo(
+    () => ({ title, cfg, total, completionPolicy: cpAutosave.draftPolicy }),
+    [title, cfg, total, cpAutosave.draftPolicy],
+  );
+  const auto = useAutosave(draft, async (d) => {
+    const dMax = toCents(d.total) > 0 ? d.total : item.assignment?.max_points;
+    const updated = await update.run(item.id, {
       title: d.title.trim() || item.title,
       config: d.cfg as unknown as Record<string, unknown>,
       configType: "quiz",
       ...(toCents(d.total) > 0 ? { max_points: d.total } : {}),
-      ...completionPolicyPatch(d.completionPolicy, item.completion_policy),
-    }),
-  );
+      ...cpAutosave.patch(d.completionPolicy, dMax),
+    });
+    cpAutosave.markSaved(updated);
+    return updated;
+  });
   const a = item.assignment!;
   const isDraft = item.status === "draft";
   const q = cfg.questions[Math.min(sel, cfg.questions.length - 1)];

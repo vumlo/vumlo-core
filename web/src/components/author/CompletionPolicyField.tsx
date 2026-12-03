@@ -34,21 +34,37 @@ type ProblemLike = {
   errors?: unknown;
 };
 
+function hasNonPositiveMaxPoints(maxPoints: number | string | null | undefined): boolean {
+  if (maxPoints == null) return false;
+  const raw = String(maxPoints).trim();
+  if (!raw) return false;
+  const cents = toCents(raw);
+  return !Number.isNaN(cents) && cents <= 0;
+}
+
 /** Completion policies supported for an activity type (matches backend `activity::Capabilities`). */
-export function allowedCompletionPolicies(itemType: string): readonly CompletionPolicyKind[] {
+export function allowedCompletionPolicies(
+  itemType: string,
+  maxPoints?: number | string | null,
+): readonly CompletionPolicyKind[] {
+  let base: readonly CompletionPolicyKind[];
   switch (itemType) {
     case "lecture":
     case "shared_file":
-      return RESOURCE_POLICIES;
+      base = RESOURCE_POLICIES;
+      break;
     case "no_submission":
-      return NO_SUBMISSION_POLICIES;
+      base = NO_SUBMISSION_POLICIES;
+      break;
     case "text":
     case "file":
     case "form":
     case "quiz":
     default:
-      return GRADED_POLICIES;
+      base = GRADED_POLICIES;
+      break;
   }
+  return hasNonPositiveMaxPoints(maxPoints) ? base.filter((k) => k !== "score_at_least") : base;
 }
 
 /** Strips `points` unless `kind === "score_at_least"` and omits blank points so the server validates cleanly. */
@@ -104,6 +120,16 @@ export function validateCompletionPoints(
   if (Number.isNaN(cents) || cents <= 0) return invalidMsg;
   if (max && cents > max.maxCents) return invalidMsg;
   return null;
+}
+
+/** True when `policy` is complete and passes client threshold checks for `maxPoints`. */
+export function isCompletionPolicySaveable(
+  policy: CompletionPolicyDto,
+  maxPoints?: number | string | null,
+): boolean {
+  if (policy.kind !== "score_at_least") return true;
+  if (hasNonPositiveMaxPoints(maxPoints)) return false;
+  return validateCompletionPoints(policy.points, maxPoints, true) === null;
 }
 
 function asFieldErrors(raw: unknown): FieldError[] {
@@ -178,6 +204,35 @@ export function useCompletionPolicy(item: Pick<Item, "id" | "completion_policy">
   return [policy, setPolicy] as const;
 }
 
+/**
+ * Tracks the server-saved `completion_policy` across optimistic saves and gates incomplete/invalid
+ * `score_at_least` drafts out of autosave until a valid threshold is entered.
+ */
+export function useAutosaveCompletionPolicy(
+  item: Pick<Item, "id" | "completion_policy">,
+  draftPolicy: CompletionPolicyDto,
+  maxPoints?: number | string | null,
+) {
+  const [override, setOverride] = useState<{
+    id: string;
+    from: CompletionPolicyDto;
+    to: CompletionPolicyDto;
+  } | null>(null);
+  const saved =
+    override && override.id === item.id && sameCompletionPolicy(item.completion_policy, override.from)
+      ? override.to
+      : item.completion_policy;
+  const effectiveDraft = isCompletionPolicySaveable(draftPolicy, maxPoints) ? draftPolicy : saved;
+  const patch = (candidate: CompletionPolicyDto, candidateMaxPoints?: number | string | null) =>
+    isCompletionPolicySaveable(candidate, candidateMaxPoints) ? completionPolicyPatch(candidate, saved) : {};
+  const markSaved = (updated: Pick<Item, "completion_policy"> | undefined) => {
+    if (updated && !sameCompletionPolicy(updated.completion_policy, saved)) {
+      setOverride({ id: item.id, from: item.completion_policy, to: updated.completion_policy });
+    }
+  };
+  return { draftPolicy: effectiveDraft, patch, markSaved };
+}
+
 export type CompletionPolicyFieldProps = {
   itemType: string;
   maxPoints?: number | string | null;
@@ -207,7 +262,7 @@ export function CompletionPolicyField({
   const pointsErrorId = `${baseId}-pts-err`;
   const [pointsTouched, setPointsTouched] = useState(false);
 
-  const allowed = allowedCompletionPolicies(itemType);
+  const allowed = allowedCompletionPolicies(itemType, maxPoints);
   const options = allowed.includes(value.kind) ? allowed : [...allowed, value.kind];
   const max = parseMaxPoints(maxPoints);
   const { policyError, pointsError: serverPointsError } = extractCompletionErrors(error, value.kind);

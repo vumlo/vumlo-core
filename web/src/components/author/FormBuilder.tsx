@@ -14,7 +14,7 @@ import type { Item } from "@/lib/api/types";
 import { dueLabel, plural } from "@/lib/format";
 import { AssignmentSettings } from "./AssignmentSettings";
 import { AuthorBar, Switch } from "./AuthorBar";
-import { CompletionPolicyField, completionPolicyPatch, useCompletionPolicy } from "./CompletionPolicyField";
+import { CompletionPolicyField, useAutosaveCompletionPolicy, useCompletionPolicy } from "./CompletionPolicyField";
 import { translate } from "@/lib/i18n/core";
 import type { MessageKey } from "@/lib/i18n/core";
 import { useT } from "@/lib/i18n";
@@ -62,15 +62,22 @@ export function FormBuilder({ item, courseId }: { item: Item; courseId: string }
   const [paste, setPaste] = useState<string | null>(null);
   const [reminded, setReminded] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const draft = useMemo(() => ({ title, cfg, completionPolicy }), [title, cfg, completionPolicy]);
-  const auto = useAutosave(draft, (d) =>
-    update.run(item.id, {
+  const maxPoints = item.assignment?.max_points;
+  const cpAutosave = useAutosaveCompletionPolicy(item, completionPolicy, maxPoints);
+  const draft = useMemo(
+    () => ({ title, cfg, completionPolicy: cpAutosave.draftPolicy }),
+    [title, cfg, cpAutosave.draftPolicy],
+  );
+  const auto = useAutosave(draft, async (d) => {
+    const updated = await update.run(item.id, {
       title: d.title.trim() || item.title,
       config: d.cfg as unknown as Record<string, unknown>,
       configType: "form",
-      ...completionPolicyPatch(d.completionPolicy, item.completion_policy),
-    }),
-  );
+      ...cpAutosave.patch(d.completionPolicy, maxPoints),
+    });
+    cpAutosave.markSaved(updated);
+    return updated;
+  });
   const a = item.assignment!;
   const isDraft = item.status === "draft";
   const f = cfg.fields[Math.min(sel, cfg.fields.length - 1)];

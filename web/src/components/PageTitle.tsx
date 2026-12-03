@@ -29,6 +29,7 @@ const SCREENS: Record<string, MessageKey> = {
 /** What a course screen is, before the course's own name. */
 const COURSE_SCREENS: Record<string, MessageKey> = {
   "/course/people": "title.people",
+  "/course/progress": "title.progress",
   "/course/settings": "title.settings",
   "/course/grades": "title.gradebook",
   "/course/grade": "nav.grading",

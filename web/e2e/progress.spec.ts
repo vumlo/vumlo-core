@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 import { accounts, PASSWORD, type RoleName } from "./routes";
 
 async function signIn(page: Page, role: RoleName) {
@@ -104,6 +104,52 @@ test("teacher configures item policies, pass_mark coupling, and filters the staf
   await page.getByLabel("Completion", { exact: true }).selectOption("marked");
   await restorePatch;
 
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link").first().click();
+  await page.waitForURL(/\/course\?id=/);
+
+  // 0-point form omits score_at_least when not saved on the item.
+  const projectRow = page.locator("[data-kind]").filter({ hasText: "Course project: team and repository" }).first();
+  await projectRow.getByRole("link", { name: "Edit", exact: true }).click();
+  await page.waitForURL(/\/course\/item\/edit/);
+  await expect(page.getByLabel("Completion", { exact: true }).locator('option[value="score_at_least"]')).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link").first().click();
+  await page.waitForURL(/\/course\?id=/);
+
+  // QuizBuilder: partial score_at_least omits completion_policy from autosave until valid points are entered.
+  const quizRow = page.locator("[data-kind]").filter({ hasText: "Sorting quiz" }).first();
+  await quizRow.getByRole("link", { name: "Edit", exact: true }).click();
+  await page.waitForURL(/\/course\/item\/edit/);
+  await tab(page, "Quiz").click();
+  const patchStatuses: number[] = [];
+  const onPatchRes = (r: Response) => {
+    if (r.url().includes("/api/v1/items/") && r.request().method() === "PATCH") patchStatuses.push(r.status());
+  };
+  page.on("response", onPatchRes);
+  await page.getByLabel("Completion", { exact: true }).selectOption("score_at_least");
+  const titlePatch = page.waitForResponse((r) => r.url().includes("/api/v1/items/") && r.request().method() === "PATCH");
+  await page.getByLabel("Quiz title").fill("Sorting quiz check");
+  expect((await titlePatch).status()).toBe(200);
+  expect(patchStatuses.every((code) => code < 400)).toBe(true);
+  await expect(page.getByRole("status").filter({ hasText: "Could not save" })).toHaveCount(0);
+
+  const validPolicyPatch = page.waitForResponse((r) => {
+    if (!r.url().includes("/api/v1/items/") || r.request().method() !== "PATCH") return false;
+    const body = r.request().postDataJSON() as { completion_policy?: { kind?: string; points?: string } } | null;
+    return body?.completion_policy?.kind === "score_at_least" && body.completion_policy.points === "6";
+  });
+  await page.getByLabel("Minimum points", { exact: true }).fill("6");
+  expect((await validPolicyPatch).status()).toBe(200);
+  page.off("response", onPatchRes);
+
+  const resetQuizPatch = page.waitForResponse((r) => {
+    if (!r.url().includes("/api/v1/items/") || r.request().method() !== "PATCH") return false;
+    const body = r.request().postDataJSON() as { title?: string; completion_policy?: { kind?: string } } | null;
+    return body?.title === "Sorting quiz" && body.completion_policy?.kind === "submitted";
+  });
+  await page.getByLabel("Quiz title").fill("Sorting quiz");
+  await page.getByLabel("Completion", { exact: true }).selectOption("submitted");
+  expect((await resetQuizPatch).status()).toBe(200);
+
   // Graph Algorithms (CS 305) starts with pass_mark unset and 24 students across all 3 completion states.
   await openCourseByTitle(page, "Graph Algorithms");
   await tab(page, "Settings").click();
@@ -151,6 +197,7 @@ test("teacher configures item policies, pass_mark coupling, and filters the staf
 
   await tab(page, "Progress").click();
   await page.waitForURL(/\/course\/progress/);
+  await expect(page).toHaveTitle(/^Progress · Graph Algorithms · /);
   await expect(page.getByText("2 of 24 students completed")).toBeVisible();
 
   const matrix = page.getByRole("table", { name: "Student progress matrix" });
@@ -162,7 +209,31 @@ test("teacher configures item policies, pass_mark coupling, and filters the staf
   await expect(rows).toHaveCount(24);
 
   const filterGroup = page.getByRole("radiogroup", { name: "Filter by status" });
-  await filterGroup.getByRole("radio", { name: "Completed" }).click();
+  const allRadio = filterGroup.getByRole("radio", { name: "All" });
+  const completedRadio = filterGroup.getByRole("radio", { name: "Completed" });
+  const notStartedRadio = filterGroup.getByRole("radio", { name: "Not started" });
+  await expect(allRadio).toHaveAttribute("tabindex", "0");
+  await expect(completedRadio).toHaveAttribute("tabindex", "-1");
+  await allRadio.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(completedRadio).toBeFocused();
+  await expect(completedRadio).toHaveAttribute("aria-checked", "true");
+  await expect(completedRadio).toHaveAttribute("tabindex", "0");
+  await expect(allRadio).toHaveAttribute("tabindex", "-1");
+  await expect(rows).toHaveCount(2);
+
+  // Wrapping ArrowLeft from All lands on Not started.
+  await page.keyboard.press("ArrowLeft");
+  await expect(allRadio).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(notStartedRadio).toBeFocused();
+  await expect(notStartedRadio).toHaveAttribute("aria-checked", "true");
+  await expect(rows).toHaveCount(12);
+  await page.keyboard.press("ArrowRight");
+  await expect(allRadio).toBeFocused();
+  await expect(rows).toHaveCount(24);
+
+  await completedRadio.click();
   await expect(rows).toHaveCount(2);
   await expect(matrix).toContainText("Kateryna Shevchuk");
   await expect(matrix).toContainText("Mark Levin");
@@ -171,11 +242,11 @@ test("teacher configures item policies, pass_mark coupling, and filters the staf
   await expect(rows).toHaveCount(10);
   await expect(matrix).toContainText("Anna Bondarenko");
 
-  await filterGroup.getByRole("radio", { name: "Not started" }).click();
+  await notStartedRadio.click();
   await expect(rows).toHaveCount(12);
   await expect(matrix).toContainText("Zoya Yaremchuk");
 
-  await filterGroup.getByRole("radio", { name: "All" }).click();
+  await allRadio.click();
   await expect(rows).toHaveCount(24);
 
   const searchBox = page.getByRole("searchbox", { name: "Find a student" });
