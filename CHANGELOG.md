@@ -10,6 +10,8 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-03
+
 ### Upgrade notes
 
 - **The plugin protocol is `api = "2"`** (ADR-0098). It names no assignment type any more, so a plugin written for
@@ -464,7 +466,8 @@ There is nothing to upgrade from; follow [docs/install.md](docs/install.md).
 - Any optional module, and an end-user CLI (ADR-0055).
 - Published container images: the images are built on your server from the archive.
 
-[Unreleased]: https://github.com/Vumlo/vumlo-core/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/Vumlo/vumlo-core/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Vumlo/vumlo-core/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/Vumlo/vumlo-core/compare/v0.7.0...v0.7.5
 [0.7.0]: https://github.com/Vumlo/vumlo-core/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/Vumlo/vumlo-core/compare/v0.6.0...v0.6.1
