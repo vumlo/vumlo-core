@@ -10,6 +10,7 @@ import { ownerName, typeLabel } from "@/lib/course";
 import { dayLong, initials, relative, weekdayDate } from "@/lib/format";
 import { wholePoints } from "@/lib/points";
 import { bodyOf, type Item } from "@/lib/api/types";
+import { DoneButton } from "./DoneButton";
 import { DueBar } from "./DueBar";
 import { ItemFrame, PreviewBanner } from "./ItemFrame";
 import { useT } from "@/lib/i18n";
@@ -81,6 +82,7 @@ export function NoSubmissionPage({ item, courseId, staff }: { item: Item; course
               </section>
             )}
           </div>
+          {!staff && <DoneButton item={item} courseId={courseId} />}
           <p className="sr-only">{t("content.worth", { points: wholePoints(a.max_points) })}</p>
         </>
       )}

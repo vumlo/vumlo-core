@@ -3,11 +3,11 @@
 import { api } from "../client";
 import { invalidate, useMutation, useQuery } from "../../query";
 import { configToWire, itemFromWire } from "../sheetWire";
-import type { AccessRule, Document, EditorProfiles, Item, ItemRevision, Module } from "../types";
+import type { AccessRule, CompletionPolicyDto, Document, EditorProfiles, Item, ItemRevision, Module } from "../types";
 
 export type NewItem =
-  | { type: "lecture" | "shared_file"; title: string; body?: Document }
-  | { title: string; body?: Document; assignment: { type: string; max_points: string; config?: Record<string, unknown>; due_at?: string | null; on_deadline?: string | null; accept_late?: boolean | null; max_attempts?: number | null } };
+  | { type: "lecture" | "shared_file"; title: string; body?: Document; completion_policy?: CompletionPolicyDto }
+  | { title: string; body?: Document; completion_policy?: CompletionPolicyDto; assignment: { type: string; max_points: string; config?: Record<string, unknown>; due_at?: string | null; on_deadline?: string | null; accept_late?: boolean | null; max_attempts?: number | null } };
 
 export type ItemPatch = Partial<{
   title: string;
@@ -26,6 +26,8 @@ export type ItemPatch = Partial<{
   class_on: string | null;
   /** What locks the item until the student has done it (ADR-0092); `null` removes the rule. */
   access_rule: AccessRule | null;
+  /** How a student completes this item (ADR-0099). */
+  completion_policy: CompletionPolicyDto;
 }>;
 
 const touched = (courseId: string) => {

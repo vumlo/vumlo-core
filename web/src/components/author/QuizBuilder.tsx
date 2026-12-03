@@ -13,6 +13,7 @@ import { dueLabel } from "@/lib/format";
 import { normalizePoints, sumPoints, toCents } from "@/lib/points";
 import { AssignmentSettings } from "./AssignmentSettings";
 import { AuthorBar, Switch } from "./AuthorBar";
+import { CompletionPolicyField, useAutosaveCompletionPolicy, useCompletionPolicy } from "./CompletionPolicyField";
 import { translate } from "@/lib/i18n/core";
 import type { MessageKey } from "@/lib/i18n/core";
 import { useT } from "@/lib/i18n";
@@ -43,13 +44,30 @@ export function QuizBuilder({ item, courseId }: { item: Item; courseId: string }
   const publish = usePublishItem(courseId);
   const [title, setTitle] = useState(item.title);
   const [cfg, setCfg] = useState<QuizConfig>(() => (item.assignment!.config as unknown as QuizConfig).questions ? (item.assignment!.config as unknown as QuizConfig) : { questions: [], shuffle_questions: false, show_correct: true });
+  const [completionPolicy, setCompletionPolicy] = useCompletionPolicy(item);
   const [sel, setSel] = useState(0);
   const [tab, setTab] = useState<"question" | "quiz">("question");
   const [showSettings, setShowSettings] = useState(false);
 
   const total = useMemo(() => sumPoints(cfg.questions.map((q) => (Number.isNaN(toCents(q.points)) ? "0" : q.points))), [cfg.questions]);
-  const draft = useMemo(() => ({ title, cfg, total }), [title, cfg, total]);
-  const auto = useAutosave(draft, (d) => update.run(item.id, { title: d.title.trim() || item.title, config: d.cfg as unknown as Record<string, unknown>, configType: "quiz", ...(toCents(d.total) > 0 ? { max_points: d.total } : {}) }));
+  const maxPoints = toCents(total) > 0 ? total : item.assignment?.max_points;
+  const cpAutosave = useAutosaveCompletionPolicy(item, completionPolicy, maxPoints);
+  const draft = useMemo(
+    () => ({ title, cfg, total, completionPolicy: cpAutosave.draftPolicy }),
+    [title, cfg, total, cpAutosave.draftPolicy],
+  );
+  const auto = useAutosave(draft, async (d) => {
+    const dMax = toCents(d.total) > 0 ? d.total : item.assignment?.max_points;
+    const updated = await update.run(item.id, {
+      title: d.title.trim() || item.title,
+      config: d.cfg as unknown as Record<string, unknown>,
+      configType: "quiz",
+      ...(toCents(d.total) > 0 ? { max_points: d.total } : {}),
+      ...cpAutosave.patch(d.completionPolicy, dMax),
+    });
+    cpAutosave.markSaved(updated);
+    return updated;
+  });
   const a = item.assignment!;
   const isDraft = item.status === "draft";
   const q = cfg.questions[Math.min(sel, cfg.questions.length - 1)];
@@ -192,8 +210,15 @@ export function QuizBuilder({ item, courseId }: { item: Item; courseId: string }
               <div className={s.switchRow}><span style={{ fontSize: 14 }}>{t("qb.shuffleQuestions")}</span><Switch checked={cfg.shuffle_questions} onChange={(v) => setCfg((c) => ({ ...c, shuffle_questions: v }))} label={t("qb.shuffleQuestions")} /></div>
               <div className={s.switchRow}><span><span style={{ display: "block", fontSize: 14 }}>{t("qb.showCorrect")}</span><span className="muted" style={{ fontSize: 13 }}>{t("qb.afterPublish")}</span></span><Switch checked={cfg.show_correct} onChange={(v) => setCfg((c) => ({ ...c, show_correct: v }))} label={t("qb.showCorrectLabel")} /></div>
               <p className="muted" style={{ fontSize: 13 }}>{t("qb.autoNote")}</p>
+              <CompletionPolicyField
+                itemType={item.type}
+                maxPoints={maxPoints}
+                value={completionPolicy}
+                onChange={setCompletionPolicy}
+                error={update.error}
+              />
               <button type="button" className="btn btn-quiet" style={{ justifyContent: "flex-start", padding: 0 }} aria-expanded={showSettings} onClick={() => setShowSettings((v) => !v)}>{t("qb.deadlineIn")}</button>
-              {showSettings && <AssignmentSettings item={item} courseId={courseId} pointsLocked />}
+              {showSettings && <AssignmentSettings item={item} courseId={courseId} pointsLocked hideCompletion />}
             </div>
           )}
         </aside>

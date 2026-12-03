@@ -23,6 +23,7 @@ import { useT } from "@/lib/i18n";
 import { notice } from "@/lib/notice";
 import { useOffline, useQueued } from "@/lib/offline";
 import { useTick } from "@/lib/useTick";
+import { DoneButton } from "./DoneButton";
 import { DueBar } from "./DueBar";
 import { ItemFrame, PreviewBanner } from "./ItemFrame";
 import s from "./Item.module.css";
@@ -321,7 +322,8 @@ export function FileAssignmentPage({ item, courseId, staff }: { item: Item; cour
           )}
 
           {loading ? <p className="loading" role="status">{t("common.loading")}</p> : (
-            <div className={s.blocks}>
+            <>
+              <div className={s.blocks}>
               <section aria-labelledby="instr-h">
                 <h2 id="instr-h" className={s.h2}>{t("item.instructions")}</h2>
                 <BlockRenderer doc={bodyOf(item)} size={16} />
@@ -393,7 +395,9 @@ export function FileAssignmentPage({ item, courseId, staff }: { item: Item; cour
                   )}
                 </section>
               )}
-            </div>
+              </div>
+              {!staff && <DoneButton item={item} courseId={courseId} />}
+            </>
           )}
         </>
       )}

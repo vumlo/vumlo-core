@@ -4,7 +4,8 @@ import Link from "next/link";
 import { Icon } from "@/components/Icon";
 import { ItemTile } from "@/components/ItemTile";
 import { StatusPill } from "@/components/StatusPill";
-import { useContentTree, useCourseInfo, useItemMeta } from "@/lib/api/hooks/courses";
+import { useContentTree, useCourse, useCourseInfo, useItemMeta } from "@/lib/api/hooks/courses";
+import { useMyProgress } from "@/lib/api/hooks/progress";
 import { useMyGrades } from "@/lib/api/hooks/work";
 import type { ItemMeta } from "@/lib/api/types";
 import type { ItemSummary } from "@/lib/api/types";
@@ -12,8 +13,10 @@ import { now } from "@/lib/clock";
 import { allItems, dueShort, isAssignment, isDone, isLocked, kindOf, sections, statusPill, typeLabel } from "@/lib/course";
 import { dayLabel, dueSentence, relative, sinceLabel } from "@/lib/format";
 import { wholePoints } from "@/lib/points";
+import { canReadMyProgress, completionHint } from "./completion";
 import { CourseHeader } from "./CourseHeader";
 import { CourseOutline } from "./CourseOutline";
+import { useCourseAccess } from "./useCourseAccess";
 import { translate, translatePlural } from "@/lib/i18n/core";
 import { useT } from "@/lib/i18n";
 import s from "./Course.module.css";
@@ -30,7 +33,7 @@ export function attemptRule(max: number | null | undefined): string {
   return max == null ? translate("rule.attemptsAny") : max === 1 ? translate("rule.attemptsOne") : translatePlural("rule.attemptsUpTo", max);
 }
 
-function AssignmentRow({ courseId, item, meta }: { courseId: string; item: ItemSummary; meta: ItemMeta | undefined }) {
+function AssignmentRow({ courseId, item, meta, hideHint }: { courseId: string; item: ItemSummary; meta: ItemMeta | undefined; hideHint: boolean }) {
   const t = useT();
   const a = item.assignment!;
   const status = meta?.status ?? "not_started";
@@ -38,21 +41,42 @@ function AssignmentRow({ courseId, item, meta }: { courseId: string; item: ItemS
   const label = status === "graded" ? `${meta?.score ?? "—"} / ${a.max_points}` : pill.label;
   const today = now();
   const rel = status === "graded" && meta?.published_at ? t("row.gradedOn", { day: dayLabel(meta.published_at) }) : meta?.class_on ? relative(meta.class_on) : a.due_at ? relative(a.due_at) : "";
+  const hint = !hideHint && !item.unavailable ? completionHint(item.completion_policy) : null;
+  const done = isDone(item);
+  const tone = status === "in_class"
+    ? "strong"
+    : status === "graded" && item.standing && !done && item.completion_policy.kind !== "none"
+      ? "plain"
+      : pill.tone;
   return (
     <Link href={itemHref(courseId, item.id)} className={s.rowAssignment}>
       <ItemTile kind="assignment" />
       <span className={s.rowMain}>
         <span className={s.rowTitle}>{item.title}</span>
-        <span className={s.rowMeta}>{typeLabel(item.type)}, {a.max_points === "0.00" ? t("row.notGraded") : t("row.points", { points: wholePoints(a.max_points) })}</span>
+        <span className={s.rowMeta}>
+          {typeLabel(item.type)}, {a.max_points === "0.00" ? t("row.notGraded") : t("row.points", { points: wholePoints(a.max_points) })}
+          {hint ? ` · ${hint}` : ""}
+        </span>
       </span>
       <span className={s.due}>
         <span className={s.dueMain}>{dueShort(a.due_at ?? null, meta?.class_on, today)}</span>
         <span className={s.rowMeta}>{rel}</span>
       </span>
       <span className={s.pillCol}>
-        {isLocked(item)
-          ? <StatusPill tone="plain"><Icon name="lock" size={13} strokeWidth={2} /> {t("locked.badge")}</StatusPill>
-          : <StatusPill tone={status === "in_class" ? "strong" : pill.tone}>{status === "in_class" ? t("status.inClass") : label}</StatusPill>}
+        {item.unavailable ? (
+          <StatusPill tone="plain"><Icon name="lock" size={13} strokeWidth={2} /> {t("unavailable.badge")}</StatusPill>
+        ) : isLocked(item) ? (
+          <StatusPill tone="plain"><Icon name="lock" size={13} strokeWidth={2} /> {t("locked.badge")}</StatusPill>
+        ) : done && status !== "graded" && status !== "submitted" ? (
+          <StatusPill tone="ok"><Icon name="check" size={13} strokeWidth={2.4} /> {t("done.marked")}</StatusPill>
+        ) : (
+          <>
+            <StatusPill tone={tone}>{status === "in_class" ? t("status.inClass") : label}</StatusPill>
+            {done && (
+              <StatusPill tone="ok"><Icon name="check" size={13} strokeWidth={2.4} /> {t("done.marked")}</StatusPill>
+            )}
+          </>
+        )}
       </span>
     </Link>
   );
@@ -60,6 +84,12 @@ function AssignmentRow({ courseId, item, meta }: { courseId: string; item: ItemS
 
 export function StudentContent({ courseId }: { courseId: string }) {
   const t = useT();
+  const course = useCourse(courseId);
+  const { staff, loading: accessLoading } = useCourseAccess(courseId);
+  const myProgress = useMyProgress(courseId, {
+    enabled: canReadMyProgress(course.data, staff, accessLoading),
+  });
+  const hideHints = myProgress.data?.mode === "off";
   const tree = useContentTree(courseId);
   const meta = useItemMeta(courseId);
   const info = useCourseInfo(courseId);
@@ -102,15 +132,21 @@ export function StudentContent({ courseId }: { courseId: string }) {
                               <span style={{ fontWeight: 400 }}>{g.list.length}</span>
                             </h3>
                             <div className="card-list">
-                              {g.list.map((i) =>
-                                isAssignment(i) ? (
-                                  <AssignmentRow key={i.id} courseId={courseId} item={i} meta={m[i.id]} />
-                                ) : (
+                              {g.list.map((i) => {
+                                if (isAssignment(i)) {
+                                  return <AssignmentRow key={i.id} courseId={courseId} item={i} meta={m[i.id]} hideHint={hideHints} />;
+                                }
+                                const hint = !hideHints && !i.unavailable ? completionHint(i.completion_policy) : null;
+                                return (
                                   <Link key={i.id} href={itemHref(courseId, i.id)} className={s.rowLecture}>
                                     <ItemTile kind={kindOf(i)} />
                                     <span className={s.rowMain}>
                                       <span className={s.rowTitle}>{i.title}</span>
-                                      <span className={s.rowMeta}>{kindOf(i) === "file" ? t("row.file") : t("row.lecture")}{m[i.id]?.read_minutes ? `, ${t("row.readMinutes", { n: m[i.id]!.read_minutes! })}` : ""}</span>
+                                      <span className={s.rowMeta}>
+                                        {kindOf(i) === "file" ? t("row.file") : t("row.lecture")}
+                                        {m[i.id]?.read_minutes ? `, ${t("row.readMinutes", { n: m[i.id]!.read_minutes! })}` : ""}
+                                        {hint ? ` · ${hint}` : ""}
+                                      </span>
                                     </span>
                                     {i.unavailable
                                       ? <StatusPill tone="plain"><Icon name="lock" size={13} strokeWidth={2} /> {t("unavailable.badge")}</StatusPill>
@@ -120,8 +156,8 @@ export function StudentContent({ courseId }: { courseId: string }) {
                                       ? <StatusPill tone="ok"><Icon name="check" size={13} strokeWidth={2.4} /> {t("done.marked")}</StatusPill>
                                       : <Icon name="chevronRight" size={16} strokeWidth={2} style={{ color: "var(--muted)", flex: "none" }} />}
                                   </Link>
-                                ),
-                              )}
+                                );
+                              })}
                             </div>
                           </div>
                         ))}

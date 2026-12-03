@@ -8,41 +8,16 @@ import { answersFromWire, answersToWire } from "@/lib/api/sheetWire";
 import type { UnitAbility } from "@/lib/api/hooks/units";
 import { getDb, uid, type DbItem, type DbSubmission } from "../db";
 import {
-  activeStudents, autoScore, canView, checkDocument, checkFileContent, courseById, decimal, dueIn, flatItems, forbidden, formOf, fullName, gradeOf, hasUnpublishedChanges, isPublished, isStaff,
-  itemById, itemVisibleToStudent, memberOf, moduleOf, notFound, paged, problem, quizOf, requireStaff, requireUser, requireView, scoreQuestion, submissionOf, userById, workItem,
+  activeStudents, autoScore, canView, checkDocument, checkFileContent, computeCourseStandings, courseById, courseModeOf, courseOutcome, decimal, dueIn,
+  evaluateCourseCompletionForStudent, evaluateItemCompletion, flatItems, forbidden, formOf, gradebookLayout, gradebookSettingsOf, gradeOf,
+  hasUnpublishedChanges, isPublished, isStaff, itemById, itemVisibleToStudent, memberOf, moduleOf, notFound, paged, problem, quizOf, recheckCourseProgress,
+  requireNotArchived, requireStaff, requireUser, requireView, scoreQuestion, submissionOf, userById, workItem,
 } from "../logic";
 import { courseInfo } from "./core";
 
 const A = "/api/v1";
 
-// ---- the course total of ADR-0089 ----
-// The mock knows only the "as the course" layout: a group is a top-level module, nothing is capped or dropped,
-// every assignment counts. The server has the rest; the screens read the same shapes.
-const mockSettings = new Map<string, { target: string; pass_mark: string | null }>();
-const settingsOf = (courseId: string) => ({ ...(mockSettings.get(courseId) ?? { target: "100.00", pass_mark: "60.00" }), layout: "course" as const });
 const topModule = (item: DbItem) => { const m = moduleOf(item); return m.parent_id ?? m.id; };
-
-function mockOutcome(courseId: string, items: DbItem[], score: (id: string) => string | null) {
-  const { target, pass_mark } = settingsOf(courseId);
-  const sums = new Map<string, number>();
-  for (const i of items) sums.set(topModule(i), (sums.get(topModule(i)) ?? 0) + (toCents(score(i.id) ?? "0") || 0));
-  const earned = [...sums.values()].reduce((a, b) => a + b, 0);
-  const total = Math.min(earned, toCents(target));
-  return {
-    total: fromCents(total), earned: fromCents(earned), passed: pass_mark === null ? null : total >= toCents(pass_mark),
-    groups: [...sums].map(([key, c]) => ({ key, total: fromCents(c), capped: false, dropped: [] as string[] })),
-  };
-}
-
-function mockLayout(course: ReturnType<typeof courseById>, items: DbItem[]) {
-  const settings = settingsOf(course.id);
-  const mods = new Map(getDb().modules.map((m) => [m.id, m]));
-  const keys = [...new Set(items.map(topModule))];
-  const groups = keys.map((k) => ({ key: k, title: mods.get(k)?.title ?? "", cap: null, best_k: null, counts: true, bonus: false }));
-  const possible = fromCents(items.filter((i) => !i.assignment!.is_bonus).reduce((a, i) => a + toCents(i.assignment!.max_points), 0));
-  const setup = { unsorted: 0, empty_groups: [] as string[], possible, target: settings.target, reaches_target: toCents(possible) >= toCents(settings.target) };
-  return { settings, groups, possible, setup };
-}
 
 const gradedItems = (course: ReturnType<typeof courseById>, staff: boolean) => flatItems(course, staff).filter((i) => i.assignment && toCents(i.assignment.max_points) > 0);
 
@@ -178,8 +153,10 @@ export const workHandlers = [
     });
   }),
   http.put(`${A}/assignments/:id/submission/draft`, async ({ request, params }) => {
-    const { user, item, staff } = viewAssignment(String(params.id));
+    const { user, item, course, staff } = viewAssignment(String(params.id));
     if (staff) throw forbidden();
+    requireNotArchived(course);
+    if (computeCourseStandings(course, user.id).item(item.id).locked.length > 0) throw problem(409, "Conflict", "the item is locked until its conditions are met");
     const a = item.assignment!;
     if (item.type === "no_submission") throw problem(409, "Conflict", "Nothing to submit here");
     if (dueIn(item).closed) throw problem(409, "Conflict", "This assignment is closed");
@@ -207,8 +184,10 @@ export const workHandlers = [
     return new HttpResponse(null, { status: 204 });
   }),
   http.post(`${A}/assignments/:id/submission/submit`, ({ params }) => {
-    const { user, item, staff } = viewAssignment(String(params.id));
+    const { user, item, course, staff } = viewAssignment(String(params.id));
     if (staff) throw forbidden();
+    requireNotArchived(course);
+    if (computeCourseStandings(course, user.id).item(item.id).locked.length > 0) throw problem(409, "Conflict", "the item is locked until its conditions are met");
     const s = submissionOf(item.id, user.id);
     if (!s?.draft) throw problem(409, "Conflict", "Save a draft first");
     const a = item.assignment!;
@@ -235,6 +214,8 @@ export const workHandlers = [
         g.history.unshift({ action: "save_draft", score, feedback: null, actor_id: null, at: MOCK_NOW.toISOString() });
       }
     }
+    evaluateItemCompletion(item, user.id);
+    evaluateCourseCompletionForStudent(course, user.id);
     return HttpResponse.json({ ...attempt, content: wireContent(item, attempt.content) }, { status: 201 });
   }),
   http.get(`${A}/assignments/:id/result`, ({ params }) => {
@@ -267,9 +248,9 @@ export const workHandlers = [
   http.get(`${A}/courses/:id/my-grade-summary`, ({ params }) => {
     const { course, user } = requireView(String(params.id));
     const items = gradedItems(course, false);
-    const { settings, groups, possible } = mockLayout(course, items);
+    const { settings, groups, possible } = gradebookLayout(course, items);
     const published = (id: string) => (isPublished(gradeOf(id, user.id)) ? gradeOf(id, user.id)!.published_score : null);
-    const out = mockOutcome(course.id, items, published);
+    const out = courseOutcome(course.id, items, published);
     return HttpResponse.json({
       settings, total: out.total, earned: out.earned, possible, passed: out.passed,
       groups: groups.map((g) => ({ ...g, total: out.groups.find((x) => x.key === g.key)?.total ?? "0.00", possible: fromCents(items.filter((i) => topModule(i) === g.key && !i.assignment!.is_bonus).reduce((a, i) => a + toCents(i.assignment!.max_points), 0)), capped: false, assignments: items.filter((i) => topModule(i) === g.key).map((i) => i.id), dropped: [] })),
@@ -326,6 +307,7 @@ export const workHandlers = [
   }),
   http.post(`${A}/assignments/:id/grades/publish`, async ({ request, params }) => {
     const { item, course, user } = staffAssignment(String(params.id), "grade");
+    requireNotArchived(course);
     const b = (await request.json()) as { students: "all" | string[] };
     const ids = new Set(b.students === "all" ? activeStudents(course.id).map((m) => m.user_id) : b.students);
     const published: string[] = [];
@@ -335,6 +317,8 @@ export const workHandlers = [
       g.published_at = g.draft_score === null && g.draft_feedback === null ? null : MOCK_NOW.toISOString();
       g.history.unshift({ action: "publish", score: g.published_score, feedback: g.published_feedback, actor_id: user.id, at: MOCK_NOW.toISOString() });
       published.push(g.student_id);
+      evaluateItemCompletion(item, g.student_id);
+      evaluateCourseCompletionForStudent(course, g.student_id);
     }
     return HttpResponse.json({ published });
   }),
@@ -359,21 +343,21 @@ export const workHandlers = [
         return g ? [{ assignment_id: i.id, draft_score: g.draft_score, draft_feedback: g.draft_feedback, published_score: g.published_score, published_feedback: g.published_feedback, has_unpublished_changes: hasUnpublishedChanges(g) }] : [];
       });
       const totals = {
-        published: mockOutcome(course.id, items, (id) => gradeOf(id, u.id)?.published_score ?? null),
-        draft: mockOutcome(course.id, items, (id) => gradeOf(id, u.id)?.draft_score ?? gradeOf(id, u.id)?.published_score ?? null),
+        published: courseOutcome(course.id, items, (id) => gradeOf(id, u.id)?.published_score ?? null),
+        draft: courseOutcome(course.id, items, (id) => gradeOf(id, u.id)?.draft_score ?? gradeOf(id, u.id)?.published_score ?? null),
       };
       return { user_id: u.id, name: u.name, surname: u.surname, former: !!m.left_on, cells, totals };
     }).sort((a, b) => a.surname.localeCompare(b.surname) || a.name.localeCompare(b.name));
     const url = new URL(request.url);
     const limit = Math.min(Number(url.searchParams.get("limit") ?? 50) || 50, 200);
     const start = Number(url.searchParams.get("cursor") ?? 0) || 0;
-    const { settings, groups, possible, setup } = mockLayout(course, items);
+    const { settings, groups, possible, setup } = gradebookLayout(course, items);
     return HttpResponse.json({ columns, items: rows.slice(start, start + limit), layout: { settings, groups, possible, setup }, next_cursor: start + limit < rows.length ? String(start + limit) : null });
   }),
   http.get(`${A}/courses/:id/gradebook/structure`, ({ params }) => {
     const { course } = requireStaff(String(params.id), "view_grades");
     const items = gradedItems(course, true);
-    const { settings, groups, possible, setup } = mockLayout(course, items);
+    const { settings, groups, possible, setup } = gradebookLayout(course, items);
     const columns = items.map((i) => ({ assignment_id: i.id, title: i.title, max_points: i.assignment!.max_points, is_bonus: i.assignment!.is_bonus, status: i.status, group: topModule(i) }));
     return HttpResponse.json({ settings, groups, columns, possible, setup, suggestions: [] });
   }),
@@ -385,9 +369,17 @@ export const workHandlers = [
   // The target and the pass mark are kept; the layout stays "as the course" in the mock, and group rules and placement are not kept.
   http.put(`${A}/courses/:id/gradebook/settings`, async ({ request, params }) => {
     const { course } = requireStaff(String(params.id), "grade");
+    requireNotArchived(course);
+    if (getDb().institution.grading_scale === "twelve") throw problem(409, "Conflict", "The twelve-point scale has no course total");
     const b = (await request.json()) as { target: string; pass_mark?: string | null };
-    mockSettings.set(course.id, { target: decimal(b.target, "target"), pass_mark: b.pass_mark ? decimal(b.pass_mark, "pass_mark") : null });
-    return HttpResponse.json(settingsOf(course.id));
+    const target = decimal(b.target, "target");
+    const pass_mark = b.pass_mark ? decimal(b.pass_mark, "pass_mark") : null;
+    if (pass_mark === null && courseModeOf(course.id) === "all_tracked_and_pass_mark") {
+      throw problem(409, "Conflict", "pass mark cannot be cleared while course completion uses all_tracked_and_pass_mark");
+    }
+    getDb().gradebookSettings[course.id] = { target, pass_mark };
+    if (courseModeOf(course.id) === "all_tracked_and_pass_mark") recheckCourseProgress(course.id);
+    return HttpResponse.json(gradebookSettingsOf(course.id));
   }),
   http.post(`${A}/courses/:id/gradebook/groups`, ({ params }) => { requireStaff(String(params.id), "grade"); return HttpResponse.json({ key: uid("group") }, { status: 201 }); }),
   http.put(`${A}/courses/:id/gradebook/groups/:key`, ({ params }) => { requireStaff(String(params.id), "grade"); return new HttpResponse(null, { status: 204 }); }),

@@ -54,5 +54,6 @@
 .tabsRow button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
 .count { padding: 0 8px; border-radius: var(--radius-pill); background: var(--hover); font-size: 12px; font-weight: 600; }
 .responses { overflow-x: auto; }
+.panelDivider { border-top: 1px solid var(--border); padding-top: 16px; display: flex; flex-direction: column; gap: 16px; }
 @media (max-width: 960px) { .panel, .qnav { position: static; max-width: none; flex-basis: 100%; } }
 @media (max-width: 720px) { .sheet { --gutter: 0px; padding: 20px 16px; } .titleInput { font-size: 24px; } }
