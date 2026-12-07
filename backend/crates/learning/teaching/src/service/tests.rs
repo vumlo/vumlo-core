@@ -781,12 +781,13 @@ async fn can_tells_a_viewer_what_they_may_do() {
                 manage_roster: false,
                 manage_course: false,
                 manage_progress: false,
+                manage_final_grades: false,
             }
         );
         let access = t.access(&t.max).await;
         let can = access::course_can(&t.max, access);
         assert!(can.view_grades && can.manage_roster && can.manage_course && can.manage_progress);
-        assert!(!can.edit_content && !can.grade);
+        assert!(!can.edit_content && !can.grade && !can.manage_final_grades);
     })
     .await;
 }

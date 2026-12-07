@@ -102,6 +102,12 @@ pub enum Event {
     /// Course-wide completion re-evaluation requested after a teacher or roster edit (ADR-0099).
     /// Internal only.
     CourseProgressRecheck { course_id: Uuid },
+    /// A final grade for a course period was published to a student (ADR-0100).
+    FinalGradePublished {
+        course_id: Uuid,
+        period_id: Uuid,
+        student_id: Uuid,
+    },
 }
 
 impl Event {
@@ -124,6 +130,7 @@ impl Event {
             Self::ActivityCompleted { .. } => "activity.completed",
             Self::CourseCompleted { .. } => "course.completed",
             Self::CourseProgressRecheck { .. } => "course.progress_recheck",
+            Self::FinalGradePublished { .. } => "final_grade.published",
         }
     }
 
@@ -145,7 +152,8 @@ impl Event {
             | Self::GradePublicationChanged { .. }
             | Self::ActivityCompleted { .. }
             | Self::CourseCompleted { .. }
-            | Self::CourseProgressRecheck { .. } => 1,
+            | Self::CourseProgressRecheck { .. }
+            | Self::FinalGradePublished { .. } => 1,
         }
     }
 
@@ -235,6 +243,15 @@ impl Event {
             }),
             Self::CourseProgressRecheck { course_id } => serde_json::json!({
                 "course_id": course_id,
+            }),
+            Self::FinalGradePublished {
+                course_id,
+                period_id,
+                student_id,
+            } => serde_json::json!({
+                "course_id": course_id,
+                "period_id": period_id,
+                "student_id": student_id,
             }),
         }
     }

@@ -1138,6 +1138,8 @@ fn an_institution_student_is_never_a_course_teacher_or_owner() {
             Action::GradeAssignment(held),
             Action::ViewGradebook(held),
             Action::ManageGradebook(held),
+            Action::ViewFinalGrades(held),
+            Action::ManageFinalGrades(held),
             Action::ManageRoster(held),
             Action::EditCourse(held),
             Action::TransferOwnership(held),
@@ -1402,6 +1404,7 @@ fn unit_actions() -> Vec<(Option<UnitAbility>, Vec<CourseAction>)> {
                 Action::ViewGradebook,
                 Action::ViewSubmissions,
                 Action::ViewProgress,
+                Action::ViewFinalGrades,
             ],
         ),
         (Some(EditContent), vec![Action::EditContent]),
@@ -1411,6 +1414,7 @@ fn unit_actions() -> Vec<(Option<UnitAbility>, Vec<CourseAction>)> {
                 Action::GradeAssignment,
                 Action::PublishGrades,
                 Action::ManageGradebook,
+                Action::ManageFinalGrades,
             ],
         ),
         (
@@ -1496,6 +1500,7 @@ fn a_unit_grant_never_deletes_transfers_or_acts_as_a_student() {
         Action::ViewOwnGrades(access),
         Action::ViewOwnSubmission(access),
         Action::ViewOwnProgress(access),
+        Action::ViewOwnFinalGrades(access),
     ] {
         assert_eq!(
             authorize(&teacher, action),
@@ -1707,11 +1712,17 @@ fn course_can_answers_as_the_api_would() {
             manage_roster: true,
             manage_course: false,
             manage_progress: false,
+            manage_final_grades: true,
         }
     );
     let archived = course_can(&teacher, unit_access(grant, Archived));
     // Every write control reads as refused, `manage_roster` (the write `ChangeRoster`) included.
-    assert!(!archived.grade && !archived.manage_roster && !archived.manage_progress);
+    assert!(
+        !archived.grade
+            && !archived.manage_roster
+            && !archived.manage_progress
+            && !archived.manage_final_grades
+    );
     let edit_content_grant = UnitGrant::new(Uuid::now_v7(), [UnitAbility::EditContent]);
     let can_edit_published = course_can(&teacher, unit_access(edit_content_grant, Published));
     let can_edit_archived = course_can(&teacher, unit_access(edit_content_grant, Archived));
@@ -1741,6 +1752,203 @@ fn course_can_answers_as_the_api_would() {
             && all.manage_roster
             && all.manage_course
             && all.manage_progress
+            && all.manage_final_grades
+    );
+}
+
+#[test]
+fn final_grade_actions_enforce_staff_assistant_student_and_former_rules() {
+    let unit = Uuid::now_v7();
+    let view_grades_grant = UnitGrant::new(unit, [UnitAbility::ViewGrades]);
+    let grade_grant = UnitGrant::new(unit, [UnitAbility::Grade]);
+    let other_grant = UnitGrant::new(
+        unit,
+        UnitAbility::ALL
+            .into_iter()
+            .filter(|a| !matches!(a, UnitAbility::ViewGrades | UnitAbility::Grade)),
+    );
+
+    // ViewFinalGrades: admin, owner, teacher, assistant, and ViewGrades grant across all statuses.
+    for status in [Draft, Published, Archived] {
+        for (role, is_owner, who) in [
+            (Some(Teacher), true, Role::Teacher),
+            (Some(Teacher), false, Role::Teacher),
+            (Some(Assistant), false, Role::Teacher),
+            (Some(Assistant), false, Role::Student),
+            (None, false, Role::Admin),
+        ] {
+            assert_eq!(
+                authorize(
+                    &actor(who),
+                    Action::ViewFinalGrades(access(role, is_owner, status))
+                ),
+                Ok(()),
+                "ViewFinalGrades {role:?} {who:?} {status:?}"
+            );
+        }
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ViewFinalGrades(unit_access(view_grades_grant, status))
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ViewFinalGrades(unit_access(other_grant, status))
+            ),
+            Err(AccessError::Denied)
+        );
+        for (role, who) in [
+            (Some(Student), Role::Student),
+            (None, Role::Teacher),
+            (None, Role::Student),
+        ] {
+            assert_eq!(
+                authorize(
+                    &actor(who),
+                    Action::ViewFinalGrades(access(role, false, status))
+                ),
+                Err(AccessError::Denied)
+            );
+        }
+    }
+
+    // ManageFinalGrades: admin, owner, teacher, Grade grant; denies Assistant; Archived on Archived.
+    for status in [Draft, Published, Archived] {
+        let expected = written_in(status);
+        for (role, is_owner, who) in [
+            (Some(Teacher), true, Role::Teacher),
+            (Some(Teacher), false, Role::Teacher),
+            (None, false, Role::Admin),
+        ] {
+            assert_eq!(
+                authorize(
+                    &actor(who),
+                    Action::ManageFinalGrades(access(role, is_owner, status))
+                ),
+                expected,
+                "ManageFinalGrades {role:?} {who:?} {status:?}"
+            );
+        }
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ManageFinalGrades(unit_access(grade_grant, status))
+            ),
+            expected
+        );
+        // Assistant is explicitly denied, even on Draft/Published and never gets Archived.
+        for who in [Role::Teacher, Role::Student] {
+            assert_eq!(
+                authorize(
+                    &actor(who),
+                    Action::ManageFinalGrades(access(Some(Assistant), false, status))
+                ),
+                Err(AccessError::Denied),
+                "Assistant denied ManageFinalGrades in {status:?}"
+            );
+        }
+        // Other unit abilities, students, and non-members are denied.
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ManageFinalGrades(unit_access(view_grades_grant, status))
+            ),
+            Err(AccessError::Denied)
+        );
+        assert_eq!(
+            authorize(
+                &actor(Role::Student),
+                Action::ManageFinalGrades(access(Some(Student), false, status))
+            ),
+            Err(AccessError::Denied)
+        );
+        assert_eq!(
+            authorize(
+                &actor(Role::Teacher),
+                Action::ManageFinalGrades(access(None, false, status))
+            ),
+            Err(AccessError::Denied)
+        );
+    }
+
+    // ViewOwnFinalGrades: Student on Published/Archived only; denies Draft, staff, and admins.
+    for status in [Published, Archived] {
+        assert_eq!(
+            authorize(
+                &actor(Role::Student),
+                Action::ViewOwnFinalGrades(access(Some(Student), false, status))
+            ),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        authorize(
+            &actor(Role::Student),
+            Action::ViewOwnFinalGrades(access(Some(Student), false, Draft))
+        ),
+        Err(AccessError::Denied)
+    );
+    for (role, is_owner, who) in [
+        (Some(Teacher), true, Role::Teacher),
+        (Some(Teacher), false, Role::Teacher),
+        (Some(Assistant), false, Role::Teacher),
+        (None, false, Role::Admin),
+        (None, false, Role::Teacher),
+    ] {
+        assert_eq!(
+            authorize(
+                &actor(who),
+                Action::ViewOwnFinalGrades(access(role, is_owner, Published))
+            ),
+            Err(AccessError::Denied)
+        );
+    }
+
+    // ViewFormerFinalGrades: allowed iff has_rows == true.
+    assert_eq!(
+        authorize(
+            &actor(Role::Student),
+            Action::ViewFormerFinalGrades { has_rows: true }
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        authorize(
+            &actor(Role::Student),
+            Action::ViewFormerFinalGrades { has_rows: false }
+        ),
+        Err(AccessError::Denied)
+    );
+
+    // CourseCan::manage_final_grades matches authorize(ManageFinalGrades).is_ok().
+    for (who, course_access) in [
+        (actor(Role::Admin), non_member()),
+        (actor(Role::Admin), access(None, false, Archived)),
+        (actor(Role::Teacher), owner()),
+        (actor(Role::Teacher), member(Teacher)),
+        (actor(Role::Teacher), member(Assistant)),
+        (actor(Role::Student), member(Assistant)),
+        (actor(Role::Student), member(Student)),
+        (actor(Role::Teacher), unit_access(grade_grant, Published)),
+        (actor(Role::Teacher), unit_access(grade_grant, Archived)),
+        (
+            actor(Role::Teacher),
+            unit_access(view_grades_grant, Published),
+        ),
+    ] {
+        let can = course_can(&who, course_access);
+        assert_eq!(
+            can.manage_final_grades,
+            authorize(&who, Action::ManageFinalGrades(course_access)).is_ok(),
+            "{course_access:?}"
+        );
+    }
+    assert!(
+        !course_can(&actor(Role::Teacher), member(Assistant)).manage_final_grades,
+        "assistant cannot manage final grades"
     );
 }
 
@@ -1908,6 +2116,8 @@ fn an_admin_app_session_keeps_course_oversight() {
         Action::ViewGradebook(course),
         Action::ViewProgress(course),
         Action::ManageProgress(course),
+        Action::ViewFinalGrades(course),
+        Action::ManageFinalGrades(course),
     ];
     for action in actions {
         for who in [actor(Role::Admin), app_actor(Role::Admin)] {

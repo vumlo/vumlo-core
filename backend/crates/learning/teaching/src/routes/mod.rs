@@ -205,6 +205,7 @@ fn api_can(can: access::CourseCan) -> CourseCan {
         manage_roster: can.manage_roster,
         manage_course: can.manage_course,
         manage_progress: can.manage_progress,
+        manage_final_grades: can.manage_final_grades,
     }
 }
 

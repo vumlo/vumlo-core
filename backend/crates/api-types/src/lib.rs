@@ -503,6 +503,7 @@ pub struct CourseCan {
     pub manage_roster: bool,
     pub manage_course: bool,
     pub manage_progress: bool,
+    pub manage_final_grades: bool,
 }
 
 /// A course with what the caller may do in it.
@@ -1091,8 +1092,260 @@ pub struct CourseProgressQuery {
     pub status: Option<ProgressFilterStatus>,
 }
 
+/// How a grading period collects its marks (ADR-0100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeriodSourceDto {
+    WholeCourse,
+    Modules,
+    Periods,
+}
+
+/// Non-numeric final-grade status (ADR-0100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FinalStatusDto {
+    NotAttested,
+    Exempt,
+    Passed,
+    Failed,
+}
+
+/// Built-in period preset for school-mode courses (ADR-0100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeriodPresetKind {
+    SchoolYear,
+    SingleFinal,
+}
+
+/// What a final-grade history row records (ADR-0100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FinalGradeActionDto {
+    SaveDraft,
+    ApplySuggested,
+    Publish,
+}
+
+/// A course grading period (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct GradingPeriodDto {
+    pub id: Uuid,
+    pub title: String,
+    pub position: i32,
+    pub source: PeriodSourceDto,
+    pub module_ids: Vec<Uuid>,
+    pub source_period_ids: Vec<Uuid>,
+}
+
+/// Creates a grading period in a course (ADR-0100).
+#[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
+pub struct CreatePeriodRequest {
+    /// Period title, 1 to 100 characters after trimming.
+    #[garde(length(chars, min = 1, max = 100))]
+    pub title: String,
+    #[garde(skip)]
+    pub source: PeriodSourceDto,
+    /// Top-level module IDs when `source` is `modules`.
+    #[serde(default)]
+    #[garde(length(max = 500))]
+    pub module_ids: Vec<Uuid>,
+    /// Child period IDs when `source` is `periods`.
+    #[serde(default)]
+    #[garde(length(max = 500))]
+    pub source_period_ids: Vec<Uuid>,
+}
+
+/// Applies a one-click period preset to a course with 0 periods (ADR-0100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Validate, ToSchema)]
+pub struct ApplyPeriodPresetRequest {
+    #[garde(skip)]
+    pub preset: PeriodPresetKind,
+}
+
+/// Updates a grading period's title, source scope, or position (ADR-0100).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate, ToSchema)]
+pub struct UpdatePeriodRequest {
+    #[garde(inner(length(chars, min = 1, max = 100)))]
+    pub title: Option<String>,
+    #[garde(skip)]
+    pub source: Option<PeriodSourceDto>,
+    #[garde(inner(length(max = 500)))]
+    pub module_ids: Option<Vec<Uuid>>,
+    #[garde(inner(length(max = 500)))]
+    pub source_period_ids: Option<Vec<Uuid>>,
+    #[garde(inner(range(min = 0)))]
+    pub position: Option<i32>,
+}
+
+/// Reorders all grading periods of a course (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate, ToSchema)]
+pub struct ReorderPeriodsRequest {
+    #[garde(length(max = 500))]
+    pub period_ids: Vec<Uuid>,
+}
+
+/// Computed suggestion for one `(period, student)` cell from published marks only (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FinalGradeSuggestionDto {
+    /// Half-up integer suggestion (`1..=12` on `twelve`, `0..=target` on `hundred`), or `null`.
+    pub suggested_score: Option<String>,
+    /// Unrounded 2-decimal value before half-up rounding, or `null`.
+    pub raw_suggested: Option<String>,
+    /// Whether `raw_suggested >= pass_mark` on `hundred` when `pass_mark` is set; `null` otherwise.
+    pub passed: Option<bool>,
+    /// Count of in-scope assignments or child periods with unpublished draft changes.
+    pub unpublished_drafts: u32,
+    /// Count of non-exempt child periods lacking a published numeric score (`periods` rollup only).
+    pub missing_sources: u32,
+}
+
+/// Staff view of one `(period, student)` final-grade cell (ADR-0100). Never sent to students.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FinalGradeCellDto {
+    pub period_id: Uuid,
+    pub draft_score: Option<String>,
+    pub draft_status: Option<FinalStatusDto>,
+    pub draft_comment: Option<String>,
+    pub published_score: Option<String>,
+    pub published_status: Option<FinalStatusDto>,
+    pub published_comment: Option<String>,
+    pub published_at: Option<DateTime<Utc>>,
+    pub has_unpublished_changes: bool,
+    #[serde(flatten)]
+    pub suggestion: FinalGradeSuggestionDto,
+}
+
+/// One student row on the staff final-grades board (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FinalGradeBoardRowDto {
+    pub user_id: Uuid,
+    pub name: String,
+    pub surname: String,
+    #[serde(default)]
+    pub former: bool,
+    pub cells: Vec<FinalGradeCellDto>,
+}
+
+/// Staff final-grades board for a course (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FinalGradeBoardResponse {
+    pub periods: Vec<GradingPeriodDto>,
+    pub grading_scale: GradingScale,
+    /// Course target points on `hundred`; `null` on `twelve`.
+    pub target: Option<String>,
+    /// Course pass mark on `hundred` when configured; `null` otherwise.
+    pub pass_mark: Option<String>,
+    pub rows: Vec<FinalGradeBoardRowDto>,
+    pub next_cursor: Option<String>,
+}
+
+/// Saves or clears a draft final grade for one student in one period (ADR-0100).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate, ToSchema)]
+pub struct SaveFinalGradeRequest {
+    /// Decimal string (`1..=12` integer on `twelve`, `0..=target` up to 2dp on `hundred`), or
+    /// `null` to clear. A JSON number is rejected.
+    #[serde(default, deserialize_with = "optional_points_text")]
+    #[garde(skip)]
+    pub score: Option<String>,
+    #[serde(default)]
+    #[garde(skip)]
+    pub status: Option<FinalStatusDto>,
+    /// Plain text, 1 to 4000 characters after trimming; `null` or blank clears the comment.
+    #[serde(default)]
+    #[garde(inner(length(chars, max = 4000)))]
+    pub comment: Option<String>,
+}
+
+/// Bulk-applies system suggestions into draft cells for a period (ADR-0100).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate, ToSchema)]
+pub struct ApplySuggestedRequest {
+    /// Target active students; `null` or omitted applies to all active students.
+    #[serde(default)]
+    #[garde(inner(length(max = MAX_PUBLISH_STUDENTS)))]
+    pub student_ids: Option<Vec<Uuid>>,
+    /// When `true`, overwrites existing draft `score` or `status`. Defaults to `false`.
+    #[serde(default)]
+    #[garde(skip)]
+    pub overwrite: bool,
+}
+
+/// Result of applying suggested final grades to draft cells (ADR-0100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ApplySuggestedResponse {
+    pub applied_count: u32,
+    pub skipped_count: u32,
+}
+
+/// Publishes draft final grades for a period (ADR-0100).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate, ToSchema)]
+pub struct PublishFinalGradesRequest {
+    /// Target active students; `null` or omitted publishes all active students with unpublished changes.
+    #[serde(default)]
+    #[garde(inner(length(max = MAX_PUBLISH_STUDENTS)))]
+    pub student_ids: Option<Vec<Uuid>>,
+}
+
+/// One immutable audit/history entry for a `(period, student)` final grade (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FinalGradeHistoryEntryDto {
+    pub id: Uuid,
+    pub action: FinalGradeActionDto,
+    pub score: Option<String>,
+    pub status: Option<FinalStatusDto>,
+    pub comment: Option<String>,
+    pub actor: Option<GradeActor>,
+    pub at: DateTime<Utc>,
+}
+
+/// A student's published final grade for one period (ADR-0100). Never carries draft fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StudentPeriodFinalGradeDto {
+    pub period_id: Uuid,
+    pub period_title: String,
+    pub position: i32,
+    pub source: PeriodSourceDto,
+    pub score: Option<String>,
+    pub status: Option<FinalStatusDto>,
+    pub comment: Option<String>,
+    pub published_at: DateTime<Utc>,
+}
+
+/// Published final grades of the caller in one course (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MyCourseFinalGradesResponse {
+    pub course_id: Uuid,
+    pub grading_scale: GradingScale,
+    pub target: Option<String>,
+    pub periods: Vec<StudentPeriodFinalGradeDto>,
+}
+
+/// One course's published final grades on the student `/grades` overview (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MyFinalGradesCourseEntryDto {
+    pub course_id: Uuid,
+    pub course_title: String,
+    pub course_code: String,
+    pub term_name: Option<String>,
+    #[serde(default)]
+    pub former: bool,
+    pub grading_scale: GradingScale,
+    pub target: Option<String>,
+    pub periods: Vec<StudentPeriodFinalGradeDto>,
+}
+
+/// Published final grades across all open and former courses of the caller (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MyFinalGradesResponse {
+    pub courses: Vec<MyFinalGradesCourseEntryDto>,
+}
+
 #[cfg(test)]
 mod content_tests;
 
 #[cfg(test)]
 mod progress_tests;
+
+#[cfg(test)]
+mod final_grades_tests;
