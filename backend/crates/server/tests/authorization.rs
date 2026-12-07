@@ -36,6 +36,8 @@ struct Ctx {
     file: Uuid,
     /// An announcement the owner published in the course.
     announcement: Uuid,
+    /// A grading period of the course.
+    period: Uuid,
 }
 
 type Call = (&'static str, String, Option<Value>);
@@ -263,6 +265,74 @@ fn operations(c: &Ctx, other_user: Uuid) -> Vec<Call> {
         ),
         call("GET", format!("/courses/{}/my-progress", c.course), None),
         call("GET", format!("/courses/{}/progress", c.course), None),
+        call(
+            "GET",
+            format!("/courses/{}/final-grades/periods", c.course),
+            None,
+        ),
+        call(
+            "POST",
+            format!("/courses/{}/final-grades/periods", c.course),
+            Some(json!({"title": "Term X", "source": "whole_course"})),
+        ),
+        call(
+            "POST",
+            format!("/courses/{}/final-grades/periods/preset", c.course),
+            Some(json!({"preset": "single_final"})),
+        ),
+        call(
+            "PATCH",
+            format!("/courses/{}/final-grades/periods/{}", c.course, c.period),
+            Some(json!({"title": "Term Y"})),
+        ),
+        call(
+            "DELETE",
+            format!("/courses/{}/final-grades/periods/{}", c.course, c.period),
+            None,
+        ),
+        call(
+            "PUT",
+            format!("/courses/{}/final-grades/periods/order", c.course),
+            Some(json!({"period_ids": [c.period]})),
+        ),
+        call("GET", format!("/courses/{}/final-grades", c.course), None),
+        call(
+            "PUT",
+            format!(
+                "/courses/{}/final-grades/periods/{}/students/{}",
+                c.course, c.period, c.student
+            ),
+            Some(json!({"score": "10", "status": null, "comment": null})),
+        ),
+        call(
+            "POST",
+            format!(
+                "/courses/{}/final-grades/periods/{}/apply-suggested",
+                c.course, c.period
+            ),
+            Some(json!({"overwrite": false})),
+        ),
+        call(
+            "POST",
+            format!(
+                "/courses/{}/final-grades/periods/{}/publish",
+                c.course, c.period
+            ),
+            Some(json!({})),
+        ),
+        call(
+            "GET",
+            format!(
+                "/courses/{}/final-grades/periods/{}/students/{}/history",
+                c.course, c.period, c.student
+            ),
+            None,
+        ),
+        call(
+            "GET",
+            format!("/courses/{}/my-final-grades", c.course),
+            None,
+        ),
         call(
             "PUT",
             format!("/assignments/{}/grades/{}", c.assignment, c.student),
@@ -575,6 +645,16 @@ async fn build(env: &Env, admin: &Account, owner: &Account, student: &Account, t
         )
         .await,
     );
+    let period = id_of(
+        &env.ok(
+            "POST",
+            &owner.token,
+            &format!("/courses/{course}/final-grades/periods"),
+            Some(json!({"title": "Final", "source": "whole_course"})),
+            201,
+        )
+        .await,
+    );
     Ctx {
         course,
         module,
@@ -591,6 +671,7 @@ async fn build(env: &Env, admin: &Account, owner: &Account, student: &Account, t
         owner: owner.id,
         file,
         announcement,
+        period,
     }
 }
 
@@ -661,6 +742,7 @@ async fn no_operation_answers_a_caller_who_may_not_use_it() {
                 format!("/courses/{}/my-grade-summary", a.course),
                 format!("/courses/{}/completion-settings", a.course),
                 format!("/courses/{}/my-progress", a.course),
+                format!("/courses/{}/my-final-grades", a.course),
                 format!("/courses/{}/info", a.course),
                 format!("/courses/{}/people", a.course),
                 format!("/courses/{}/item-meta", a.course),
@@ -761,6 +843,55 @@ async fn a_password_still_to_be_changed_and_an_assistants_root_actions_are_refus
                 "DELETE",
                 format!("/courses/{course}/groups/{}", a.link),
                 None,
+            ),
+            (
+                "POST",
+                format!("/courses/{course}/final-grades/periods"),
+                Some(json!({"title": "Term X", "source": "whole_course"})),
+            ),
+            (
+                "POST",
+                format!("/courses/{course}/final-grades/periods/preset"),
+                Some(json!({"preset": "single_final"})),
+            ),
+            (
+                "PATCH",
+                format!("/courses/{course}/final-grades/periods/{}", a.period),
+                Some(json!({"title": "Term Y"})),
+            ),
+            (
+                "DELETE",
+                format!("/courses/{course}/final-grades/periods/{}", a.period),
+                None,
+            ),
+            (
+                "PUT",
+                format!("/courses/{course}/final-grades/periods/order"),
+                Some(json!({"period_ids": [a.period]})),
+            ),
+            (
+                "PUT",
+                format!(
+                    "/courses/{course}/final-grades/periods/{}/students/{}",
+                    a.period, student.id
+                ),
+                Some(json!({"score": "10", "status": null, "comment": null})),
+            ),
+            (
+                "POST",
+                format!(
+                    "/courses/{course}/final-grades/periods/{}/apply-suggested",
+                    a.period
+                ),
+                Some(json!({"overwrite": false})),
+            ),
+            (
+                "POST",
+                format!(
+                    "/courses/{course}/final-grades/periods/{}/publish",
+                    a.period
+                ),
+                Some(json!({})),
             ),
         ];
         for (method, path, body) in root {
@@ -898,6 +1029,7 @@ async fn the_list_of_operations_is_the_api() {
             "GET /plugin-api/assignments/{id}/submissions",
             "GET /plugin-api/courses/{id}/members",
             "GET /plugin-api/courses/{id}/progress",
+            "GET /plugin-api/courses/{id}/final-grades",
             "GET /plugin-api/grades",
             "GET /plugin-api/submissions/{id}/answers",
             "GET /plugin-api/users/contact",
@@ -958,6 +1090,7 @@ async fn the_list_of_operations_is_the_api() {
             "GET /me/course-cards",
             "GET /me/work",
             "GET /me/teaching",
+            "GET /me/final-grades",
             "GET /search",
             "POST /courses",
             "GET /editor/profiles",
@@ -986,6 +1119,7 @@ async fn the_list_of_operations_is_the_api() {
             owner: any,
             file: any,
             announcement: any,
+            period: any,
         };
         let listed: BTreeSet<String> = operations(&c, any)
             .into_iter()
@@ -1296,6 +1430,94 @@ async fn plugin_progress_route_denies_user_sessions_and_requires_plugin_scope() 
             .problem(403);
 
         let reader = install("progress-reader", &[access::Scope::ProgressRead]).await;
+        let ok = env
+            .http
+            .get(&path)
+            .bearer(reader.token.expose())
+            .send()
+            .await;
+        assert_eq!(ok.status, 200, "{}", String::from_utf8_lossy(&ok.body));
+        assert_eq!(ok.header("cache-control"), "no-store");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plugin_final_grades_route_denies_user_sessions_and_requires_plugin_scope() {
+    db_test(async |pool| {
+        let mut settings = common::test_settings();
+        settings.plugins.secret_key = vumlo_config::Secret::new("0123456789abcdef0123456789abcdef");
+        let (base, state) = common::spawn_app(pool.clone(), settings).await;
+        let env = Env {
+            http: common::Http::new(&base),
+            pool,
+            base,
+        };
+        let admin = env.user("plugin-fg-authz-admin@x.edu", Role::Admin).await;
+        let app_admin = env
+            .app_user("plugin-fg-authz-app-admin@x.edu", Role::Admin)
+            .await;
+        let owner = env.user("plugin-fg-authz-owner@x.edu", Role::Teacher).await;
+        let student = env
+            .user("plugin-fg-authz-student@x.edu", Role::Student)
+            .await;
+        let (course, _module) = env.course(&owner, &[&student]).await;
+        let path = format!("/plugin-api/courses/{course}/final-grades");
+
+        // Unauthenticated requests and any human user session (bearer, web cookie, or console) are denied.
+        assert_eq!(env.http.get(&path).send().await.status, 401);
+        assert_eq!(
+            env.http.get(&path).cookie(&owner.token).send().await.status,
+            401
+        );
+        for token in [&owner.token, &student.token, &app_admin.token, &admin.token] {
+            let status = env.call("GET", token, &path, None).await.status;
+            assert!(
+                matches!(status, 401 | 403),
+                "user session must not call {path}: {status}"
+            );
+        }
+
+        // Only a plugin token granted `final_grades:read` succeeds; missing scope is 403.
+        let key = state.plugins.key.as_deref().expect("a plugin key");
+        let install = |id: &str, scopes: &[access::Scope]| {
+            let manifest = plugins::parse_manifest(
+                json!({
+                    "id": id,
+                    "version": "1",
+                    "api": "2",
+                    "scopes": access::Scope::ALL.map(access::Scope::as_str),
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .unwrap();
+            let db = state.db.clone();
+            let scopes = scopes.to_vec();
+            async move {
+                let mut conn = db.acquire().await.unwrap();
+                plugins::install(
+                    &mut conn,
+                    key,
+                    "http://127.0.0.1:9",
+                    &manifest,
+                    &scopes,
+                    &access::CourseScope::All,
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        let grades_only = install("fg-grades-only", &[access::Scope::GradesRead]).await;
+        env.http
+            .get(&path)
+            .bearer(grades_only.token.expose())
+            .send()
+            .await
+            .problem(403);
+
+        let reader = install("final-grades-reader", &[access::Scope::FinalGradesRead]).await;
         let ok = env
             .http
             .get(&path)

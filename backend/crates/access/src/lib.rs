@@ -262,6 +262,20 @@ pub enum Action {
     /// Change course completion settings (ADR-0099). Admin, course staff (including assistant),
     /// and unit grants with `EditContent` or `ManageCourses`; not in an archived course.
     ManageProgress(CourseAccess),
+    /// Read course final-grade periods, board, suggestions, and history (ADR-0100).
+    /// Staff (including assistant), admins, and unit grants with `ViewGrades`, in any status.
+    ViewFinalGrades(CourseAccess),
+    /// Create/update/delete final-grade periods, save drafts, apply suggestions, and publish final
+    /// grades (ADR-0100). Admin, owner, teacher, and unit grants with `Grade` (excludes
+    /// `CourseRole::Assistant`); not in an archived course.
+    ManageFinalGrades(CourseAccess),
+    /// Read one's own published final grades in a published or archived course (ADR-0100).
+    ViewOwnFinalGrades(CourseAccess),
+    /// Read one's own published final grades in a course one is no longer on the roster of
+    /// (ADR-0037, ADR-0100).
+    ViewFormerFinalGrades {
+        has_rows: bool,
+    },
     /// Read the mail queue and the delivery journal (ADR-0095). Console administrators only.
     ViewMail,
     /// Put dead mail back in the queue (ADR-0095). Console administrators only.
@@ -324,6 +338,9 @@ impl Action {
             Self::ViewOwnProgress(access) => Self::ViewOwnProgress(mine(access)),
             Self::ViewProgress(access) => Self::ViewProgress(mine(access)),
             Self::ManageProgress(access) => Self::ManageProgress(mine(access)),
+            Self::ViewFinalGrades(access) => Self::ViewFinalGrades(mine(access)),
+            Self::ManageFinalGrades(access) => Self::ManageFinalGrades(mine(access)),
+            Self::ViewOwnFinalGrades(access) => Self::ViewOwnFinalGrades(mine(access)),
             Self::ManageOwnAccount
             | Self::Module { .. }
             | Self::ManageUsers
@@ -335,6 +352,7 @@ impl Action {
             | Self::ViewOwnCourses
             | Self::ViewEditorProfiles
             | Self::ViewFormerGrades { .. }
+            | Self::ViewFormerFinalGrades { .. }
             | Self::ManageTerms
             | Self::ViewTerms
             | Self::ManageGroups
@@ -363,7 +381,8 @@ impl Action {
             | Self::ManageGradebook(access)
             | Self::SubmitWork(access)
             | Self::MarkDone(access)
-            | Self::ManageProgress(access) => Some(access),
+            | Self::ManageProgress(access)
+            | Self::ManageFinalGrades(access) => Some(access),
             Self::ManageOwnAccount
             | Self::Module { .. }
             | Self::ManageUsers
@@ -392,6 +411,9 @@ impl Action {
             | Self::ViewSubmissions(_)
             | Self::ViewOwnProgress(_)
             | Self::ViewProgress(_)
+            | Self::ViewFinalGrades(_)
+            | Self::ViewOwnFinalGrades(_)
+            | Self::ViewFormerFinalGrades { .. }
             | Self::ManageRoster(_)
             | Self::LinkGroups(_)
             | Self::ManageTerms
@@ -478,6 +500,7 @@ pub struct CourseCan {
     pub manage_roster: bool,
     pub manage_course: bool,
     pub manage_progress: bool,
+    pub manage_final_grades: bool,
 }
 
 /// What the actor may do in the course, each answered by [`authorize`] as the API would: an
@@ -491,6 +514,7 @@ pub fn course_can(actor: &Actor, access: CourseAccess) -> CourseCan {
         manage_roster: can(Action::ChangeRoster(access)),
         manage_course: can(Action::EditCourse(access)),
         manage_progress: can(Action::ManageProgress(access)),
+        manage_final_grades: can(Action::ManageFinalGrades(access)),
     }
 }
 
@@ -597,8 +621,12 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
         }
         Action::ViewGradebook(access)
         | Action::ViewSubmissions(access)
-        | Action::ViewProgress(access) => {
+        | Action::ViewProgress(access)
+        | Action::ViewFinalGrades(access) => {
             is_admin || access.is_staff() || access.unit(UnitAbility::ViewGrades)
+        }
+        Action::ManageFinalGrades(access) => {
+            is_admin || access.is_owner_or_teacher() || access.unit(UnitAbility::Grade)
         }
         Action::ManageProgress(access) => {
             is_admin
@@ -612,12 +640,15 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
         Action::EditCourse(access) => {
             is_admin || access.is_staff() || access.unit(UnitAbility::ManageCourses)
         }
-        Action::ViewFormerGrades { has_rows } => has_rows,
+        Action::ViewFormerGrades { has_rows } | Action::ViewFormerFinalGrades { has_rows } => {
+            has_rows
+        }
         Action::ViewOwnGrades(access)
         | Action::SubmitWork(access)
         | Action::MarkDone(access)
         | Action::ViewOwnSubmission(access)
-        | Action::ViewOwnProgress(access) => {
+        | Action::ViewOwnProgress(access)
+        | Action::ViewOwnFinalGrades(access) => {
             access.role == Some(CourseRole::Student) && access.status.is_open_to_students()
         }
         Action::ViewContent {

@@ -1322,6 +1322,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "final-grades"
+version = "0.8.0"
+dependencies = [
+ "access",
+ "activity",
+ "api-types",
+ "auth",
+ "axum",
+ "chrono",
+ "common",
+ "content",
+ "events",
+ "files",
+ "gradebook",
+ "org",
+ "serde_json",
+ "sqlx",
+ "teaching",
+ "test-support",
+ "thiserror 2.0.21",
+ "tokio",
+ "utoipa",
+ "utoipa-axum",
+ "uuid",
+ "vumlo-config",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2223,6 +2251,7 @@ dependencies = [
  "content",
  "events",
  "files",
+ "final-grades",
  "gradebook",
  "object_store",
  "org",
@@ -3802,6 +3831,7 @@ dependencies = [
  "db",
  "events",
  "files",
+ "final-grades",
  "gradebook",
  "learning",
  "mail",

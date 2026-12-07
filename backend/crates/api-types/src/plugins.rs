@@ -286,6 +286,19 @@ pub struct PluginGrade {
     pub published_at: DateTime<Utc>,
 }
 
+/// A published final grade in a course grading period (ADR-0100). A draft is never here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PluginFinalGrade {
+    pub period_id: Uuid,
+    pub period_title: String,
+    pub student_id: Uuid,
+    /// A decimal number as text (two decimals, e.g. `"95.00"`); `null` when `status` is set.
+    pub score: Option<String>,
+    pub status: Option<crate::FinalStatusDto>,
+    pub comment: Option<String>,
+    pub published_at: DateTime<Utc>,
+}
+
 /// A submitted attempt at an assignment that its type scores by itself.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct PluginAttempt {

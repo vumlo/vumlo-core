@@ -828,3 +828,33 @@ pub async fn purge_course(conn: &mut PgConnection, course_id: Uuid) -> Result<u6
     .await?;
     Ok(result.rows_affected())
 }
+
+/// A `(student_id, assignment_id)` pair whose draft slot differs from its published slot.
+pub struct UnpublishedDraftAssignment {
+    pub student_id: Uuid,
+    pub assignment_id: Uuid,
+}
+
+/// Returns `(student_id, assignment_id)` pairs among `assignment_ids` that have unpublished draft
+/// changes (`draft_score` or `draft_feedback` differs from `published_*`). Never selects draft
+/// score or feedback values.
+pub async fn unpublished_draft_assignments(
+    conn: &mut PgConnection,
+    assignment_ids: &[Uuid],
+) -> Result<Vec<UnpublishedDraftAssignment>, sqlx::Error> {
+    if assignment_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        UnpublishedDraftAssignment,
+        r#"SELECT student_id, assignment_id
+           FROM gradebook.grades
+           WHERE assignment_id = ANY($1)
+             AND (draft_score IS DISTINCT FROM published_score
+                  OR draft_feedback IS DISTINCT FROM published_feedback)
+           ORDER BY student_id, assignment_id"#,
+        assignment_ids
+    )
+    .fetch_all(conn)
+    .await
+}

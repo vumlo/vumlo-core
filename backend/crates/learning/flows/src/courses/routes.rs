@@ -3,6 +3,7 @@
 //! function and commit; reads use a pooled connection.
 
 mod cards;
+mod export;
 mod header;
 mod lifecycle;
 mod settings;
@@ -21,6 +22,7 @@ where
 {
     OpenApiRouter::new()
         .routes(routes!(cards::get_course_cards))
+        .routes(routes!(lifecycle::create_course))
         .routes(routes!(header::get_course_info, header::update_course_info))
         .routes(routes!(header::get_people))
         .routes(routes!(lifecycle::publish_course))
@@ -29,4 +31,5 @@ where
         .routes(routes!(lifecycle::make_template))
         .routes(routes!(lifecycle::create_from_template))
         .routes(routes!(settings::put_settings))
+        .routes(routes!(export::export_gradebook))
 }

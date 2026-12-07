@@ -8,10 +8,10 @@ import { isoToLocal, localToIso } from "@/lib/format";
 import type { CourseInfo, CoursePeople, Item, ServerItemMeta, TemplateSummary } from "@/lib/api/types";
 import { at, auditRow, getDb, institutionPublic, uid, type DbCourse, type DbItem } from "../db";
 import {
-  activeStudents, activeStudentUsers, canOf, canView, checkDocument, computeCourseStandings, contentTree, courseById, courseModeOf, decimal, defaultCompletionPolicy, dueIn,
+  activeStudents, activeStudentUsers, canOf, canView, checkDocument, computeCourseStandings, contentTree, copyFinalPeriods, courseById, courseModeOf, decimal, defaultCompletionPolicy, dueIn,
   evaluateCourseCompletionForStudent, evaluateItemCompletion, fileSettings, flatItems, forbidden, formOf, gradebookSettingsOf, gradeOf, hasCompletedRuleForItem,
-  hasUnpublishedChanges, isCourseComplete, isPublished, isStaff, itemById, itemVisibleToStudent, matchesProgressStatus, memberOf, moduleOf, notFound, ownerOf, paged, problem,
-  publicUser, publishedCourseTotal, quizOf, recheckCourseProgress, removeRuleReferences, requireNotArchived, requireStaff, requireStaffAny, requireUser, requireView,
+  hasFinalGradesInCourse, hasUnpublishedChanges, initDefaultFinalPeriod, isCourseComplete, isPublished, isStaff, itemById, itemVisibleToStudent, matchesProgressStatus, memberOf, moduleOf, notFound, ownerOf, paged, problem,
+  publicUser, publishedCourseTotal, purgeCourseFinalGrades, quizOf, recheckCourseProgress, removeFinalModuleReferences, removeRuleReferences, requireNotArchived, requireStaff, requireStaffAny, requireUser, requireView,
   resolveCompletionPolicy, SESSION_KEY, sessionUser, studentConfig, submissionOf, termEnded, termName, unitForNewCourse, userById, validateAccessRule,
   visibleTrackedItems, workItem, workStatus,
 } from "../logic";
@@ -85,6 +85,7 @@ function copyContent(fromId: string, toId: string) {
   }
   if (db.completionModes[fromId]) db.completionModes[toId] = db.completionModes[fromId];
   if (db.gradebookSettings[fromId]) db.gradebookSettings[toId] = { ...db.gradebookSettings[fromId] };
+  copyFinalPeriods(fromId, toId, modMap, db);
 }
 
 function newCourse(title: string, ownerId: string, kind: "regular" | "template", termId: string | null = null, unitId: string | null = null): DbCourse {
@@ -317,6 +318,7 @@ export const coreHandlers = [
     const unitId = unitForNewCourse(u, b.unit_id);
     const c = newCourse((b.title ?? tpl.title).trim() || tpl.title, u.id, "regular", null, unitId);
     copyContent(tpl.id, c.id);
+    initDefaultFinalPeriod(c.id);
     return HttpResponse.json(publicCourse(c), { status: 201 });
   }),
   http.post(`${A}/courses`, async ({ request }) => {
@@ -326,7 +328,9 @@ export const coreHandlers = [
     const title = (b.title ?? "").trim();
     if (!title) throw problem(422, "Validation failed", undefined, [{ field: "title", message: "Give the course a title" }]);
     const unitId = unitForNewCourse(u, b.unit_id);
-    return HttpResponse.json(publicCourse(newCourse(title, u.id, "regular", b.term_id ?? null, unitId)), { status: 201 });
+    const c = newCourse(title, u.id, "regular", b.term_id ?? null, unitId);
+    initDefaultFinalPeriod(c.id);
+    return HttpResponse.json(publicCourse(c), { status: 201 });
   }),
   http.get(`${A}/courses/:id`, ({ params }) => {
     const { course, user } = requireView(String(params.id));
@@ -358,7 +362,9 @@ export const coreHandlers = [
   http.delete(`${A}/courses/:id`, ({ params }) => {
     const { course } = requireStaff(String(params.id), null);
     const db = getDb();
-    if (courseInfo(course).has_grades) throw problem(409, "Conflict", "This course already has grades, so it can’t be deleted. Archive it instead.");
+    if (courseInfo(course).has_grades || hasFinalGradesInCourse(course.id, db)) {
+      throw problem(409, "Conflict", "This course already has grades, so it can’t be deleted. Archive it instead.");
+    }
     for (const i of db.items.filter((x) => x.course_id === course.id)) {
       delete db.itemMarks[i.id];
       delete db.itemCompletions[i.id];
@@ -366,6 +372,7 @@ export const coreHandlers = [
     delete db.completionModes[course.id];
     delete db.gradebookSettings[course.id];
     delete db.courseCompletions[course.id];
+    purgeCourseFinalGrades(course.id, db);
     db.courses = db.courses.filter((c) => c.id !== course.id);
     db.modules = db.modules.filter((m) => m.course_id !== course.id);
     db.items = db.items.filter((i) => i.course_id !== course.id);
@@ -833,6 +840,7 @@ export const coreHandlers = [
     db.items = db.items.filter((i) => !ids.has(i.module_id));
     db.modules = db.modules.filter((x) => !ids.has(x.id));
     removeRuleReferences(m.course_id, removedItems, ids);
+    removeFinalModuleReferences(m.course_id, ids, db);
     recheckCourseProgress(m.course_id);
     return new HttpResponse(null, { status: 204 });
   }),

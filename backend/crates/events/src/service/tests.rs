@@ -288,6 +288,11 @@ fn every_event_has_a_dotted_kind_and_a_payload_of_ids_only() {
             student_id: id(),
         },
         Event::CourseProgressRecheck { course_id: id() },
+        Event::FinalGradePublished {
+            course_id: id(),
+            period_id: id(),
+            student_id: id(),
+        },
     ];
     let mut kinds = Vec::new();
     for event in &events {
@@ -357,6 +362,29 @@ fn course_completed_and_recheck_event_shapes() {
         recheck.payload(),
         serde_json::json!({
             "course_id": course_id,
+        })
+    );
+}
+
+#[test]
+fn final_grade_published_event_shape() {
+    let course_id = Uuid::now_v7();
+    let period_id = Uuid::now_v7();
+    let student_id = Uuid::now_v7();
+    let event = Event::FinalGradePublished {
+        course_id,
+        period_id,
+        student_id,
+    };
+
+    assert_eq!(event.kind(), "final_grade.published");
+    assert_eq!(event.version(), 1);
+    assert_eq!(
+        event.payload(),
+        serde_json::json!({
+            "course_id": course_id,
+            "period_id": period_id,
+            "student_id": student_id,
         })
     );
 }

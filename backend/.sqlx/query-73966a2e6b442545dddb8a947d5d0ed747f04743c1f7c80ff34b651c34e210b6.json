@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO teaching.courses (id, kind, title, owner_id, created_by)\n         VALUES ($1, 'regular', 'Regular Pre-0061', $3, $3),\n                ($2, 'template', 'Template Pre-0061', $3, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "73966a2e6b442545dddb8a947d5d0ed747f04743c1f7c80ff34b651c34e210b6"
+}

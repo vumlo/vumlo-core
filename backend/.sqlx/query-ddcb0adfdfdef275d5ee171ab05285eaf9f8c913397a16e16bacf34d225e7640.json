@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT student_id, assignment_id\n           FROM gradebook.grades\n           WHERE assignment_id = ANY($1)\n             AND (draft_score IS DISTINCT FROM published_score\n                  OR draft_feedback IS DISTINCT FROM published_feedback)\n           ORDER BY student_id, assignment_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "student_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "gradebook.grades",
+            "name": "student_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "assignment_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "gradebook.grades",
+            "name": "assignment_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "ddcb0adfdfdef275d5ee171ab05285eaf9f8c913397a16e16bacf34d225e7640"
+}

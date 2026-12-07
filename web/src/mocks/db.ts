@@ -1,5 +1,22 @@
 import { MOCK_NOW } from "@/lib/clock";
-import type { Attempt, CompletionMode, Course, CourseGroupLink, Group, Item, Membership, Module, Session, Subgroup, SubmissionRow, Term, User } from "@/lib/api/types";
+import type {
+  Attempt,
+  CompletionMode,
+  Course,
+  CourseGroupLink,
+  FinalGradeActionDto,
+  FinalStatusDto,
+  Group,
+  Item,
+  Membership,
+  Module,
+  PeriodSourceDto,
+  Session,
+  Subgroup,
+  SubmissionRow,
+  Term,
+  User,
+} from "@/lib/api/types";
 import type { MockMail } from "@/lib/api/gaps";
 import type { AdminInstitution, AuditKind, AuditRecord, Institution } from "@/lib/api/types";
 import type { Document } from "@/lib/api/types";
@@ -39,6 +56,36 @@ export type DbGroupMember = { group_id: string; subgroup_id: string | null; user
 export type DbLink = CourseGroupLink & { linked_on: string };
 export type DbUnit = { id: string; name: string; parent_id: string | null; created_at: string };
 export type DbCompletionRecord = { completed_at: string | null; completed_announced_at: string | null };
+export type DbFinalPeriod = {
+  id: string;
+  course_id: string;
+  title: string;
+  position: number;
+  source: PeriodSourceDto;
+  module_ids: string[];
+  source_period_ids: string[];
+};
+export type DbFinalGradeHistory = {
+  id: string;
+  action: FinalGradeActionDto;
+  score: string | null;
+  status: FinalStatusDto | null;
+  comment: string | null;
+  actor_id: string | null;
+  at: string;
+};
+export type DbFinalGrade = {
+  period_id: string;
+  student_id: string;
+  draft_score: string | null;
+  draft_status: FinalStatusDto | null;
+  draft_comment: string | null;
+  published_score: string | null;
+  published_status: FinalStatusDto | null;
+  published_comment: string | null;
+  published_at: string | null;
+  history: DbFinalGradeHistory[];
+};
 
 export type Db = {
   users: DbUser[];
@@ -80,6 +127,10 @@ export type Db = {
   itemCompletions: Record<string, Record<string, DbCompletionRecord>>;
   /** Live + monotonic course completion timestamps: `courseId -> studentId -> completion record`. */
   courseCompletions: Record<string, Record<string, DbCompletionRecord>>;
+  /** Course grading periods (ADR-0100). */
+  finalPeriods: DbFinalPeriod[];
+  /** Draft + published final grades and history per `(period_id, student_id)` (ADR-0100). */
+  finalGrades: DbFinalGrade[];
 };
 
 export const NOW_ISO = MOCK_NOW.toISOString();

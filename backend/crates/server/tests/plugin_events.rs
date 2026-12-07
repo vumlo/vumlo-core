@@ -1270,6 +1270,72 @@ impl World {
             .send()
             .await
     }
+
+    async fn list_final_periods(&self, course: Uuid) -> Vec<Value> {
+        self.env
+            .ok(
+                "GET",
+                &self.teacher.token,
+                &format!("/courses/{course}/final-grades/periods"),
+                None,
+                200,
+            )
+            .await
+            .as_array()
+            .expect("periods array")
+            .clone()
+    }
+
+    async fn create_final_period(&self, course: Uuid, title: &str) -> Uuid {
+        id_of(
+            &self
+                .env
+                .ok(
+                    "POST",
+                    &self.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({
+                        "title": title,
+                        "source": "whole_course",
+                    })),
+                    201,
+                )
+                .await,
+        )
+    }
+
+    async fn save_final_grade(&self, course: Uuid, period: Uuid, student_id: Uuid, body: Value) {
+        self.env
+            .ok(
+                "PUT",
+                &self.teacher.token,
+                &format!("/courses/{course}/final-grades/periods/{period}/students/{student_id}"),
+                Some(body),
+                200,
+            )
+            .await;
+    }
+
+    async fn publish_final_grades(
+        &self,
+        course: Uuid,
+        period: Uuid,
+        student_ids: Option<Vec<Uuid>>,
+    ) {
+        let body = match student_ids {
+            Some(ids) => json!({"student_ids": ids}),
+            None => json!({}),
+        };
+        self.env
+            .ok(
+                "POST",
+                &self.teacher.token,
+                &format!("/courses/{course}/final-grades/periods/{period}/publish"),
+                Some(body),
+                200,
+            )
+            .await;
+    }
 }
 
 #[tokio::test]
@@ -1833,4 +1899,491 @@ async fn plugin_course_progress_paginates_excludes_non_students_drafts_and_off()
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn final_grade_published_delivers_signed_ids_only_webhooks_and_ignores_drafts_and_retractions()
+ {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let (course_b, _) = w.env.course(&w.teacher, &[&w.student]).await;
+        let periods_a = w.list_final_periods(w.course).await;
+        let period_a = Uuid::parse_str(periods_a[0]["id"].as_str().unwrap()).unwrap();
+        let periods_b = w.list_final_periods(course_b).await;
+        let period_b = Uuid::parse_str(periods_b[0]["id"].as_str().unwrap()).unwrap();
+        w.forget().await;
+
+        let (url_only_a, sink_only_a) = WebhookSink::start().await;
+        let (url_all, sink_all) = WebhookSink::start().await;
+        let (url_unsub, sink_unsub) = WebhookSink::start().await;
+        let only_a = w
+            .install_plugin(
+                "fg-only-a",
+                &url_only_a,
+                &["final_grade.published"],
+                &Scope::ALL,
+                CourseScope::Only(vec![w.course]),
+            )
+            .await;
+        let all = w
+            .install_plugin(
+                "fg-all-courses",
+                &url_all,
+                &["final_grade.published"],
+                &Scope::ALL,
+                CourseScope::All,
+            )
+            .await;
+        let unsubscribed = w
+            .install_plugin(
+                "fg-unsubscribed",
+                &url_unsub,
+                &["grade.published"],
+                &Scope::ALL,
+                CourseScope::All,
+            )
+            .await;
+        w.install_plugin(
+            "fg-none",
+            "http://127.0.0.1:9",
+            &["final_grade.published"],
+            &Scope::ALL,
+            CourseScope::Only(Vec::new()),
+        )
+        .await;
+
+        // Saving draft final grades (score or status) emits NO outbox events and NO webhooks.
+        w.save_final_grade(
+            w.course,
+            period_a,
+            w.student.id,
+            json!({"score": "92.50", "comment": "Draft only"}),
+        )
+        .await;
+        w.save_final_grade(
+            course_b,
+            period_b,
+            w.student.id,
+            json!({"status": "exempt", "comment": "Draft status"}),
+        )
+        .await;
+        assert_eq!(w.outbox_count("final_grade.published", false).await, 0);
+        w.deliver_webhooks().await;
+        assert!(sink_only_a.take_verified(&only_a.secret).is_empty());
+        assert!(sink_all.take_verified(&all.secret).is_empty());
+        assert!(sink_unsub.take_verified(&unsubscribed.secret).is_empty());
+
+        // Publishing course_a and course_b delivers signed ids-only webhooks scoped by course grant.
+        w.publish_final_grades(w.course, period_a, Some(vec![w.student.id]))
+            .await;
+        w.deliver_webhooks().await;
+        w.publish_final_grades(course_b, period_b, Some(vec![w.student.id]))
+            .await;
+        w.deliver_webhooks().await;
+
+        let received_only_a = sink_only_a.take_verified(&only_a.secret);
+        assert_eq!(
+            received_only_a,
+            vec![(
+                "final_grade.published".to_owned(),
+                json!({"course_id": w.course, "period_id": period_a, "student_id": w.student.id}),
+            )]
+        );
+        assert_eq!(
+            json_keys(&received_only_a[0].1),
+            ["course_id", "period_id", "student_id"]
+        );
+
+        let received_all = sink_all.take_verified(&all.secret);
+        assert_eq!(
+            received_all,
+            vec![
+                (
+                    "final_grade.published".to_owned(),
+                    json!({"course_id": w.course, "period_id": period_a, "student_id": w.student.id}),
+                ),
+                (
+                    "final_grade.published".to_owned(),
+                    json!({"course_id": course_b, "period_id": period_b, "student_id": w.student.id}),
+                ),
+            ]
+        );
+        for (_, payload) in &received_all {
+            assert_eq!(
+                json_keys(payload),
+                ["course_id", "period_id", "student_id"]
+            );
+        }
+        assert!(sink_unsub.take_verified(&unsubscribed.secret).is_empty());
+
+        let db_only_a = w.delivery_states_for("fg-only-a").await;
+        assert_eq!(db_only_a.len(), 1);
+        assert!(db_only_a.iter().all(|(_, _, delivered)| *delivered));
+        let db_all = w.delivery_states_for("fg-all-courses").await;
+        assert_eq!(db_all.len(), 2);
+        assert!(db_all.iter().all(|(_, _, delivered)| *delivered));
+        assert!(w.delivery_states_for("fg-none").await.is_empty());
+        assert!(w.delivery_states_for("fg-unsubscribed").await.is_empty());
+
+        // Retracting a published final grade emits NO final_grade.published event and NO webhook.
+        let outbox_before_retract = w.outbox_count("final_grade.published", false).await;
+        w.save_final_grade(
+            w.course,
+            period_a,
+            w.student.id,
+            json!({"score": null, "status": null, "comment": null}),
+        )
+        .await;
+        w.publish_final_grades(w.course, period_a, Some(vec![w.student.id]))
+            .await;
+        w.deliver_webhooks().await;
+        assert_eq!(
+            w.outbox_count("final_grade.published", false).await,
+            outbox_before_retract,
+            "retracting a final grade must not emit final_grade.published"
+        );
+        assert!(sink_only_a.take_verified(&only_a.secret).is_empty());
+        assert!(sink_all.take_verified(&all.secret).is_empty());
+
+        // Re-publishing with no draft changes also emits nothing.
+        w.publish_final_grades(w.course, period_a, None).await;
+        w.deliver_webhooks().await;
+        assert_eq!(
+            w.outbox_count("final_grade.published", false).await,
+            outbox_before_retract
+        );
+        assert!(sink_only_a.take_verified(&only_a.secret).is_empty());
+        assert!(sink_all.take_verified(&all.secret).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plugin_course_final_grades_enforces_scope_course_grant_auth_and_not_found() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let (course_b, _) = w.env.course(&w.teacher, &[&w.student]).await;
+
+        let spec = w.env.http.get("/openapi.json").send().await.json();
+        assert!(
+            spec["paths"]["/api/v1/plugin-api/courses/{id}/final-grades"]["get"].is_object(),
+            "missing GET /api/v1/plugin-api/courses/{{id}}/final-grades in OpenAPI"
+        );
+        for schema in [
+            "PluginFinalGrade",
+            "FinalStatusDto",
+            "Page_PluginFinalGrade",
+        ] {
+            assert!(
+                spec["components"]["schemas"][schema].is_object(),
+                "missing {schema} in OpenAPI"
+            );
+        }
+
+        let grades_only = w
+            .install_plugin(
+                "fg-grades-only",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::GradesRead],
+                CourseScope::All,
+            )
+            .await;
+        let only_a = w
+            .install_plugin(
+                "fg-only-a",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::FinalGradesRead],
+                CourseScope::Only(vec![w.course]),
+            )
+            .await;
+        let none = w
+            .install_plugin(
+                "fg-none",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::FinalGradesRead],
+                CourseScope::Only(Vec::new()),
+            )
+            .await;
+        let all = w
+            .install_plugin(
+                "fg-all",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::FinalGradesRead],
+                CourseScope::All,
+            )
+            .await;
+
+        let unknown = Uuid::now_v7();
+        let path_a = format!("/courses/{}/final-grades", w.course);
+        let path_b = format!("/courses/{course_b}/final-grades");
+        let path_unknown = format!("/courses/{unknown}/final-grades");
+
+        // Holding grades:read + CourseScope::All without final_grades:read is always 403.
+        for path in [&path_a, &path_b, &path_unknown] {
+            w.plugin_get(&grades_only, path).await.problem(403);
+        }
+
+        // CourseScope::Only([course_a]): 200 for course_a, 403 for course_b and unknown (no leak).
+        assert_eq!(w.plugin_get(&only_a, &path_a).await.status, 200);
+        w.plugin_get(&only_a, &path_b).await.problem(403);
+        w.plugin_get(&only_a, &path_unknown).await.problem(403);
+
+        // CourseScope::Only([]): 403 even on course_a.
+        w.plugin_get(&none, &path_a).await.problem(403);
+
+        // CourseScope::All: 200 on real courses, 404 on unknown course.
+        assert_eq!(w.plugin_get(&all, &path_a).await.status, 200);
+        assert_eq!(w.plugin_get(&all, &path_b).await.status, 200);
+        w.plugin_get(&all, &path_unknown).await.problem(404);
+
+        // Missing token and human user tokens are denied (401/403).
+        common::Http::new(&w.env.base)
+            .get(&format!("/plugin-api{path_a}"))
+            .send()
+            .await
+            .problem(401);
+        for user_token in [&w.teacher.token, &w.student.token, &w.admin.token] {
+            let resp = common::Http::new(&w.env.base)
+                .get(&format!("/plugin-api{path_a}"))
+                .bearer(user_token)
+                .send()
+                .await;
+            assert!(
+                matches!(resp.status, 401 | 403),
+                "user token must not access plugin final-grades endpoint: {}",
+                resp.status
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plugin_course_final_grades_excludes_drafts_and_retracted_paginates_filters_updated_since_and_has_no_pii()
+ {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let s3 = w.env.user("fg-s3@x.edu", Role::Student).await;
+        for user in [&w.other_student, &s3] {
+            w.env
+                .ok(
+                    "PUT",
+                    &w.teacher.token,
+                    &format!("/courses/{}/members/{}", w.course, user.id),
+                    Some(json!({"role": "student"})),
+                    200,
+                )
+                .await;
+        }
+
+        let periods = w.list_final_periods(w.course).await;
+        let period_1 = Uuid::parse_str(periods[0]["id"].as_str().unwrap()).unwrap();
+        let period_2 = w.create_final_period(w.course, "Resit").await;
+
+        let reader = w
+            .install_plugin(
+                "fg-reader",
+                "http://127.0.0.1:9",
+                &[],
+                &[Scope::FinalGradesRead],
+                CourseScope::All,
+            )
+            .await;
+
+        // Draft-only row for other_student in period_1 must never appear.
+        w.save_final_grade(
+            w.course,
+            period_1,
+            w.other_student.id,
+            json!({"score": "77.00", "comment": "Private draft"}),
+        )
+        .await;
+
+        // Publish batch 1: student in period_1, then save a newer unpublished draft that must not leak.
+        w.save_final_grade(
+            w.course,
+            period_1,
+            w.student.id,
+            json!({"score": "91.50", "comment": "Published remark"}),
+        )
+        .await;
+        w.publish_final_grades(w.course, period_1, Some(vec![w.student.id]))
+            .await;
+        w.save_final_grade(
+            w.course,
+            period_1,
+            w.student.id,
+            json!({"score": "99.00", "comment": "Newer draft remark"}),
+        )
+        .await;
+
+        // Publish and retract a grade for other_student in period_2: retracted rows must be excluded.
+        w.save_final_grade(
+            w.course,
+            period_2,
+            w.other_student.id,
+            json!({"score": "65.00", "comment": "Temporary"}),
+        )
+        .await;
+        w.publish_final_grades(w.course, period_2, Some(vec![w.other_student.id]))
+            .await;
+        w.save_final_grade(
+            w.course,
+            period_2,
+            w.other_student.id,
+            json!({"score": null, "status": null, "comment": null}),
+        )
+        .await;
+        w.publish_final_grades(w.course, period_2, Some(vec![w.other_student.id]))
+            .await;
+
+        // Publish batch 2: s3 in period_1 (numeric).
+        w.save_final_grade(
+            w.course,
+            period_1,
+            s3.id,
+            json!({"score": "84.25", "comment": null}),
+        )
+        .await;
+        w.publish_final_grades(w.course, period_1, Some(vec![s3.id]))
+            .await;
+
+        // Publish batch 3: s3 in period_2 (status + comment).
+        w.save_final_grade(
+            w.course,
+            period_2,
+            s3.id,
+            json!({"status": "exempt", "comment": "Olympiad winner"}),
+        )
+        .await;
+        w.publish_final_grades(w.course, period_2, Some(vec![s3.id]))
+            .await;
+
+        // Cursor-paginate with limit=1 across all 3 published items; check no-store, shape, and zero PII.
+        let mut cursor: Option<String> = None;
+        let mut pages = Vec::new();
+        for page_idx in 0..3 {
+            let query = match &cursor {
+                Some(c) => format!("/courses/{}/final-grades?limit=1&cursor={c}", w.course),
+                None => format!("/courses/{}/final-grades?limit=1", w.course),
+            };
+            let resp = w.plugin_get(&reader, &query).await;
+            assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+            assert_eq!(resp.header("cache-control"), "no-store");
+            let body_text = String::from_utf8_lossy(&resp.body);
+            assert!(
+                !body_text.contains("@x.edu")
+                    && !body_text.contains("Test")
+                    && !body_text.contains("User")
+                    && !body_text.contains("Private draft")
+                    && !body_text.contains("Newer draft remark")
+                    && !body_text.contains("99.00")
+                    && !body_text.contains("Temporary"),
+                "draft, retracted, or PII leaked into plugin final-grades response: {body_text}"
+            );
+
+            let body = resp.json();
+            assert_eq!(json_keys(&body), ["items", "next_cursor"]);
+            let items = body["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1, "page {page_idx}: {body}");
+            assert_eq!(
+                json_keys(&items[0]),
+                [
+                    "comment",
+                    "period_id",
+                    "period_title",
+                    "published_at",
+                    "score",
+                    "status",
+                    "student_id",
+                ]
+            );
+            pages.push(items[0].clone());
+            cursor = body["next_cursor"].as_str().map(str::to_owned);
+            if page_idx < 2 {
+                assert!(cursor.is_some(), "expected next_cursor on page {page_idx}");
+            } else {
+                assert!(cursor.is_none(), "expected null next_cursor on final page");
+            }
+        }
+
+        // Verify exact published values for each of the 3 rows in published_at order.
+        assert_eq!(pages[0]["period_id"], json!(period_1));
+        assert_eq!(pages[0]["period_title"], "Final");
+        assert_eq!(pages[0]["student_id"], json!(w.student.id));
+        assert_eq!(pages[0]["score"], "91.50");
+        assert_eq!(pages[0]["status"], Value::Null);
+        assert_eq!(pages[0]["comment"], "Published remark");
+
+        assert_eq!(pages[1]["period_id"], json!(period_1));
+        assert_eq!(pages[1]["period_title"], "Final");
+        assert_eq!(pages[1]["student_id"], json!(s3.id));
+        assert_eq!(pages[1]["score"], "84.25");
+        assert_eq!(pages[1]["status"], Value::Null);
+        assert_eq!(pages[1]["comment"], Value::Null);
+
+        assert_eq!(pages[2]["period_id"], json!(period_2));
+        assert_eq!(pages[2]["period_title"], "Resit");
+        assert_eq!(pages[2]["student_id"], json!(s3.id));
+        assert_eq!(pages[2]["score"], Value::Null);
+        assert_eq!(pages[2]["status"], "exempt");
+        assert_eq!(pages[2]["comment"], "Olympiad winner");
+
+        // `updated_since` is inclusive on `published_at`.
+        let ts_batch_2 = pages[1]["published_at"].as_str().unwrap();
+        let since_resp = w
+            .plugin_get(
+                &reader,
+                &format!(
+                    "/courses/{}/final-grades?updated_since={}",
+                    w.course,
+                    urlencoding(ts_batch_2)
+                ),
+            )
+            .await;
+        assert_eq!(since_resp.status, 200);
+        assert_eq!(since_resp.header("cache-control"), "no-store");
+        let since_items = since_resp.json()["items"].as_array().unwrap().clone();
+        assert_eq!(since_items.len(), 2);
+        assert_eq!(since_items[0]["student_id"], json!(s3.id));
+        assert_eq!(since_items[0]["period_id"], json!(period_1));
+        assert_eq!(since_items[1]["student_id"], json!(s3.id));
+        assert_eq!(since_items[1]["period_id"], json!(period_2));
+
+        let future_resp = w
+            .plugin_get(
+                &reader,
+                &format!(
+                    "/courses/{}/final-grades?updated_since=2099-01-01T00:00:00Z",
+                    w.course
+                ),
+            )
+            .await;
+        assert_eq!(future_resp.status, 200);
+        let future_body = future_resp.json();
+        assert_eq!(future_body["items"], json!([]));
+        assert_eq!(future_body["next_cursor"], Value::Null);
+
+        // Query validation checks.
+        for bad in [
+            format!("/courses/{}/final-grades?cursor=bad-cursor", w.course),
+            format!("/courses/{}/final-grades?limit=0", w.course),
+            format!("/courses/{}/final-grades?limit=101", w.course),
+            format!(
+                "/courses/{}/final-grades?updated_since=not-a-timestamp",
+                w.course
+            ),
+        ] {
+            w.plugin_get(&reader, &bad).await.problem(422);
+        }
+    })
+    .await;
+}
+
+fn urlencoding(ts: &str) -> String {
+    ts.replace('+', "%2B").replace(':', "%3A")
 }

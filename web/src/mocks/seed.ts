@@ -502,11 +502,25 @@ export function createSeed(): Db {
   const itemMarks: Db["itemMarks"] = {
     [lBfs]: { [s305[0]!]: at("2026-10-16 14:00"), [s305[1]!]: at("2026-10-16 15:00") },
   };
+  const finalPeriods: Db["finalPeriods"] =
+    institution.mode === "university"
+      ? courses
+          .filter((c) => c.kind === "regular")
+          .map((c) => ({
+            id: uid(`fg:period:${c.id}:final`),
+            course_id: c.id,
+            title: "Final",
+            position: 0,
+            source: "whole_course" as const,
+            module_ids: [],
+            source_period_ids: [],
+          }))
+      : [];
 
   const db: Db = {
     users, units, unitRoles, unitAbilities, terms, groups, subgroups, groupMembers, courses, members, links, modules, items, submissions, grades, sessions, audit, institution,
     mail: [], signups: [], resets: [], formResponses: {}, quizResults, files, fileMax: 52428800,
-    completionModes, gradebookSettings, itemMarks, itemCompletions: {}, courseCompletions: {},
+    completionModes, gradebookSettings, itemMarks, itemCompletions: {}, courseCompletions: {}, finalPeriods, finalGrades: [],
   };
   backfillSeedProgress(db);
   return db;

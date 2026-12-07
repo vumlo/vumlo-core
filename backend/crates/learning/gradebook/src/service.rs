@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::export;
 use super::layout;
 use super::model::{
-    Cell, Feedback, FeedbackInput, FieldProblem, GradeInput, GradebookPage, GradebookRow,
+    Cell, Column, Feedback, FeedbackInput, FieldProblem, GradeInput, GradebookPage, GradebookRow,
     HistoryEntry, LayoutView, ModelError, MyGrade, PublishedGrade, RowTotals, Score, Students,
     TeachingOverview,
 };
@@ -37,7 +37,8 @@ use common::{Page, PageParams};
 use content::{self, ContentError, OpenError, OpenedAssignment};
 use events::{self, AuditEntry, Event, EventsError};
 pub use groups::{
-    GroupInput, SettingsPatch, course_pass_mark, create_group, delete_group, my_summary, place,
+    GroupInput, PeriodSuggestionInputs, SettingsPatch, SuggestionAssignment, course_pass_mark,
+    course_target, create_group, delete_group, my_summary, period_suggestion_inputs, place,
     published_totals, save_group, structure, update_settings,
 };
 use teaching::{self, TeachingError};
@@ -667,15 +668,24 @@ pub async fn purge_module(conn: &mut PgConnection, module_id: Uuid) -> Result<u6
     Ok(repo::purge_module(conn, module_id).await?)
 }
 
-/// The gradebook of a course as a workbook, with the course title for its file name. Staff and
-/// admins; the published marks only (ADR-0090). Read from one snapshot: the caller opens a
-/// read-only `REPEATABLE READ` transaction, as for the gradebook page.
-pub async fn export(
+/// Snapshot of a course's published gradebook data for workbook export (ADR-0090, ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSnapshot {
+    pub title: String,
+    pub columns: Vec<Column>,
+    pub layout: Option<LayoutView>,
+    pub rows: Vec<GradebookRow>,
+}
+
+/// Loads the course title, columns, optional layout, and all student rows for workbook export.
+/// Staff and admins; the published marks only (ADR-0090). Read from one snapshot: the caller
+/// opens a read-only `REPEATABLE READ` transaction, as for the gradebook page.
+pub async fn export_snapshot(
     conn: &mut PgConnection,
     actor: &Actor,
     with_totals: bool,
     course_id: Uuid,
-) -> Result<(String, Vec<u8>), GradebookError> {
+) -> Result<ExportSnapshot, GradebookError> {
     // The columns and the layout come with every page and are the same in all of them.
     let columns;
     let layout;
@@ -710,8 +720,28 @@ pub async fn export(
             other => GradebookError::Teaching(other),
         })?
         .title;
-    let table = export::table(&columns, layout.as_ref(), &rows);
-    Ok((title, export::workbook(&table)?))
+    Ok(ExportSnapshot {
+        title,
+        columns,
+        layout,
+        rows,
+    })
+}
+
+/// Renders an [`ExportSnapshot`] together with optional final-grade columns into XLSX bytes.
+pub fn export_workbook(
+    snapshot: &ExportSnapshot,
+    final_columns: &[export::FinalColumn],
+    final_rows: &[Vec<export::FinalCell>],
+) -> Result<Vec<u8>, GradebookError> {
+    let table = export::table_with_finals(
+        &snapshot.columns,
+        snapshot.layout.as_ref(),
+        &snapshot.rows,
+        final_columns,
+        final_rows,
+    );
+    Ok(export::workbook(&table)?)
 }
 
 /// Students read per page when the gradebook is exported.

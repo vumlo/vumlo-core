@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM final_grades.period_modules WHERE period_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2df19b49f39a5994520902e0751c9444d77e1c4673c600aded5cabf8ced7de72"
+}

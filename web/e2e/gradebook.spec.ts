@@ -19,7 +19,7 @@ test("the gradebook shows a total per student and opens the Structure mode", asy
   await expect(page.getByRole("columnheader", { name: /^Total/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download Excel" })).toHaveAttribute("href", /\/gradebook\/export\.xlsx$/);
   const modes = page.getByRole("group", { name: "Gradebook mode" });
-  await expect(modes.getByRole("button", { name: "Grade" })).toHaveAttribute("aria-pressed", "true");
+  await expect(modes.getByRole("button", { name: "Grade", exact: true })).toHaveAttribute("aria-pressed", "true");
   await modes.getByRole("button", { name: "Structure" }).click();
   await expect(page.getByRole("heading", { name: "Total", exact: true })).toBeVisible();
   await expect(page.getByLabel("Target points")).toHaveValue("100");

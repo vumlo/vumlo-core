@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth.users (id, email, name, surname, role)\n         VALUES ($1, 'backfill-owner@x.edu', 'Backfill', 'Owner', 'teacher')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "85d50509847d861febc372a81b3e9718864276229eec8dde6529988a34425c39"
+}

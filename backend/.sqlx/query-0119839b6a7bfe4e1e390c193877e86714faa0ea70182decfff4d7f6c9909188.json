@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE final_grades.periods p\n         SET position = v.pos, updated_at = now()\n         FROM unnest($2::uuid[], $3::integer[]) AS v(id, pos)\n         WHERE p.id = v.id AND p.course_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0119839b6a7bfe4e1e390c193877e86714faa0ea70182decfff4d7f6c9909188"
+}

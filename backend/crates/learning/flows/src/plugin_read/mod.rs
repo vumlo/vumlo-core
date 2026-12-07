@@ -8,16 +8,17 @@ mod model;
 mod repo;
 mod service;
 
+pub use final_grades::FinalStatus;
 pub use model::{
     Cursor, MailAudience, MailPerson, MailRecipients, MailTarget, PluginAnnouncement,
-    PluginAnswers, PluginAssignment, PluginAttempt, PluginContact, PluginDeletion, PluginGrade,
-    PluginList, PluginMember, PluginPage, PluginStudentProgress, PluginSubmission,
-    PluginSubmissionRow,
+    PluginAnswers, PluginAssignment, PluginAttempt, PluginContact, PluginDeletion,
+    PluginFinalGrade, PluginGrade, PluginList, PluginMember, PluginPage, PluginStudentProgress,
+    PluginSubmission, PluginSubmissionRow,
 };
 pub use service::{
     Deleted, PluginReadError, announcements, answers, assignment, assignments, attempts, contacts,
-    course_progress, deleted, grades, mail_recipients, members, reportable_assignment,
-    reportable_course, reportable_submission, submission, submissions,
+    course_final_grades, course_progress, deleted, grades, mail_recipients, members,
+    reportable_assignment, reportable_course, reportable_submission, submission, submissions,
 };
 
 #[cfg(test)]

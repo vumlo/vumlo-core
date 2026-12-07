@@ -112,11 +112,25 @@ test("a viewer sees grades and no edit control", async ({ page }) => {
   await tab(page, "Gradebook").click();
   await expect(page.getByRole("columnheader", { name: /^Total/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download Excel" })).toBeVisible();
-  // Grading and the structure need `grade`: a viewer has no mode switch, no structure save and no publishing.
-  await expect(page.getByRole("group", { name: "Gradebook mode" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Structure", exact: true })).toHaveCount(0);
+  // Grading and the structure need `grade`, while Final grades is available read-only via `view_grades`.
+  const modes = page.getByRole("group", { name: "Gradebook mode" });
+  await expect(modes).toBeVisible();
+  await expect(modes.getByRole("button", { name: "Grade", exact: true })).toBeVisible();
+  await expect(modes.getByRole("button", { name: "Final grades", exact: true })).toBeVisible();
+  await expect(modes.getByRole("button", { name: "Structure", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save settings" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Publish .*draft/i })).toHaveCount(0);
+
+  // Switching to Final grades renders read-only for a viewer.
+  await modes.getByRole("button", { name: "Final grades", exact: true }).click();
+  const finalBoard = page.getByRole("table", { name: "Final grades" });
+  await expect(finalBoard).toBeVisible();
+  await expect(page.getByRole("button", { name: "Period settings" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Apply suggested" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Publish/ })).toHaveCount(0);
+  await expect(finalBoard.getByRole("button", { name: "Edit final grade" })).toHaveCount(0);
+  await modes.getByRole("button", { name: "Grade", exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: /^Total/ })).toBeVisible();
 
   // A cell opens the work to read; nothing on it saves a grade.
   await page.getByRole("gridcell").getByRole("button").first().click();

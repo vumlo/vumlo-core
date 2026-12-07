@@ -15,6 +15,7 @@ export const TEMP_PASSWORD = "temporary password";
 export const accounts = {
   student: `maya.okafor@${DOMAIN}`,
   teacher: `elena.voss@${DOMAIN}`,
+  assistant: `oksana.bondar@${DOMAIN}`,
   admin: `marta.kovalska@${DOMAIN}`,
   dean: `grace.lin@${DOMAIN}`,
   viewer: `hanna.kravets@${DOMAIN}`,

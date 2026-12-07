@@ -9,7 +9,9 @@ mod service;
 
 pub use model::{CourseCardData, CourseInfo, Template, Todo};
 pub use routes::router;
+#[cfg(test)]
+pub(crate) use service::export_parts;
 pub use service::{
-    cards, create_from_template, delete, info, make_template, people, publish, templates,
-    update_gradebook_settings, update_info,
+    cards, create, create_from_template, delete, export_gradebook, info, make_template, people,
+    publish, templates, update_gradebook_settings, update_info,
 };

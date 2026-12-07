@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pm.period_id, pm.module_id\n           FROM final_grades.period_modules pm\n           JOIN content.module_list m ON m.id = pm.module_id\n           WHERE pm.period_id = ANY($1)\n           ORDER BY m.position ASC, pm.module_id ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "period_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.period_modules",
+            "name": "period_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "module_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.period_modules",
+            "name": "module_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5fbcaae3d8d4bb29b0d3274753dc949ec2b503cdac4c3243e82a5c98ae92786e"
+}

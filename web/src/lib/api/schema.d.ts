@@ -992,8 +992,8 @@ export interface paths {
         post?: never;
         /**
          * Deletes a course with its content, members and links. The owner or an admin, in every status.
-         * @description A course in which any grade has a value or any work was submitted cannot be deleted: archive
-         *     it instead.
+         * @description A course in which any grade (assignment or final grade) has a value or any work was submitted
+         *     cannot be deleted: archive it instead.
          */
         delete: operations["delete_course"];
         options?: never;
@@ -1151,6 +1151,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/courses/{id}/final-grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads the staff final-grades board with suggestions (`ViewFinalGrades`), cursor-paginated over
+         *     students by surname, name, and id.
+         */
+        get: operations["get_board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists grading periods of a course (`ViewFinalGrades`). */
+        get: operations["get_periods"];
+        put?: never;
+        /** Creates a grading period in a course (`ManageFinalGrades`; not on archived courses). */
+        post: operations["post_period"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Reorders all grading periods of a course (`ManageFinalGrades`). */
+        put: operations["put_periods_order"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods/preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Applies a one-click grading period preset when the course has 0 periods (`ManageFinalGrades`). */
+        post: operations["post_period_preset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes an empty, unreferenced grading period (`ManageFinalGrades`). */
+        delete: operations["delete_period"];
+        options?: never;
+        head?: never;
+        /** Updates a grading period's title, source scope, or position (`ManageFinalGrades`). */
+        patch: operations["patch_period"];
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/apply-suggested": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk-applies system suggestions into draft final-grade cells (`ManageFinalGrades`). */
+        post: operations["post_apply_suggested"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publishes draft final grades for one period (`ManageFinalGrades`), emitting
+         *     `final_grade.published` only when a student's published grade becomes non-empty.
+         */
+        post: operations["post_publish_final_grades"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/students/{student_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Saves or clears a draft final grade for one active student in one period (`ManageFinalGrades`). */
+        put: operations["put_draft_final_grade"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/students/{student_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists immutable history entries for one `(period, student)` cell, newest first
+         *     (`ViewFinalGrades`).
+         */
+        get: operations["get_final_grade_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/courses/{id}/gradebook": {
         parameters: {
             query?: never;
@@ -1181,8 +1345,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The gradebook of a course as an Excel workbook, for staff and admins: published marks only, with
-         *     a subtotal per group and the course total (ADR-0090).
+         * The gradebook of a course as an Excel workbook, for staff and admins: published marks and
+         *     published final grades only, with a subtotal per group and the course total (ADR-0090,
+         *     ADR-0100).
          */
         get: operations["export_gradebook"];
         put?: never;
@@ -1495,6 +1660,26 @@ export interface paths {
          *     rewritten to 1..n in one transaction.
          */
         put: operations["reorder_modules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/courses/{id}/my-final-grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads the caller's published final grades in one course (active or former student). Never
+         *     includes draft fields.
+         */
+        get: operations["get_my_final_grades"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2179,6 +2364,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/final-grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads the caller's published final grades across all open and former courses (`/grades`
+         *     overview). Never includes draft fields.
+         */
+        get: operations["get_me_final_grades"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/password": {
         parameters: {
             query?: never;
@@ -2568,6 +2773,26 @@ export interface paths {
          *     submitted; `updated_since` is that time. The scope `submissions:read`.
          */
         get: operations["list_submissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugin-api/courses/{id}/final-grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Published final grades of a course, never a draft, by the time they were published;
+         *     `updated_since` is that time. The scope `final_grades:read`.
+         */
+        get: operations["get_course_final_grades"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3350,6 +3575,24 @@ export interface components {
          * @enum {string}
          */
         AppPlatform: "windows" | "macos_arm" | "macos_intel" | "linux_deb" | "linux_appimage";
+        /** @description Applies a one-click period preset to a course with 0 periods (ADR-0100). */
+        ApplyPeriodPresetRequest: {
+            preset: components["schemas"]["PeriodPresetKind"];
+        };
+        /** @description Bulk-applies system suggestions into draft cells for a period (ADR-0100). */
+        ApplySuggestedRequest: {
+            /** @description When `true`, overwrites existing draft `score` or `status`. Defaults to `false`. */
+            overwrite?: boolean;
+            /** @description Target active students; `null` or omitted applies to all active students. */
+            student_ids?: string[] | null;
+        };
+        /** @description Result of applying suggested final grades to draft cells (ADR-0100). */
+        ApplySuggestedResponse: {
+            /** Format: int32 */
+            applied_count: number;
+            /** Format: int32 */
+            skipped_count: number;
+        };
         /** @description The assignment part of an item of kind `assignment` (ADR-0021). */
         Assignment: {
             /** @description Whether work is taken after `due_at`; set exactly when `due_at` is. */
@@ -3716,6 +3959,7 @@ export interface components {
             edit_content: boolean;
             grade: boolean;
             manage_course: boolean;
+            manage_final_grades: boolean;
             manage_progress: boolean;
             manage_roster: boolean;
             view_grades: boolean;
@@ -3901,6 +4145,16 @@ export interface components {
             parent_id?: string | null;
             title: string;
         };
+        /** @description Creates a grading period in a course (ADR-0100). */
+        CreatePeriodRequest: {
+            /** @description Top-level module IDs when `source` is `modules`. */
+            module_ids?: string[];
+            source: components["schemas"]["PeriodSourceDto"];
+            /** @description Child period IDs when `source` is `periods`. */
+            source_period_ids?: string[];
+            /** @description Period title, 1 to 100 characters after trimming. */
+            title: string;
+        };
         /** @description `ends_on` must not be before `starts_on`. */
         CreateTermRequest: {
             /** Format: date */
@@ -4031,6 +4285,81 @@ export interface components {
              */
             size: number;
         };
+        /**
+         * @description What a final-grade history row records (ADR-0100).
+         * @enum {string}
+         */
+        FinalGradeActionDto: "save_draft" | "apply_suggested" | "publish";
+        /** @description Staff final-grades board for a course (ADR-0100). */
+        FinalGradeBoardResponse: {
+            grading_scale: components["schemas"]["GradingScale"];
+            next_cursor?: string | null;
+            /** @description Course pass mark on `hundred` when configured; `null` otherwise. */
+            pass_mark?: string | null;
+            periods: components["schemas"]["GradingPeriodDto"][];
+            rows: components["schemas"]["FinalGradeBoardRowDto"][];
+            /** @description Course target points on `hundred`; `null` on `twelve`. */
+            target?: string | null;
+        };
+        /** @description One student row on the staff final-grades board (ADR-0100). */
+        FinalGradeBoardRowDto: {
+            cells: components["schemas"]["FinalGradeCellDto"][];
+            former?: boolean;
+            name: string;
+            surname: string;
+            /** Format: uuid */
+            user_id: string;
+        };
+        /** @description Staff view of one `(period, student)` final-grade cell (ADR-0100). Never sent to students. */
+        FinalGradeCellDto: components["schemas"]["FinalGradeSuggestionDto"] & {
+            draft_comment?: string | null;
+            draft_score?: string | null;
+            draft_status?: components["schemas"]["FinalStatusDto"] | null;
+            has_unpublished_changes: boolean;
+            /** Format: uuid */
+            period_id: string;
+            /** Format: date-time */
+            published_at?: string | null;
+            published_comment?: string | null;
+            published_score?: string | null;
+            published_status?: components["schemas"]["FinalStatusDto"] | null;
+        };
+        /** @description One immutable audit/history entry for a `(period, student)` final grade (ADR-0100). */
+        FinalGradeHistoryEntryDto: {
+            action: components["schemas"]["FinalGradeActionDto"];
+            actor?: components["schemas"]["GradeActor"] | null;
+            /** Format: date-time */
+            at: string;
+            comment?: string | null;
+            /** Format: uuid */
+            id: string;
+            score?: string | null;
+            status?: components["schemas"]["FinalStatusDto"] | null;
+        };
+        /** @description Computed suggestion for one `(period, student)` cell from published marks only (ADR-0100). */
+        FinalGradeSuggestionDto: {
+            /**
+             * Format: int32
+             * @description Count of non-exempt child periods lacking a published numeric score (`periods` rollup only).
+             */
+            missing_sources: number;
+            /** @description Whether `raw_suggested >= pass_mark` on `hundred` when `pass_mark` is set; `null` otherwise. */
+            passed?: boolean | null;
+            /** @description Unrounded 2-decimal value before half-up rounding, or `null`. */
+            raw_suggested?: string | null;
+            /** @description Half-up integer suggestion (`1..=12` on `twelve`, `0..=target` on `hundred`), or `null`. */
+            suggested_score?: string | null;
+            /**
+             * Format: int32
+             * @description Count of in-scope assignments or child periods with unpublished draft changes.
+             */
+            unpublished_drafts: number;
+        };
+        /**
+         * @description Non-numeric final-grade status (ADR-0100).
+         * @enum {string}
+         */
+        FinalStatusDto: "not_attested" | "exempt" | "passed" | "failed";
         /** @description The answers of one student to a form: their latest attempt (ADR-0051 point 7). */
         FormResponseRow: {
             /** @description Field id to the answer, as stored. */
@@ -4313,6 +4642,17 @@ export interface components {
         GradebookTotals: {
             draft: components["schemas"]["GradebookOutcome"];
             published: components["schemas"]["GradebookOutcome"];
+        };
+        /** @description A course grading period (ADR-0100). */
+        GradingPeriodDto: {
+            /** Format: uuid */
+            id: string;
+            module_ids: string[];
+            /** Format: int32 */
+            position: number;
+            source: components["schemas"]["PeriodSourceDto"];
+            source_period_ids: string[];
+            title: string;
         };
         /**
          * @description How points relate to the grade (ADR-0022).
@@ -4788,6 +5128,30 @@ export interface components {
             id: string;
             version: string;
         };
+        /** @description Published final grades of the caller in one course (ADR-0100). */
+        MyCourseFinalGradesResponse: {
+            /** Format: uuid */
+            course_id: string;
+            grading_scale: components["schemas"]["GradingScale"];
+            periods: components["schemas"]["StudentPeriodFinalGradeDto"][];
+            target?: string | null;
+        };
+        /** @description One course's published final grades on the student `/grades` overview (ADR-0100). */
+        MyFinalGradesCourseEntryDto: {
+            course_code: string;
+            /** Format: uuid */
+            course_id: string;
+            course_title: string;
+            former?: boolean;
+            grading_scale: components["schemas"]["GradingScale"];
+            periods: components["schemas"]["StudentPeriodFinalGradeDto"][];
+            target?: string | null;
+            term_name?: string | null;
+        };
+        /** @description Published final grades across all open and former courses of the caller (ADR-0100). */
+        MyFinalGradesResponse: {
+            courses: components["schemas"]["MyFinalGradesCourseEntryDto"][];
+        };
         /** @description A published grade as its student sees it. It has no draft field by construction. */
         MyGrade: {
             /** Format: uuid */
@@ -5031,6 +5395,21 @@ export interface components {
             /** @description Pass as `cursor` to get the next page; `null` on the last page. */
             next_cursor?: string | null;
         };
+        Page_FinalGradeHistoryEntryDto: {
+            items: {
+                action: components["schemas"]["FinalGradeActionDto"];
+                actor?: components["schemas"]["GradeActor"] | null;
+                /** Format: date-time */
+                at: string;
+                comment?: string | null;
+                /** Format: uuid */
+                id: string;
+                score?: string | null;
+                status?: components["schemas"]["FinalStatusDto"] | null;
+            }[];
+            /** @description Pass as `cursor` to get the next page; `null` on the last page. */
+            next_cursor?: string | null;
+        };
         Page_GradeHistoryEntry: {
             items: {
                 action: components["schemas"]["GradeAction"];
@@ -5152,6 +5531,23 @@ export interface components {
                 deleted_at: string;
                 /** Format: uuid */
                 id: string;
+            }[];
+            /** @description Pass as `cursor` to get the next page; `null` on the last page. */
+            next_cursor?: string | null;
+        };
+        Page_PluginFinalGrade: {
+            items: {
+                comment?: string | null;
+                /** Format: uuid */
+                period_id: string;
+                period_title: string;
+                /** Format: date-time */
+                published_at: string;
+                /** @description A decimal number as text (two decimals, e.g. `"95.00"`); `null` when `status` is set. */
+                score?: string | null;
+                status?: components["schemas"]["FinalStatusDto"] | null;
+                /** Format: uuid */
+                student_id: string;
             }[];
             /** @description Pass as `cursor` to get the next page; `null` on the last page. */
             next_cursor?: string | null;
@@ -5338,6 +5734,16 @@ export interface components {
         PasswordResetRequest: {
             email: string;
         };
+        /**
+         * @description Built-in period preset for school-mode courses (ADR-0100).
+         * @enum {string}
+         */
+        PeriodPresetKind: "school_year" | "single_final";
+        /**
+         * @description How a grading period collects its marks (ADR-0100).
+         * @enum {string}
+         */
+        PeriodSourceDto: "whole_course" | "modules" | "periods";
         /** @description One person on a course. */
         PersonRow: {
             /** @description Staff only: students never get another person's address. */
@@ -5429,6 +5835,20 @@ export interface components {
             deleted_at: string;
             /** Format: uuid */
             id: string;
+        };
+        /** @description A published final grade in a course grading period (ADR-0100). A draft is never here. */
+        PluginFinalGrade: {
+            comment?: string | null;
+            /** Format: uuid */
+            period_id: string;
+            period_title: string;
+            /** Format: date-time */
+            published_at: string;
+            /** @description A decimal number as text (two decimals, e.g. `"95.00"`); `null` when `status` is set. */
+            score?: string | null;
+            status?: components["schemas"]["FinalStatusDto"] | null;
+            /** Format: uuid */
+            student_id: string;
         };
         /** @description A published grade. A draft is never here. */
         PluginGrade: {
@@ -5606,6 +6026,11 @@ export interface components {
             /** Format: int64 */
             total_count: number;
         };
+        /** @description Publishes draft final grades for a period (ADR-0100). */
+        PublishFinalGradesRequest: {
+            /** @description Target active students; `null` or omitted publishes all active students with unpublished changes. */
+            student_ids?: string[] | null;
+        };
         /** @description Copies draft to published. The body is required and has no default. */
         PublishGradesRequest: {
             /** @description `"all"` or a list of student ids. */
@@ -5711,6 +6136,10 @@ export interface components {
              */
             parent_id?: string | null;
         };
+        /** @description Reorders all grading periods of a course (ADR-0100). */
+        ReorderPeriodsRequest: {
+            period_ids: string[];
+        };
         /** @description The members a group must have after a rollover (ADR-0037). */
         ReplaceMembersRequest: {
             /**
@@ -5756,6 +6185,17 @@ export interface components {
          */
         SaveDraftRequest: {
             content: Record<string, never>;
+        };
+        /** @description Saves or clears a draft final grade for one student in one period (ADR-0100). */
+        SaveFinalGradeRequest: {
+            /** @description Plain text, 1 to 4000 characters after trimming; `null` or blank clears the comment. */
+            comment?: string | null;
+            /**
+             * @description Decimal string (`1..=12` integer on `twelve`, `0..=target` up to 2dp on `hundred`), or
+             *     `null` to clear. A JSON number is rejected.
+             */
+            score?: string | null;
+            status?: components["schemas"]["FinalStatusDto"] | null;
         };
         /**
          * @description Replaces the draft cell of one student. Both keys are required: a `PUT` replaces the whole
@@ -5929,6 +6369,20 @@ export interface components {
             surname: string;
             /** Format: uuid */
             user_id: string;
+        };
+        /** @description A student's published final grade for one period (ADR-0100). Never carries draft fields. */
+        StudentPeriodFinalGradeDto: {
+            comment?: string | null;
+            /** Format: uuid */
+            period_id: string;
+            period_title: string;
+            /** Format: int32 */
+            position: number;
+            /** Format: date-time */
+            published_at: string;
+            score?: string | null;
+            source: components["schemas"]["PeriodSourceDto"];
+            status?: components["schemas"]["FinalStatusDto"] | null;
         };
         Styles: {
             bold?: boolean;
@@ -6231,6 +6685,15 @@ export interface components {
              * @description Omit to keep, `null` to clear, a timestamp to set.
              */
             publish_at?: string | null;
+            title?: string | null;
+        };
+        /** @description Updates a grading period's title, source scope, or position (ADR-0100). */
+        UpdatePeriodRequest: {
+            module_ids?: string[] | null;
+            /** Format: int32 */
+            position?: number | null;
+            source?: components["schemas"]["PeriodSourceDto"] | null;
+            source_period_ids?: string[] | null;
             title?: string | null;
         };
         /** @description Only the fields present change; the dates are checked together after the merge. */
@@ -9157,7 +9620,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The course has grades or submitted work */
+            /** @description The course has grades, final grades, or submitted work */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9745,6 +10208,750 @@ export interface operations {
             };
             /** @description No such course or exclusion */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_board: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of students with final-grade cells and suggestions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinalGradeBoardResponse"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid cursor */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_periods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grading periods of the course */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradingPeriodDto"][];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    post_period: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePeriodRequest"];
+            };
+        };
+        responses: {
+            /** @description Created grading period */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradingPeriodDto"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The course is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid period scope or title */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    put_periods_order: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderPeriodsRequest"];
+            };
+        };
+        responses: {
+            /** @description Reordered grading periods */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradingPeriodDto"][];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The course is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Must list every period of the course once */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    post_period_preset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyPeriodPresetRequest"];
+            };
+        };
+        responses: {
+            /** @description Created grading periods */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradingPeriodDto"][];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Periods already exist or the course is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    delete_period: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+                /** @description Grading period id */
+                period_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course or period not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Period has grades, is referenced by a rollup, or course is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    patch_period: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+                /** @description Grading period id */
+                period_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePeriodRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated grading period */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradingPeriodDto"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course or period not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course is archived or referenced child cannot become a rollup */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid period fields or scope */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    post_apply_suggested: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+                /** @description Grading period id */
+                period_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplySuggestedRequest"];
+            };
+        };
+        responses: {
+            /** @description Applied and skipped counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplySuggestedResponse"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course or period not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The course is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A listed student is not an active student of the course */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    post_publish_final_grades: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+                /** @description Grading period id */
+                period_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishFinalGradesRequest"];
+            };
+        };
+        responses: {
+            /** @description Student ids whose published final grade changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishGradesResponse"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course or period not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The course is archived */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A listed student is not an active student of the course */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    put_draft_final_grade: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+                /** @description Grading period id */
+                period_id: string;
+                /** @description Active student user id */
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveFinalGradeRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated draft cell */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FinalGradeCellDto"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course, period, or student not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course is archived or student is a former student */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid score, status, or comment */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_final_grade_history: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+                /** @description Grading period id */
+                period_id: string;
+                /** @description Student user id */
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of history entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FinalGradeHistoryEntryDto"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Course or period not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid cursor */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10993,6 +12200,56 @@ export interface operations {
             };
             /** @description ids are not exactly the current siblings, or the parent is not a top-level module of this course */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_my_final_grades: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Course id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's published final grades in the course */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyCourseFinalGradesResponse"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The caller is not a student of the course */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course, or not visible to the caller */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13243,6 +14500,35 @@ export interface operations {
             };
         };
     };
+    get_me_final_grades: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published final grades across the caller's courses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyFinalGradesResponse"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     change_password: {
         parameters: {
             query?: never;
@@ -14395,6 +15681,74 @@ export interface operations {
                 };
             };
             /** @description No such assignment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A cursor or a time that is not valid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_course_final_grades: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /**
+                 * @description Only what changed at or after this time (RFC 3339), so a plugin can catch up after events it
+                 *     missed. What counts as a change is said on each list.
+                 */
+                updated_since?: string;
+            };
+            header?: never;
+            path: {
+                /** @description A course */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of final grades */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PluginFinalGrade"];
+                };
+            };
+            /** @description No token, or one that is unknown or disabled */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The plugin was not granted `final_grades:read`, or not the course */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such course */
             404: {
                 headers: {
                     [name: string]: unknown;

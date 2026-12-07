@@ -30,8 +30,8 @@ struct Unit {
     dir: &'static str,
     schema: Option<&'static str>,
     /// Higher layers may use lower ones, never the other way round. The crates of `learning` are
-    /// ordered `teaching < content < assessment < gradebook < progress < learning` (ADR-0093,
-    /// ADR-0099).
+    /// ordered `teaching < content < assessment < gradebook < {progress, final_grades} < learning`
+    /// (ADR-0093, ADR-0099, ADR-0100).
     layer: u8,
 }
 
@@ -118,6 +118,12 @@ const UNITS: &[Unit] = &[
         schema: Some("progress"),
         layer: 11,
     },
+    Unit {
+        name: "final_grades",
+        dir: "learning/final_grades/src",
+        schema: Some("final_grades"),
+        layer: 11,
+    },
     // The flows above those five (a person with their courses, the audit report, ...): no schema.
     Unit {
         name: "learning",
@@ -165,6 +171,7 @@ const DECLARED_VIEWS: &[&str] = &[
     "assessment.submitted_attempts",
     "assessment.submission_file_list",
     "gradebook.published_grades",
+    "final_grades.published_final_grades",
     // Units and unit roles (ADR-0094, migration 0055).
     "org.unit_subtree",
     "org.unit_grants",
@@ -357,7 +364,12 @@ fn a_unit_reads_its_own_layer_and_the_declared_views_below_it() {
                 checked += 1;
                 let schema = name.split_once('.').map_or("", |(schema, _)| schema);
                 let allowed = match layer_of_schema(schema) {
-                    Some(layer) if Some(schema) == unit.schema || layer == unit.layer => true,
+                    Some(layer)
+                        if Some(schema) == unit.schema
+                            || (unit.schema.is_none() && layer == unit.layer) =>
+                    {
+                        true
+                    }
                     Some(layer) if layer < unit.layer => DECLARED_VIEWS.contains(&name.as_str()),
                     _ => false,
                 };
@@ -419,7 +431,9 @@ fn the_four_crates_list_nothing_above_them() {
             .join("Cargo.toml");
         for name in dependencies_of(&manifest) {
             let above = MODULES.iter().skip(rank + 1).any(|other| *other == name);
-            if above || name == "learning" {
+            let final_grades_above =
+                *module != "progress" && (name == "final-grades" || name == "final_grades");
+            if above || final_grades_above || name == "learning" {
                 found.push(format!("{module} lists {name}"));
             }
         }
@@ -427,8 +441,32 @@ fn the_four_crates_list_nothing_above_them() {
     assert!(
         found.is_empty(),
         "a crate of the learning domain lists one above it (teaching < content < assessment < \
-         gradebook < progress < learning); the call belongs in a flow in `learning` (ADR-0093, \
-         ADR-0099):\n{}",
+         gradebook < {{progress, final_grades}} < learning); the call belongs in a flow in \
+         `learning` (ADR-0093, ADR-0099, ADR-0100):\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn progress_and_final_grades_never_depend_on_each_other_or_above() {
+    let mut found = Vec::new();
+    for (dir, self_pkg) in [("progress", "progress"), ("final_grades", "final-grades")] {
+        let manifest = crates_dir().join("learning").join(dir).join("Cargo.toml");
+        for name in dependencies_of(&manifest) {
+            let forbidden_sibling = (self_pkg == "progress"
+                && (name == "final-grades" || name == "final_grades"))
+                || (self_pkg == "final-grades" && name == "progress");
+            let forbidden_other = (self_pkg == "final-grades" && name == "assessment")
+                || matches!(name.as_str(), "learning" | "plugins" | "server");
+            if forbidden_sibling || forbidden_other {
+                found.push(format!("{dir} lists {name}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "layer-11 siblings `progress` and `final_grades` must not depend on each other, \
+         `learning`, or higher crates (ADR-0100):\n{}",
         found.join("\n")
     );
 }
@@ -613,14 +651,16 @@ fn a_module_never_names_the_schema_of_a_module_above_it() {
     let mut found = Vec::new();
     for file in source_files().into_iter().filter(|f| !is_test_code(f)) {
         let unit = unit_of(&file);
-        if !MODULES.contains(&unit.name) {
+        if !MODULES.contains(&unit.name) && unit.name != "final_grades" {
             continue;
         }
         let text = fs::read_to_string(&file).expect("a Rust file is UTF-8");
         for (number, line) in text.lines().enumerate().filter(|(_, l)| !is_comment(l)) {
             for name in qualified_names(line) {
                 let schema = name.split_once('.').map_or("", |(schema, _)| schema);
-                if layer_of_schema(schema).is_some_and(|layer| layer > unit.layer) {
+                let is_sibling = (unit.name == "progress" && schema == "final_grades")
+                    || (unit.name == "final_grades" && schema == "progress");
+                if layer_of_schema(schema).is_some_and(|layer| layer > unit.layer) || is_sibling {
                     found.push(format!(
                         "{}:{}: {name} (in {})",
                         shown(&file),
@@ -633,7 +673,8 @@ fn a_module_never_names_the_schema_of_a_module_above_it() {
     }
     assert!(
         found.is_empty(),
-        "a module names a table of a module above it, in any file (ADR-0093):\n{}",
+        "a module names a table of a module above it or a sibling schema, in any file \
+         (ADR-0093, ADR-0100):\n{}",
         found.join("\n")
     );
 }

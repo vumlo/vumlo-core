@@ -2378,7 +2378,7 @@ pub async fn mark_done(
 ) -> Result<Uuid, ContentError> {
     let (row, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
-    if row.item.completion_policy != CompletionPolicy::Marked {
+    if row.item.item_type.is_missing() || row.item.completion_policy != CompletionPolicy::Marked {
         return Err(ContentError::CompletesItself);
     }
     if is_locked(conn, actor, access, row.item.course_id, id).await? {
@@ -2413,7 +2413,7 @@ pub async fn unmark_done(
 ) -> Result<Uuid, ContentError> {
     let (row, access) = open_item(conn, actor, id).await?;
     access::authorize(actor, Action::MarkDone(access))?;
-    if row.item.completion_policy != CompletionPolicy::Marked {
+    if row.item.item_type.is_missing() || row.item.completion_policy != CompletionPolicy::Marked {
         return Err(ContentError::CompletesItself);
     }
     repo::lock_facts(

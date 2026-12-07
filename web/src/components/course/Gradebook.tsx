@@ -14,6 +14,7 @@ import { allItems } from "@/lib/course";
 import { dayLabel, dueLabel, initials, plural } from "@/lib/format";
 import { cellState, matchesStatus, type StatusFilter } from "@/lib/grading";
 import { CourseHeader } from "./CourseHeader";
+import { FinalGradesBoard } from "./FinalGradesBoard";
 import { useCourseAccess } from "./useCourseAccess";
 import { GradebookStructure } from "./GradebookStructure";
 import { wholePoints } from "@/lib/points";
@@ -38,7 +39,7 @@ export function Gradebook({ courseId }: { courseId: string }) {
   const [status, setStatus] = useState<StatusFilter>("all");
   const [lateOnly, setLateOnly] = useState(false);
   const [asking, setAsking] = useState(false);
-  const [mode, setMode] = useState<"grade" | "structure">("grade");
+  const [mode, setMode] = useState<"grade" | "structure" | "final">("grade");
   const layout = book.data?.layout;
   const groupTitle = (c: GradebookColumn) => (layout?.settings.layout === "custom" ? (layout.groups.find((g) => g.key === c.group)?.title ?? t("gs.notSorted")) : null);
 
@@ -79,11 +80,16 @@ export function Gradebook({ courseId }: { courseId: string }) {
     <div className="container">
       <CourseHeader courseId={courseId} />
       <div className={s.bar}>
-        {/* The structure and grading are `grade` (ADR-0094): someone who may only view grades sees the gradebook and nothing to change. */}
-        {can.grade && (
+        {/* The structure and grading are `grade` (ADR-0094); Final grades mode is available to viewers and managers (ADR-0100). */}
+        {(can.grade || can.manage_final_grades || can.view_grades) && (
           <div className={s.modes} role="group" aria-label={t("gs.modes")}>
             <button type="button" aria-pressed={mode === "grade"} onClick={() => setMode("grade")}>{t("gs.modeGrade")}</button>
-            <button type="button" aria-pressed={mode === "structure"} onClick={() => setMode("structure")}>{t("gs.modeStructure")}</button>
+            {can.grade && layout != null && (
+              <button type="button" aria-pressed={mode === "structure"} onClick={() => setMode("structure")}>{t("gs.modeStructure")}</button>
+            )}
+            {(can.view_grades || can.manage_final_grades) && (
+              <button type="button" aria-pressed={mode === "final"} onClick={() => setMode("final")}>{t("gs.modeFinal")}</button>
+            )}
           </div>
         )}
         {/* The desktop app has no command for a file the server builds; the web app downloads it. */}
@@ -100,7 +106,11 @@ export function Gradebook({ courseId }: { courseId: string }) {
           </span>
         )}
       </div>
-      {can.grade && mode === "structure" ? <GradebookStructure courseId={courseId} /> : <>
+      {can.grade && layout != null && mode === "structure" ? (
+        <GradebookStructure courseId={courseId} />
+      ) : (can.view_grades || can.manage_final_grades) && mode === "final" ? (
+        <FinalGradesBoard courseId={courseId} />
+      ) : <>
       <div className={s.bar}>
         <label className="search" style={{ flex: "0 1 260px", background: "var(--surface)" }}>
           <Icon name="search" size={16} />

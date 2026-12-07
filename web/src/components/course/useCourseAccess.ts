@@ -4,7 +4,7 @@ import { useCourse, useMyCourses } from "@/lib/api/hooks/courses";
 import type { CourseCan } from "@/lib/api/types";
 import { useMe } from "@/lib/session";
 
-const NOTHING: CourseCan = { view_grades: false, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false };
+const NOTHING: CourseCan = { view_grades: false, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false, manage_final_grades: false };
 
 /**
  * What the signed-in user may do in this course: the server's `can`, which also covers someone who reaches

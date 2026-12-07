@@ -5,11 +5,11 @@
 
 use access::{PluginCaller, PluginSource};
 use api_types::{
-    Announcement, MAX_CONTACT_IDS, Page, PageQuery, PluginAnnouncementsQuery, PluginAnswers,
-    PluginAssignment, PluginAssignmentsQuery, PluginAttempt, PluginContact, PluginContactQuery,
-    PluginContacts, PluginDeletedQuery, PluginDeletion, PluginGrade, PluginGradesQuery,
-    PluginListQuery, PluginMember, PluginMembersQuery, PluginStudentProgress, PluginSubmission,
-    PluginSubmissionItem, ProblemDetails,
+    Announcement, FinalStatusDto, MAX_CONTACT_IDS, Page, PageQuery, PluginAnnouncementsQuery,
+    PluginAnswers, PluginAssignment, PluginAssignmentsQuery, PluginAttempt, PluginContact,
+    PluginContactQuery, PluginContacts, PluginDeletedQuery, PluginDeletion, PluginFinalGrade,
+    PluginGrade, PluginGradesQuery, PluginListQuery, PluginMember, PluginMembersQuery,
+    PluginStudentProgress, PluginSubmission, PluginSubmissionItem, ProblemDetails,
 };
 use axum::Json;
 use axum::extract::{FromRef, Path, State};
@@ -40,6 +40,7 @@ where
         .routes(routes!(list_submissions))
         .routes(routes!(list_members))
         .routes(routes!(get_course_progress))
+        .routes(routes!(get_course_final_grades))
         .routes(routes!(list_grades))
         .routes(routes!(list_attempts))
         .routes(routes!(get_contacts))
@@ -341,6 +342,57 @@ async fn get_course_progress(
         total_count: p.total_count,
         course_completed: p.course_completed,
         completed_at: p.completed_at,
+    }))
+}
+
+fn api_final_status(status: plugin_read::FinalStatus) -> FinalStatusDto {
+    match status {
+        plugin_read::FinalStatus::NotAttested => FinalStatusDto::NotAttested,
+        plugin_read::FinalStatus::Exempt => FinalStatusDto::Exempt,
+        plugin_read::FinalStatus::Passed => FinalStatusDto::Passed,
+        plugin_read::FinalStatus::Failed => FinalStatusDto::Failed,
+    }
+}
+
+/// Published final grades of a course, never a draft, by the time they were published;
+/// `updated_since` is that time. The scope `final_grades:read`.
+#[utoipa::path(
+    get,
+    path = "/plugin-api/courses/{id}/final-grades",
+    tag = "plugin-api",
+    security(("plugin" = [])),
+    params(("id" = Uuid, Path, description = "A course"), PluginListQuery),
+    responses(
+        (status = 200, description = "A page of final grades", body = Page<PluginFinalGrade>),
+        (status = 401, description = "No token, or one that is unknown or disabled",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "The plugin was not granted `final_grades:read`, or not the course",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "No such course", body = ProblemDetails,
+            content_type = "application/problem+json"),
+        (status = 422, description = "A cursor or a time that is not valid", body = ProblemDetails,
+            content_type = "application/problem+json"),
+    )
+)]
+async fn get_course_final_grades(
+    caller: PluginCaller,
+    State(state): State<PluginsState>,
+    Path(id): Path<Uuid>,
+    ValidQuery(query): ValidQuery<PluginListQuery>,
+) -> Reply<Page<PluginFinalGrade>> {
+    let page_params = PluginPage::new(query.cursor.as_deref(), query.limit)?;
+    let mut conn = state.db.acquire().await.map_err(db)?;
+    let list =
+        plugin_read::course_final_grades(&mut conn, &caller, id, query.updated_since, page_params)
+            .await?;
+    reply(page(list, |g| PluginFinalGrade {
+        period_id: g.period_id,
+        period_title: g.period_title,
+        student_id: g.student_id,
+        score: g.score,
+        status: g.status.map(api_final_status),
+        comment: g.comment,
+        published_at: g.published_at,
     }))
 }
 

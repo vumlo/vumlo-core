@@ -6,6 +6,7 @@ use assessment::AssessmentError;
 use auth::AuthError;
 use content::ContentError;
 use events::EventsError;
+use final_grades::FinalGradesError;
 use gradebook::GradebookError;
 use org::OrgError;
 use progress::ProgressError;
@@ -27,6 +28,8 @@ pub enum LearningError {
     #[error(transparent)]
     Gradebook(#[from] GradebookError),
     #[error(transparent)]
+    FinalGrades(#[from] FinalGradesError),
+    #[error(transparent)]
     Progress(#[from] ProgressError),
     #[error(transparent)]
     Assessment(#[from] AssessmentError),
@@ -44,6 +47,9 @@ pub enum LearningError {
     /// A grade has a value in the course, so it cannot be deleted (ADR-0048).
     #[error("the course has grades")]
     CourseHasGrades,
+    /// A final grade exists in the course, so it cannot be deleted (ADR-0100).
+    #[error("the course has final grades")]
+    CourseHasFinalGrades,
     /// An attempt was submitted in the course, so it cannot be deleted (ADR-0048).
     #[error("the course has submitted work")]
     CourseHasSubmissions,
@@ -67,6 +73,7 @@ impl From<LearningError> for ApiError {
             LearningError::Teaching(e) => e.into(),
             LearningError::Content(e) => e.into(),
             LearningError::Gradebook(e) => e.into(),
+            LearningError::FinalGrades(e) => e.into(),
             LearningError::Progress(e) => e.into(),
             LearningError::Assessment(e) => e.into(),
             LearningError::Events(e) => e.into(),
@@ -77,6 +84,9 @@ impl From<LearningError> for ApiError {
             }
             LearningError::CourseHasGrades => Self::Conflict(
                 "grades were given in this course, so it cannot be deleted: archive it instead",
+            ),
+            LearningError::CourseHasFinalGrades => Self::Conflict(
+                "final grades were given in this course, so it cannot be deleted: archive it instead",
             ),
             LearningError::CourseHasSubmissions => Self::Conflict(
                 "work was submitted in this course, so it cannot be deleted: archive it instead",

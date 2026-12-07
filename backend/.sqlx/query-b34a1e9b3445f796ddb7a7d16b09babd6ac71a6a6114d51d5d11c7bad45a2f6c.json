@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.period_id AS \"period_id!\",\n                  g.student_id AS \"student_id!\",\n                  g.published_score,\n                  g.published_status AS \"published_status?: FinalStatus\"\n           FROM final_grades.published_final_grades g\n           JOIN final_grades.periods p ON p.id = g.period_id\n           WHERE p.course_id = $1\n             AND (g.published_score IS NOT NULL OR g.published_status IS NOT NULL)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "period_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "period_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "student_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "student_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "published_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "published_score"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "published_status?: FinalStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "published_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b34a1e9b3445f796ddb7a7d16b09babd6ac71a6a6114d51d5d11c7bad45a2f6c"
+}

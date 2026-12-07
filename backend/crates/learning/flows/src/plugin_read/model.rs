@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use chrono::{DateTime, TimeZone, Utc};
 use common::InvalidCursor;
+use final_grades::FinalStatus;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -173,6 +174,18 @@ pub struct PluginGrade {
     pub score: Option<String>,
     pub max_points: String,
     pub published_by: Option<Uuid>,
+    pub published_at: DateTime<Utc>,
+}
+
+/// A published final grade in a course grading period (ADR-0100). Drafts are never here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginFinalGrade {
+    pub period_id: Uuid,
+    pub period_title: String,
+    pub student_id: Uuid,
+    pub score: Option<String>,
+    pub status: Option<FinalStatus>,
+    pub comment: Option<String>,
     pub published_at: DateTime<Utc>,
 }
 

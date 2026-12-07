@@ -17,6 +17,7 @@ common.workspace = true
 content.workspace = true
 events.workspace = true
 files.workspace = true
+final-grades.workspace = true
 gradebook.workspace = true
 org.workspace = true
 progress.workspace = true

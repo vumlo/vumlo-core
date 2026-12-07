@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE final_grades.periods\n         SET title = $3, position = $4, source = $5, updated_at = now()\n         WHERE id = $1 AND course_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "86e174fc998869517ecc93a3b0e12c9c5555c9af382c58693b366829ce1302a0"
+}

@@ -33,6 +33,7 @@ use auth::{self, AuthState, SetupError};
 use common::{ApiError, problem_details};
 use content::ContentState;
 use events::Handlers;
+use final_grades::FinalGradesState;
 use gradebook::GradebookState;
 use learning::{self, LearningState};
 use mail::{MailError, MailState, Mailer};
@@ -69,6 +70,7 @@ pub struct AppState {
     pub assessment: AssessmentState,
     pub gradebook: GradebookState,
     pub progress: ProgressState,
+    pub final_grades: FinalGradesState,
     pub learning: LearningState,
     pub plugins: PluginsState,
     /// The optional modules compiled in, each after the ones it requires.
@@ -120,6 +122,12 @@ impl FromRef<AppState> for GradebookState {
 impl FromRef<AppState> for ProgressState {
     fn from_ref(state: &AppState) -> Self {
         state.progress.clone()
+    }
+}
+
+impl FromRef<AppState> for FinalGradesState {
+    fn from_ref(state: &AppState) -> Self {
+        state.final_grades.clone()
     }
 }
 
@@ -251,6 +259,11 @@ impl AppState {
             progress: ProgressState {
                 db: db.clone(),
                 grading_scale: config.institution.grading_scale,
+            },
+            final_grades: FinalGradesState {
+                db: db.clone(),
+                grading_scale: config.institution.grading_scale,
+                mode: config.institution.mode,
             },
             learning: LearningState {
                 db: db.clone(),
@@ -390,6 +403,7 @@ pub fn router(state: AppState) -> Result<Router, SetupError> {
                 .merge(content::router())
                 .merge(gradebook::router())
                 .merge(progress::router())
+                .merge(final_grades::router())
                 .merge(assessment::router())
                 .merge(org::router())
                 .merge(learning::audit::router())

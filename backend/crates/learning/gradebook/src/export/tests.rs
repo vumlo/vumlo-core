@@ -166,3 +166,134 @@ fn the_twelve_point_scale_has_no_totals() {
     assert_eq!(t.header.len(), 5);
     assert_eq!(t.rows[0].len(), 5);
 }
+
+#[test]
+fn table_with_finals_with_zero_final_columns_matches_table() {
+    let (columns, view, rows) = fixture("Olena", true);
+    assert_eq!(
+        table_with_finals(&columns, Some(&view), &rows, &[], &[]),
+        table(&columns, Some(&view), &rows)
+    );
+    assert_eq!(
+        table_with_finals(&columns, None, &rows, &[], &[]),
+        table(&columns, None, &rows)
+    );
+}
+
+#[test]
+fn table_with_finals_appends_columns_before_note_with_scores_statuses_and_blanks() {
+    let (columns, view, mut rows) = fixture("Olena", true);
+    let mut second = rows[0].clone();
+    second.user_id = id(10);
+    second.name = "Taras".to_owned();
+    second.former = false;
+    rows.push(second);
+
+    let final_columns = vec![
+        FinalColumn {
+            title: "Final: Semester 1".to_owned(),
+        },
+        FinalColumn {
+            title: "Final: Semester 2".to_owned(),
+        },
+        FinalColumn {
+            title: "Final".to_owned(),
+        },
+    ];
+    let final_rows = vec![
+        vec![
+            FinalCell {
+                score: Some(d("92.5")),
+                status: None,
+            },
+            FinalCell {
+                score: None,
+                status: Some("Not attested".to_owned()),
+            },
+            FinalCell {
+                score: None,
+                status: None,
+            },
+        ],
+        vec![
+            FinalCell {
+                score: None,
+                status: Some("Exempt".to_owned()),
+            },
+            FinalCell {
+                score: None,
+                status: Some("=1+1".to_owned()),
+            },
+            FinalCell {
+                score: Some(d("88")),
+                status: None,
+            },
+        ],
+    ];
+
+    let t = table_with_finals(&columns, Some(&view), &rows, &final_columns, &final_rows);
+    assert_eq!(
+        t.header,
+        [
+            "Surname",
+            "Name",
+            "Lab 1 (max 20)",
+            "Lab 2 (max 20)",
+            "Labs",
+            "Total",
+            "Earned",
+            "Passed",
+            "Final: Semester 1",
+            "Final: Semester 2",
+            "Final",
+            "Note"
+        ]
+    );
+    assert_eq!(
+        &t.rows[0][8..],
+        [
+            Value::Number(d("92.5")),
+            Value::Text("Not attested".to_owned()),
+            Value::Blank,
+            Value::Text("left the course".to_owned()),
+        ]
+    );
+    assert_eq!(
+        &t.rows[1][8..],
+        [
+            Value::Text("Exempt".to_owned()),
+            Value::Text("=1+1".to_owned()),
+            Value::Number(d("88")),
+            Value::Blank,
+        ]
+    );
+    let bytes = workbook(&t).expect("a workbook with final grades");
+    assert_eq!(&bytes[..2], b"PK");
+}
+
+#[test]
+fn table_with_finals_handles_twelve_scale_and_missing_final_rows() {
+    let (columns, _, rows) = fixture("Olena", false);
+    let final_columns = vec![
+        FinalColumn {
+            title: "Final".to_owned(),
+        },
+        FinalColumn {
+            title: "Final: Year".to_owned(),
+        },
+    ];
+    let t = table_with_finals(&columns, None, &rows, &final_columns, &[]);
+    assert_eq!(
+        t.header,
+        [
+            "Surname",
+            "Name",
+            "Lab 1 (max 20)",
+            "Lab 2 (max 20)",
+            "Final",
+            "Final: Year",
+            "Note"
+        ]
+    );
+    assert_eq!(&t.rows[0][4..], [Value::Blank, Value::Blank, Value::Blank]);
+}

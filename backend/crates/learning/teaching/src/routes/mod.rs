@@ -8,9 +8,9 @@ mod roster;
 
 use access::ActorSource;
 use api_types::{
-    Course, CourseCan, CourseDetail, CreateCourseRequest, LinkedGroup, MemberSource, Membership,
-    Page, PageQuery, PersonRow, ProblemDetails, PutMemberRequest, SetCourseUnitRequest,
-    TransferOwnershipRequest, UpdateCourseRequest,
+    Course, CourseCan, CourseDetail, LinkedGroup, MemberSource, Membership, Page, PageQuery,
+    PersonRow, ProblemDetails, PutMemberRequest, SetCourseUnitRequest, TransferOwnershipRequest,
+    UpdateCourseRequest,
 };
 use axum::Json;
 use axum::extract::FromRef;
@@ -20,7 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use super::model::{self, CourseKind, CourseTitle, CourseUpdate, ModelError};
+use super::model::{self, CourseKind, CourseUpdate, ModelError};
 use super::service::{self, TeachingError};
 use crate::TeachingState;
 use access::Actor;
@@ -34,7 +34,6 @@ where
     TeachingState: FromRef<S>,
 {
     OpenApiRouter::new()
-        .routes(routes!(create_course))
         .routes(routes!(get_course, update_course))
         .routes(routes!(set_course_unit))
         .routes(routes!(list_unit_courses))
@@ -205,6 +204,7 @@ fn api_can(can: access::CourseCan) -> CourseCan {
         manage_roster: can.manage_roster,
         manage_course: can.manage_course,
         manage_progress: can.manage_progress,
+        manage_final_grades: can.manage_final_grades,
     }
 }
 
@@ -227,39 +227,6 @@ fn api_membership(member: model::Membership) -> Membership {
 
 pub(super) fn page_params(query: &PageQuery) -> Result<PageParams, ApiError> {
     Ok(PageParams::new(query.cursor.as_deref(), query.limit)?)
-}
-
-/// Creates a draft course owned by the caller. Teachers and admins only.
-///
-/// A teacher joins the course as its `teacher`. An admin owns it without a membership.
-#[utoipa::path(
-    post,
-    path = "/courses",
-    tag = "courses",
-    security(("cookie" = []), ("bearer" = [])),
-    request_body = CreateCourseRequest,
-    responses(
-        (status = 201, description = "The new draft course", body = Course),
-        (status = 401, description = "Not logged in", body = ProblemDetails,
-            content_type = "application/problem+json"),
-        (status = 403, description = "Not a teacher or admin, or no right to create courses in the unit",
-            body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Invalid title, or a term_id or unit_id that names nothing",
-            body = ProblemDetails,
-            content_type = "application/problem+json"),
-    )
-)]
-async fn create_course(
-    State(state): State<TeachingState>,
-    actor: Actor,
-    ValidJson(request): ValidJson<CreateCourseRequest>,
-) -> Result<(StatusCode, Json<Course>), ApiError> {
-    let title = CourseTitle::parse(&request.title).map_err(TeachingError::from)?;
-    let mut tx = state.db.begin().await.map_err(TeachingError::from)?;
-    let course =
-        service::create_course(&mut tx, &actor, title, request.term_id, request.unit_id).await?;
-    tx.commit().await.map_err(TeachingError::from)?;
-    Ok((StatusCode::CREATED, Json(api_course(course))))
 }
 
 /// One course, with what the caller may do in it (`can`). Students see it only once it is

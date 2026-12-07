@@ -9,9 +9,15 @@ import type {
   ContentModule,
   ContentTree,
   CourseCan,
+  FinalGradeCellDto,
+  FinalGradeSuggestionDto,
+  FinalStatusDto,
+  GradingPeriodDto,
+  GradingScale,
   ItemSummary,
   Module,
   MyWorkItem,
+  PeriodSourceDto,
   ProgressFilterStatus,
   RuleCondition,
   Standing,
@@ -19,7 +25,7 @@ import type {
   WorkStatus,
 } from "@/lib/api/types";
 import type { UnitAbility } from "@/lib/api/hooks/units";
-import { getDb, NOW_ISO, type Db, type DbCourse, type DbGrade, type DbItem, type DbMember, type DbSubmission, type DbUnit, type DbUser } from "./db";
+import { getDb, NOW_ISO, uid, type Db, type DbCourse, type DbFinalGrade, type DbFinalPeriod, type DbGrade, type DbItem, type DbMember, type DbSubmission, type DbUnit, type DbUser } from "./db";
 
 export const SESSION_KEY = "vumlo.mock.session";
 
@@ -143,8 +149,18 @@ export function isStaff(user: DbUser, course: DbCourse): boolean {
 export function canOf(user: DbUser, course: DbCourse): CourseCan {
   const staff = onStaff(user, course);
   const g = unitGrantOf(user, course.id);
+  const m = memberOf(course.id, user.id);
+  const assistant = user.role !== "admin" && !!m && m.role === "assistant" && !m.left_on;
   const can = staff
-    ? { view_grades: true, edit_content: true, grade: true, manage_roster: true, manage_course: true, manage_progress: true }
+    ? {
+        view_grades: true,
+        edit_content: true,
+        grade: true,
+        manage_roster: true,
+        manage_course: true,
+        manage_progress: true,
+        manage_final_grades: !assistant || g.has("grade"),
+      }
     : {
         view_grades: g.has("view_grades"),
         edit_content: g.has("edit_content"),
@@ -152,9 +168,12 @@ export function canOf(user: DbUser, course: DbCourse): CourseCan {
         manage_roster: g.has("manage_roster"),
         manage_course: g.has("manage_courses"),
         manage_progress: g.has("edit_content") || g.has("manage_courses"),
+        manage_final_grades: g.has("grade"),
       };
   // An archived course is read only: every write reads as false (`access::course_can`, ADR-0048). Restoring, deleting and handing it over are not in `can`.
-  return course.status === "archived" ? { ...can, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false } : can;
+  return course.status === "archived"
+    ? { ...can, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false, manage_final_grades: false }
+    : can;
 }
 
 /** Students see a course only once it is published (or archived, read only) and only when on its roster. */
@@ -962,5 +981,417 @@ export function computeCourseStandings(course: DbCourse, studentId: string, db =
       const parent = m?.parent_id ? modMap.get(m.parent_id) : undefined;
       return { done: isNodeDone("item", itemId), locked: unmet([it?.access_rule, m?.access_rule, parent?.access_rule]) };
     },
+  };
+}
+
+// ---- final grades (ADR-0100) ----
+
+const FINAL_STATUSES = new Set<FinalStatusDto>(["not_attested", "exempt", "passed", "failed"]);
+const PERIOD_SOURCES = new Set<PeriodSourceDto>(["whole_course", "modules", "periods"]);
+
+export function requireManageFinalGrades(courseId: string, user = requireUser()) {
+  const course = courseById(courseId);
+  if (!canView(user, course)) throw notFound();
+  const m = memberOf(course.id, user.id);
+  const grant = unitGrantOf(user, course.id);
+  const allowed = user.role === "admin" || (!!m && m.role === "teacher" && !m.left_on) || grant.has("grade");
+  if (!allowed) throw forbidden();
+  requireNotArchived(course);
+  return { course, user };
+}
+
+export function listFinalPeriods(courseId: string, db = getDb()): DbFinalPeriod[] {
+  return db.finalPeriods
+    .filter((p) => p.course_id === courseId)
+    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+}
+
+export function toGradingPeriodDto(p: DbFinalPeriod): GradingPeriodDto {
+  return {
+    id: p.id,
+    title: p.title,
+    position: p.position,
+    source: p.source,
+    module_ids: [...p.module_ids],
+    source_period_ids: [...p.source_period_ids],
+  };
+}
+
+export function initDefaultFinalPeriod(courseId: string, db = getDb()) {
+  if (db.institution.mode !== "university") return;
+  if (db.finalPeriods.some((p) => p.course_id === courseId)) return;
+  db.finalPeriods.push({
+    id: uid(`fg:period:${courseId}:final`),
+    course_id: courseId,
+    title: "Final",
+    position: 0,
+    source: "whole_course",
+    module_ids: [],
+    source_period_ids: [],
+  });
+}
+
+export function copyFinalPeriods(fromId: string, toId: string, modMap: Map<string, string>, db = getDb()) {
+  const srcPeriods = listFinalPeriods(fromId, db);
+  const periodMap = new Map<string, string>();
+  for (const p of srcPeriods) periodMap.set(p.id, uid(`fg:copy:${toId}:${p.id}`));
+  for (const p of srcPeriods) {
+    db.finalPeriods.push({
+      id: periodMap.get(p.id)!,
+      course_id: toId,
+      title: p.title,
+      position: p.position,
+      source: p.source,
+      module_ids: p.module_ids.map((id) => modMap.get(id) ?? id),
+      source_period_ids: p.source_period_ids.map((id) => periodMap.get(id) ?? id),
+    });
+  }
+}
+
+export function isFinalGradeEmpty(g: DbFinalGrade): boolean {
+  return (
+    g.draft_score === null &&
+    g.draft_status === null &&
+    g.draft_comment === null &&
+    g.published_score === null &&
+    g.published_status === null &&
+    g.published_comment === null
+  );
+}
+
+export function isFinalPublishedNonEmpty(g: DbFinalGrade): boolean {
+  return g.published_at !== null && (g.published_score !== null || g.published_status !== null || g.published_comment !== null);
+}
+
+export function hasFinalUnpublishedChanges(g: DbFinalGrade): boolean {
+  return g.draft_score !== g.published_score || g.draft_status !== g.published_status || g.draft_comment !== g.published_comment;
+}
+
+export function hasFinalGradesInCourse(courseId: string, db = getDb()): boolean {
+  const periodIds = new Set(db.finalPeriods.filter((p) => p.course_id === courseId).map((p) => p.id));
+  return db.finalGrades.some((g) => periodIds.has(g.period_id) && !isFinalGradeEmpty(g));
+}
+
+export function purgeCourseFinalGrades(courseId: string, db = getDb()) {
+  const periodIds = new Set(db.finalPeriods.filter((p) => p.course_id === courseId).map((p) => p.id));
+  db.finalGrades = db.finalGrades.filter((g) => !periodIds.has(g.period_id));
+  db.finalPeriods = db.finalPeriods.filter((p) => p.course_id !== courseId);
+}
+
+export function removeFinalModuleReferences(courseId: string, removedModuleIds: Set<string>, db = getDb()) {
+  for (const p of db.finalPeriods) {
+    if (p.course_id === courseId && p.source === "modules") {
+      p.module_ids = p.module_ids.filter((id) => !removedModuleIds.has(id));
+    }
+  }
+}
+
+function hasDisallowedControlChars(text: string, allowNewlineTab: boolean): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    const isCtrl = (code >= 0 && code <= 31) || code === 127;
+    if (!isCtrl) continue;
+    if (allowNewlineTab && (code === 9 || code === 10 || code === 13)) continue;
+    return true;
+  }
+  return false;
+}
+
+export function validatePeriodTitle(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text || [...text].length > 100 || hasDisallowedControlChars(text, false)) {
+    throw bad("title", "must be 1 to 100 characters of plain text");
+  }
+  return text;
+}
+
+export function validatePeriodScope(
+  courseId: string,
+  selfId: string | null,
+  source: unknown,
+  moduleIds: unknown,
+  sourcePeriodIds: unknown,
+  db = getDb(),
+): { source: PeriodSourceDto; module_ids: string[]; source_period_ids: string[] } {
+  if (typeof source !== "string" || !PERIOD_SOURCES.has(source as PeriodSourceDto)) {
+    throw bad("source", "must be whole_course, modules, or periods");
+  }
+  const src = source as PeriodSourceDto;
+  const modIds = Array.isArray(moduleIds) ? moduleIds.map(String) : [];
+  const srcIds = Array.isArray(sourcePeriodIds) ? sourcePeriodIds.map(String) : [];
+  const errors: { field: string; message: string }[] = [];
+
+  if (src === "whole_course") {
+    if (modIds.length > 0) errors.push({ field: "module_ids", message: "must be empty when source is whole_course" });
+    if (srcIds.length > 0) errors.push({ field: "source_period_ids", message: "must be empty when source is whole_course" });
+  } else if (src === "modules") {
+    if (srcIds.length > 0) errors.push({ field: "source_period_ids", message: "must be empty when source is modules" });
+    if (new Set(modIds).size !== modIds.length) {
+      errors.push({ field: "module_ids", message: "must list each module once" });
+    } else if (modIds.length > 0) {
+      const topIds = new Set(db.modules.filter((m) => m.course_id === courseId && !m.parent_id).map((m) => m.id));
+      if (modIds.some((id) => !topIds.has(id))) {
+        errors.push({ field: "module_ids", message: "must be top-level modules of this course" });
+      }
+    }
+  } else {
+    if (modIds.length > 0) errors.push({ field: "module_ids", message: "must be empty when source is periods" });
+    if (srcIds.length === 0) {
+      errors.push({ field: "source_period_ids", message: "rollup periods require at least one source period" });
+    } else if (new Set(srcIds).size !== srcIds.length) {
+      errors.push({ field: "source_period_ids", message: "must list each source period once" });
+    } else if (selfId && srcIds.includes(selfId)) {
+      errors.push({ field: "source_period_ids", message: "cannot reference itself" });
+    } else {
+      const coursePeriods = new Map(db.finalPeriods.filter((p) => p.course_id === courseId).map((p) => [p.id, p]));
+      if (srcIds.some((id) => !coursePeriods.has(id))) {
+        errors.push({ field: "source_period_ids", message: "must be periods of this course" });
+      } else if (srcIds.some((id) => coursePeriods.get(id)?.source === "periods")) {
+        errors.push({ field: "source_period_ids", message: "cannot reference another rollup period" });
+      }
+    }
+  }
+
+  if (errors.length > 0) throw problem(422, "Unprocessable", undefined, errors);
+  return { source: src, module_ids: modIds, source_period_ids: srcIds };
+}
+
+export function formatFinalScore(scale: GradingScale, score: string): string {
+  if (scale === "twelve") {
+    const cents = toCents(score);
+    return Number.isNaN(cents) ? score : String(Math.trunc(cents / 100));
+  }
+  const cents = toCents(score);
+  return Number.isNaN(cents) ? score : fromCents(cents);
+}
+
+export function validateFinalGradeInput(
+  scale: GradingScale,
+  target: string | null,
+  body: { score?: unknown; status?: unknown; comment?: unknown },
+): { score: string | null; status: FinalStatusDto | null; comment: string | null } {
+  const errors: { field: string; message: string }[] = [];
+  const hundredTarget = target ?? "100.00";
+
+  let parsedScore: string | null = null;
+  if (body.score !== undefined && body.score !== null) {
+    if (typeof body.score !== "string") {
+      errors.push({ field: "score", message: "must be a decimal string" });
+    } else {
+      const s = body.score.trim();
+      const cents = toCents(s);
+      if (scale === "twelve") {
+        if (!/^\d+(\.\d{1,2})?$/.test(s) || Number.isNaN(cents) || cents % 100 !== 0 || cents < 100 || cents > 1200) {
+          errors.push({ field: "score", message: "must be a whole number from 1 to 12" });
+        } else {
+          parsedScore = String(cents / 100);
+        }
+      } else {
+        const maxCents = toCents(hundredTarget);
+        if (!/^\d+(\.\d{1,2})?$/.test(s) || Number.isNaN(cents) || cents < 0 || cents > maxCents) {
+          errors.push({ field: "score", message: `must be a decimal string from 0 to ${hundredTarget} with at most two decimals` });
+        } else {
+          parsedScore = fromCents(cents);
+        }
+      }
+    }
+  }
+
+  let parsedStatus: FinalStatusDto | null = null;
+  if (body.status !== undefined && body.status !== null) {
+    if (typeof body.status !== "string" || !FINAL_STATUSES.has(body.status as FinalStatusDto)) {
+      errors.push({ field: "status", message: "invalid final status" });
+    } else {
+      parsedStatus = body.status as FinalStatusDto;
+    }
+  }
+
+  if (body.score !== undefined && body.score !== null && body.status !== undefined && body.status !== null) {
+    errors.push({ field: "status", message: "cannot set both score and status" });
+  }
+
+  let parsedComment: string | null = null;
+  if (body.comment !== undefined && body.comment !== null) {
+    if (typeof body.comment !== "string") {
+      errors.push({ field: "comment", message: "must be a string" });
+    } else {
+      const trimmed = body.comment.trim();
+      if (trimmed.length > 0) {
+        if ([...trimmed].length > 4000 || hasDisallowedControlChars(trimmed, true)) {
+          errors.push({ field: "comment", message: "must be at most 4000 characters of plain text" });
+        } else {
+          parsedComment = trimmed;
+        }
+      }
+    }
+  }
+
+  if (parsedScore === null && parsedStatus === null && parsedComment !== null && (body.score === undefined || body.score === null) && (body.status === undefined || body.status === null)) {
+    errors.push({ field: "comment", message: "comment requires a score or status" });
+  }
+
+  if (errors.length > 0) throw problem(422, "Unprocessable", undefined, errors);
+  return { score: parsedScore, status: parsedStatus, comment: parsedComment };
+}
+
+function roundHalfUpIntFromCents(cents: number): number {
+  const trunc = Math.trunc(cents / 100);
+  const rem = cents % 100;
+  return rem >= 50 ? trunc + 1 : trunc;
+}
+
+function roundHalfUpAvgCents(valuesCents: number[]): number {
+  const sum = valuesCents.reduce((a, b) => a + b, 0);
+  const n = valuesCents.length;
+  const quotient = Math.floor(sum / n);
+  const remainder = sum % n;
+  return remainder * 2 >= n ? quotient + 1 : quotient;
+}
+
+function formatSuggestedCents(cents: number): string {
+  const s = fromCents(cents);
+  return s.endsWith(".00") ? s.slice(0, -3) : s;
+}
+
+function averageFinalSuggestion(
+  scale: GradingScale,
+  valuesCents: number[],
+  courseId: string,
+  unpublishedDrafts: number,
+  missingSources: number,
+  db = getDb(),
+): FinalGradeSuggestionDto {
+  if (valuesCents.length === 0) {
+    return { suggested_score: null, raw_suggested: null, passed: null, unpublished_drafts: unpublishedDrafts, missing_sources: missingSources };
+  }
+  const rawCents = roundHalfUpAvgCents(valuesCents);
+  const rawSuggested = fromCents(rawCents);
+  if (scale === "twelve") {
+    const roundedInt = Math.min(12, Math.max(1, roundHalfUpIntFromCents(rawCents)));
+    return {
+      suggested_score: String(roundedInt),
+      raw_suggested: rawSuggested,
+      passed: null,
+      unpublished_drafts: unpublishedDrafts,
+      missing_sources: missingSources,
+    };
+  }
+  const settings = gradebookSettingsOf(courseId, db);
+  const targetCents = toCents(settings.target);
+  const roundedCents = Math.min(targetCents, roundHalfUpIntFromCents(rawCents) * 100);
+  return {
+    suggested_score: formatSuggestedCents(roundedCents),
+    raw_suggested: rawSuggested,
+    passed: settings.pass_mark !== null ? rawCents >= toCents(settings.pass_mark) : null,
+    unpublished_drafts: unpublishedDrafts,
+    missing_sources: missingSources,
+  };
+}
+
+export function computeFinalPeriodSuggestion(
+  scale: GradingScale,
+  course: DbCourse,
+  period: DbFinalPeriod,
+  studentId: string,
+  db = getDb(),
+): FinalGradeSuggestionDto {
+  if (period.source === "periods") {
+    const included: number[] = [];
+    let missingSources = 0;
+    let childDrafts = 0;
+    for (const childId of period.source_period_ids) {
+      const g = db.finalGrades.find((x) => x.period_id === childId && x.student_id === studentId);
+      if (g && hasFinalUnpublishedChanges(g)) childDrafts++;
+      if (g?.published_status === "exempt") continue;
+      if (g?.published_score != null) {
+        included.push(toCents(g.published_score));
+      } else {
+        missingSources++;
+      }
+    }
+    if (missingSources > 0 || included.length === 0) {
+      return {
+        suggested_score: null,
+        raw_suggested: null,
+        passed: null,
+        unpublished_drafts: childDrafts,
+        missing_sources: missingSources,
+      };
+    }
+    return averageFinalSuggestion(scale, included, course.id, childDrafts, 0, db);
+  }
+
+  const visibleAssignments = db.items.filter(
+    (i) => i.course_id === course.id && i.kind === "assignment" && i.assignment && itemVisibleToStudent(i, course, db),
+  );
+  const moduleSet = new Set(period.module_ids);
+  const scoped =
+    period.source === "whole_course"
+      ? visibleAssignments
+      : visibleAssignments.filter((i) => moduleSet.has(topModuleOf(i, db)));
+  const unpublishedDrafts = scoped.filter((i) => {
+    const g = gradeOf(i.id, studentId);
+    return !!g && hasUnpublishedChanges(g);
+  }).length;
+
+  if (period.source === "modules" && scoped.length === 0) {
+    return { suggested_score: null, raw_suggested: null, passed: null, unpublished_drafts: unpublishedDrafts, missing_sources: 0 };
+  }
+
+  if (scale === "twelve") {
+    const scores = scoped
+      .map((i) => publishedScoreOf(i.id, studentId, db))
+      .filter((s): s is string => s !== null)
+      .map(toCents);
+    return averageFinalSuggestion(scale, scores, course.id, unpublishedDrafts, 0, db);
+  }
+
+  const out = courseOutcome(course.id, scoped, (id) => publishedScoreOf(id, studentId, db), db);
+  const rawCents = toCents(out.total);
+  const targetCents = toCents(gradebookSettingsOf(course.id, db).target);
+  const suggestedCents = Math.min(targetCents, roundHalfUpIntFromCents(rawCents) * 100);
+  return {
+    suggested_score: formatSuggestedCents(suggestedCents),
+    raw_suggested: out.total,
+    passed: out.passed,
+    unpublished_drafts: unpublishedDrafts,
+    missing_sources: 0,
+  };
+}
+
+export function buildFinalGradeCellDto(
+  scale: GradingScale,
+  course: DbCourse,
+  period: DbFinalPeriod,
+  studentId: string,
+  row: DbFinalGrade | undefined,
+  db = getDb(),
+): FinalGradeCellDto {
+  const suggestion = computeFinalPeriodSuggestion(scale, course, period, studentId, db);
+  if (!row) {
+    return {
+      period_id: period.id,
+      draft_score: null,
+      draft_status: null,
+      draft_comment: null,
+      published_score: null,
+      published_status: null,
+      published_comment: null,
+      published_at: null,
+      has_unpublished_changes: false,
+      ...suggestion,
+    };
+  }
+  return {
+    period_id: period.id,
+    draft_score: row.draft_score ? formatFinalScore(scale, row.draft_score) : null,
+    draft_status: row.draft_status,
+    draft_comment: row.draft_comment,
+    published_score: row.published_score ? formatFinalScore(scale, row.published_score) : null,
+    published_status: row.published_status,
+    published_comment: row.published_comment,
+    published_at: row.published_at,
+    has_unpublished_changes: hasFinalUnpublishedChanges(row),
+    ...suggestion,
   };
 }

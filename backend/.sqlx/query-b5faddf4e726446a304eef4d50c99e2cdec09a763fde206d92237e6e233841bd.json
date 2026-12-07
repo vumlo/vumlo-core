@@ -1,0 +1,135 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO final_grades.grades\n               (period_id, student_id, draft_score, draft_status, draft_comment)\n           VALUES ($1, $2, $3, $4, $5)\n           ON CONFLICT (period_id, student_id) DO UPDATE\n           SET draft_score = EXCLUDED.draft_score,\n               draft_status = EXCLUDED.draft_status,\n               draft_comment = EXCLUDED.draft_comment,\n               updated_at = now()\n           RETURNING period_id, student_id,\n                     draft_score, draft_status AS \"draft_status?: FinalStatus\", draft_comment,\n                     published_score, published_status AS \"published_status?: FinalStatus\",\n                     published_comment, published_at,\n                     ROW(draft_score, draft_status, draft_comment)\n                         IS DISTINCT FROM ROW(published_score, published_status, published_comment)\n                         AS \"has_unpublished_changes!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "period_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "period_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "student_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "student_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "draft_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "draft_score"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "draft_status?: FinalStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "draft_status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "draft_comment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "draft_comment"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "published_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "published_score"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "published_status?: FinalStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "published_status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "published_comment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "published_comment"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "published_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "published_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "has_unpublished_changes!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "b5faddf4e726446a304eef4d50c99e2cdec09a763fde206d92237e6e233841bd"
+}
