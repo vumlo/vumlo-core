@@ -9,7 +9,6 @@ and "Open questions" parts of `ARCHITECTURE.md` and has no ADR yet; each one nee
   Third-party plugins and authenticated module routes were added later by 0066; the module `ai_agent` by 0070 (in progress).
 
 ## No ADR yet
-- Final and term grades: where they live, periods, computation, rounding (direction in 0031: teacher enters, system suggests).
 - What `institution.mode` should change beyond the default grading scale: terminology, dashboards.
 - Guardians: an institution role linked to specific students.
 - Webhook subscriptions with HMAC and retries (`ARCHITECTURE.md` lists them as planned).
