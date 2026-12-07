@@ -17,7 +17,7 @@ import { courseHref, itemHref } from "@/lib/routes";
 function FinalCourseBar({ entry }: { entry: MyFinalGradesCourseEntryDto }) {
   const t = useT();
   return (
-    <div className={s.finalBar} aria-label={t("fg.overviewLabel")}>
+    <div role="group" className={s.finalBar} aria-label={t("fg.overviewLabel")}>
       <span className={s.finalBarLabel}>{t("fg.overviewLabel")}</span>
       <div className={s.finalPills}>
         {entry.periods.map((p) => {
@@ -112,7 +112,11 @@ export function StudentGrades() {
           <button type="button" role="radio" aria-checked={filter === "graded"} onClick={() => setFilter("graded")}>{t("grades.gradedOnly")}</button>
         </div>
       </div>
-      {!work.data ? <p className="loading" role="status">{t("common.loading")}</p> : courses.length === 0 && extraFinalCourses.length === 0 ? <p className="empty">{t("grades.noCourses")}</p> : (
+      {!work.data || (courses.length === 0 && extraFinalCourses.length === 0 && !myFinalGrades.data && !myFinalGrades.error) ? (
+        <p className="loading" role="status">{t("common.loading")}</p>
+      ) : courses.length === 0 && extraFinalCourses.length === 0 ? (
+        <p className="empty">{t("grades.noCourses")}</p>
+      ) : (
         <div className={s.stack}>
           {courses.map(({ c, rows, total, graded, finalEntry }) => {
             const sum = graded.length ? sumPoints(graded.map((g) => g.score ?? "0")) : null;

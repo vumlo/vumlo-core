@@ -177,6 +177,7 @@ export function FinalGradesBoard({ courseId }: { courseId: string }) {
 
   async function handlePreset(preset: PeriodPresetKind) {
     setNotice(null);
+    setEditing(null);
     applyPreset.reset();
     await applyPreset.run(preset);
   }
@@ -187,6 +188,7 @@ export function FinalGradesBoard({ courseId }: { courseId: string }) {
     const res = await applySuggested.run(activePeriod.id, { overwrite: overwriteDrafts });
     if (res) {
       setApplyOpen(false);
+      setEditing(null);
       setNotice(t("fg.appliedResult", { applied: res.applied_count, skipped: res.skipped_count }));
     }
   }
@@ -197,6 +199,7 @@ export function FinalGradesBoard({ courseId }: { courseId: string }) {
     const res = await publishGrades.run(activePeriod.id, {});
     if (res) {
       setPublishOpen(false);
+      setEditing(null);
       setNotice(t("fg.publishedResult", { n: res.published.length }));
     }
   }
@@ -237,7 +240,10 @@ export function FinalGradesBoard({ courseId }: { courseId: string }) {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => setPeriodsDialog({ open: true, initialCreate: true })}
+                  onClick={() => {
+                    setEditing(null);
+                    setPeriodsDialog({ open: true, initialCreate: true });
+                  }}
                 >
                   <Icon name="plus" size={16} strokeWidth={2} />
                   {t("fg.addPeriod")}
@@ -281,7 +287,10 @@ export function FinalGradesBoard({ courseId }: { courseId: string }) {
               <button
                 type="button"
                 className="btn"
-                onClick={() => setPeriodsDialog({ open: true, initialCreate: false })}
+                onClick={() => {
+                  setEditing(null);
+                  setPeriodsDialog({ open: true, initialCreate: false });
+                }}
               >
                 <Icon name="tune" size={16} strokeWidth={2} />
                 {t("fg.periodSettings")}
@@ -321,6 +330,7 @@ export function FinalGradesBoard({ courseId }: { courseId: string }) {
                   className="btn"
                   disabled={applySuggested.pending}
                   onClick={() => {
+                    setEditing(null);
                     applySuggested.reset();
                     setOverwriteDrafts(false);
                     setApplyOpen(true);
@@ -333,6 +343,7 @@ export function FinalGradesBoard({ courseId }: { courseId: string }) {
                   className="btn btn-primary"
                   disabled={activeDraftCount === 0 || publishGrades.pending}
                   onClick={() => {
+                    setEditing(null);
                     publishGrades.reset();
                     setPublishOpen(true);
                   }}
@@ -511,7 +522,6 @@ function CellDisplay({
   const t = useT();
   const hasPublished = cell?.published_score != null || cell?.published_status != null;
   const hasDraft = cell?.has_unpublished_changes ?? false;
-  const hasSuggestion = cell?.suggested_score != null;
   const unpublishedDrafts = cell?.unpublished_drafts ?? 0;
   const missingSources = cell?.missing_sources ?? 0;
 

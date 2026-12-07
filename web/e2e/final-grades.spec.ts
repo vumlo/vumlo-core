@@ -171,7 +171,7 @@ test("teacher configures periods, applies suggestions with overwrite:false, sets
   await expect(mayaRow.locator("td").nth(1)).toContainText("Draft");
   await expect(mayaRow.locator("td").nth(1)).toContainText("85");
 
-  // Check history on Maya's Semester 1 cell (newest first: Published, Apply skipped? No: Published, Saved draft).
+  // Check history on Maya's Semester 1 cell (newest first: Published, Saved draft).
   await mayaRow.locator("td").nth(0).getByRole("button", { name: "History" }).click();
   dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Final grade history — Maya Okafor");
