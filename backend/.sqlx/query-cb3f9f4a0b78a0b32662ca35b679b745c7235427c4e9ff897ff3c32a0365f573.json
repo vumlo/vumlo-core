@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE final_grades.grades\n           SET published_score = draft_score,\n               published_status = draft_status,\n               published_comment = draft_comment,\n               published_at = CASE\n                   WHEN draft_score IS NOT NULL OR draft_status IS NOT NULL\n                        OR draft_comment IS NOT NULL\n                   THEN now()\n                   ELSE NULL\n               END,\n               updated_at = now()\n           WHERE period_id = $1\n             AND student_id = ANY($2)\n             AND ROW(draft_score, draft_status, draft_comment)\n                 IS DISTINCT FROM ROW(published_score, published_status, published_comment)\n           RETURNING student_id,\n                     published_score AS score,\n                     published_status AS \"status?: FinalStatus\",\n                     published_comment AS comment",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "student_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "student_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "published_score"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status?: FinalStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "published_status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "comment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "published_comment"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "cb3f9f4a0b78a0b32662ca35b679b745c7235427c4e9ff897ff3c32a0365f573"
+}

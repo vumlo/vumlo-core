@@ -12,10 +12,8 @@ api-types.workspace = true
 axum.workspace = true
 chrono.workspace = true
 common.workspace = true
-content.workspace = true
 events.workspace = true
 gradebook.workspace = true
-org.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 teaching.workspace = true
@@ -29,7 +27,10 @@ vumlo-config.workspace = true
 access = { workspace = true, features = ["testing"] }
 activity = { workspace = true, features = ["testing"] }
 auth = { workspace = true, features = ["testing"] }
+content.workspace = true
 events = { workspace = true, features = ["testing"] }
+files.workspace = true
+org.workspace = true
 teaching = { workspace = true, features = ["testing"] }
 test-support.workspace = true
 tokio.workspace = true

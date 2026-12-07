@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n               SELECT 1 FROM final_grades.grades g\n               JOIN final_grades.periods p ON p.id = g.period_id\n               WHERE p.course_id = $1\n                 AND (g.draft_score IS NOT NULL OR g.draft_status IS NOT NULL\n                      OR g.draft_comment IS NOT NULL OR g.published_score IS NOT NULL\n                      OR g.published_status IS NOT NULL OR g.published_comment IS NOT NULL)\n           ) AS \"has!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "has!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1cf27506721da5a08713a0fe5a9faf5c595753c10ae383c1b4b71a1b46a41836"
+}

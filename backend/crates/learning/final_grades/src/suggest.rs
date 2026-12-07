@@ -24,7 +24,7 @@ pub struct Suggestion {
 }
 
 /// Half-up integer rounding (`MidpointAwayFromZero`) on `sqlx::types::Decimal`.
-pub fn round_half_up_int(value: Decimal) -> Decimal {
+fn round_half_up_int(value: Decimal) -> Decimal {
     let trunc = value.trunc();
     let fract = value.fract();
     let half = Decimal::new(5, 1);
@@ -38,7 +38,7 @@ pub fn round_half_up_int(value: Decimal) -> Decimal {
 }
 
 /// Half-up two-decimal rounding (`MidpointAwayFromZero`) on `sqlx::types::Decimal`.
-pub fn round_half_up_2dp(value: Decimal) -> Decimal {
+fn round_half_up_2dp(value: Decimal) -> Decimal {
     let rounded = if value.scale() <= 2 {
         value
     } else {
@@ -136,7 +136,7 @@ fn count_unpublished_drafts(
         .copied()
         .filter(|id| in_scope.contains(id))
         .collect();
-    unique_drafts.len() as u32
+    u32::try_from(unique_drafts.len()).unwrap_or(u32::MAX)
 }
 
 fn compute_hundred_assignments(

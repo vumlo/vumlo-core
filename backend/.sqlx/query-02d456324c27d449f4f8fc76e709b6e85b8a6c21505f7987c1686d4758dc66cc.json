@@ -1,0 +1,127 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT h.id, h.action AS \"action: FinalGradeAction\", h.score,\n                  h.status AS \"status?: FinalStatus\", h.comment, h.at,\n                  h.actor_id AS \"actor_id?\", u.name AS \"actor_name?\",\n                  u.surname AS \"actor_surname?\"\n           FROM final_grades.grade_history h\n           LEFT JOIN auth.people u ON u.id = h.actor_id\n           WHERE h.period_id = $1 AND h.student_id = $2 AND ($3::uuid IS NULL OR h.id < $3)\n           ORDER BY h.id DESC\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grade_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "action: FinalGradeAction",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grade_history",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grade_history",
+            "name": "score"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status?: FinalStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grade_history",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "comment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grade_history",
+            "name": "comment"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grade_history",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "actor_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grade_history",
+            "name": "actor_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "actor_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "actor_surname?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "surname"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "02d456324c27d449f4f8fc76e709b6e85b8a6c21505f7987c1686d4758dc66cc"
+}

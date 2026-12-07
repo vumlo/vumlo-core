@@ -1334,6 +1334,7 @@ dependencies = [
  "common",
  "content",
  "events",
+ "files",
  "gradebook",
  "org",
  "serde_json",

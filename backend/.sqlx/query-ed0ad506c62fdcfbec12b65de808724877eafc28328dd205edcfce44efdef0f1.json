@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO final_grades.grades\n             (period_id, student_id, draft_score, draft_status)\n         VALUES ($1, $2, $3, NULL)\n         ON CONFLICT (period_id, student_id) DO UPDATE\n         SET draft_score = EXCLUDED.draft_score,\n             draft_status = NULL,\n             updated_at = now()\n         RETURNING draft_comment",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "draft_comment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.grades",
+            "name": "draft_comment"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "ed0ad506c62fdcfbec12b65de808724877eafc28328dd205edcfce44efdef0f1"
+}

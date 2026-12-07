@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ps.period_id, ps.source_period_id\n           FROM final_grades.period_sources ps\n           JOIN final_grades.periods sp ON sp.id = ps.source_period_id\n           WHERE ps.period_id = ANY($1)\n           ORDER BY sp.position ASC, ps.source_period_id ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "period_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.period_sources",
+            "name": "period_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "source_period_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.period_sources",
+            "name": "source_period_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "44f798737439daab5cb5539d67c2e9cc6cafaeb5c7e4cbf0e83d81fe673f1294"
+}

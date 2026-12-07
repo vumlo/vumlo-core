@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO final_grades.periods (id, course_id, title, position, source)\n         SELECT id, $1, title, position, source\n         FROM unnest($2::uuid[], $3::text[], $4::integer[], $5::text[])\n             AS t(id, title, position, source)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "Int4Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4c071f3acb396340e4c649ddd56c554341b626bde46c1e665e6995e9289099fb"
+}

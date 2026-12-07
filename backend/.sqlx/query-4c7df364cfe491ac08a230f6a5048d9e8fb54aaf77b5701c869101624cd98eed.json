@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO final_grades.period_modules (period_id, module_id)\n             SELECT period_id, module_id\n             FROM unnest($1::uuid[], $2::uuid[]) AS t(period_id, module_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4c7df364cfe491ac08a230f6a5048d9e8fb54aaf77b5701c869101624cd98eed"
+}
