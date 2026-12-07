@@ -77,6 +77,7 @@ content = { path = "crates/learning/content" }
 db = { path = "crates/db" }
 events = { path = "crates/events" }
 files = { path = "crates/files" }
+final-grades = { path = "crates/learning/final_grades" }
 gradebook = { path = "crates/learning/gradebook" }
 learning = { path = "crates/learning/flows" }
 mail = { path = "crates/mail" }
