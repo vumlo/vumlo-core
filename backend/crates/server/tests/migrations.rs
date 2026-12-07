@@ -25,11 +25,13 @@ async fn migrations_create_exactly_the_module_schemas() {
                 "content",
                 "events",
                 "files",
+                "final_grades",
                 "gradebook",
                 "idempotency",
                 "mail",
                 "org",
                 "plugins",
+                "progress",
                 "teaching"
             ]
         );

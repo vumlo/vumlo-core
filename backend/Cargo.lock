@@ -3830,6 +3830,7 @@ dependencies = [
  "db",
  "events",
  "files",
+ "final-grades",
  "gradebook",
  "learning",
  "mail",
