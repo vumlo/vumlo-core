@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -19,7 +20,7 @@ use crate::model::{
     ApplySuggestedResult, ChildPeriodGrade, CreatePeriodInput, ExportFinalGrades, FieldProblem,
     FinalGradeAction, FinalGradeBoard, FinalGradeBoardRow, FinalGradeCell, FinalGradeHistoryEntry,
     FinalGradeInput, MyCourseFinalGrades, MyFinalGradesCourse, Period, PeriodPreset, PeriodSource,
-    PeriodTitle, PublishedFinalGrade, UpdatePeriodPatch,
+    PeriodTitle, PluginPublishedFinalGrade, PublishedFinalGrade, UpdatePeriodPatch,
 };
 use crate::repo;
 use crate::suggest::{Suggestion, compute_period_suggestion};
@@ -1177,6 +1178,23 @@ pub async fn published_for_export(
         grades.insert((row.student_id, row.period_id), row.value);
     }
     Ok(ExportFinalGrades { periods, grades })
+}
+
+/// One page of published non-empty final grades of `course_id` ordered by
+/// `(published_at ASC, period_id ASC, student_id ASC)` for `learning::plugin_read` (ADR-0100).
+/// Never selects `draft_*` columns; the caller has already authorized the plugin and confirmed
+/// the course exists.
+pub async fn published_for_plugin(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+    updated_since: Option<DateTime<Utc>>,
+    after: Option<(DateTime<Utc>, Uuid, Uuid)>,
+    limit: i64,
+) -> Result<Vec<PluginPublishedFinalGrade>, FinalGradesError> {
+    if limit <= 0 {
+        return Ok(Vec::new());
+    }
+    Ok(repo::published_for_plugin(conn, course_id, updated_since, after, limit).await?)
 }
 
 #[cfg(test)]

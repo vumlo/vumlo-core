@@ -784,3 +784,488 @@ async fn course_progress_enforces_scope_course_grant_and_not_found_order() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn course_final_grades_excludes_drafts_and_retracted_rows() {
+    db_test(async |pool| {
+        let owner = user_actor(&pool, "owner-fg@x.edu", Role::Teacher).await;
+        let s_pub_score = user_actor(&pool, "fg-pub-score@x.edu", Role::Student).await;
+        let s_pub_status = user_actor(&pool, "fg-pub-status@x.edu", Role::Student).await;
+        let s_draft_only = user_actor(&pool, "fg-draft-only@x.edu", Role::Student).await;
+        let s_retracted = user_actor(&pool, "fg-retracted@x.edu", Role::Student).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        let course = teaching::create_course(
+            &mut tx,
+            &owner,
+            CourseTitle::parse("Final Grades Plugin").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        for s in [&s_pub_score, &s_pub_status, &s_draft_only, &s_retracted] {
+            teaching::put_member(&mut tx, &owner, course.id, s.user_id(), CourseRole::Student)
+                .await
+                .unwrap();
+        }
+        courses::publish(&mut tx, &owner, course.id).await.unwrap();
+
+        let period = final_grades::create_period(
+            &mut tx,
+            &owner,
+            course.id,
+            final_grades::CreatePeriodInput {
+                title: "Semester 1".to_owned(),
+                source: final_grades::PeriodSource::WholeCourse,
+                module_ids: Vec::new(),
+                source_period_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+        final_grades::save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            period.id,
+            s_pub_score.user_id(),
+            final_grades::FinalGradeInput {
+                score: Some("95".to_owned()),
+                status: None,
+                comment: Some("Strong work".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+        final_grades::save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            period.id,
+            s_pub_status.user_id(),
+            final_grades::FinalGradeInput {
+                score: None,
+                status: Some(final_grades::FinalStatus::Exempt),
+                comment: Some("Medical exemption".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+        final_grades::save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            period.id,
+            s_retracted.user_id(),
+            final_grades::FinalGradeInput {
+                score: Some("77".to_owned()),
+                status: None,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        final_grades::publish_final_grades(&mut tx, &owner, course.id, period.id, None)
+            .await
+            .unwrap();
+
+        // Save an unpublished edit for `s_pub_score`, a draft-only row for `s_draft_only`,
+        // and retract `s_retracted`.
+        final_grades::save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            period.id,
+            s_pub_score.user_id(),
+            final_grades::FinalGradeInput {
+                score: Some("42".to_owned()),
+                status: None,
+                comment: Some("Unpublished edit".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+        final_grades::save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            period.id,
+            s_draft_only.user_id(),
+            final_grades::FinalGradeInput {
+                score: Some("88".to_owned()),
+                status: None,
+                comment: Some("Draft only".to_owned()),
+            },
+        )
+        .await
+        .unwrap();
+        final_grades::save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            period.id,
+            s_retracted.user_id(),
+            final_grades::FinalGradeInput::default(),
+        )
+        .await
+        .unwrap();
+        final_grades::publish_final_grades(
+            &mut tx,
+            &owner,
+            course.id,
+            period.id,
+            Some(vec![s_retracted.user_id()]),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let caller = PluginCaller::for_tests(&[Scope::FinalGradesRead]);
+        let mut conn = pool.acquire().await.unwrap();
+        let page = course_final_grades(
+            &mut conn,
+            &caller,
+            course.id,
+            None,
+            PluginPage::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(page.items.len(), 2);
+        let score_row = page
+            .items
+            .iter()
+            .find(|r| r.student_id == s_pub_score.user_id())
+            .expect("published score row present");
+        assert_eq!(score_row.period_id, period.id);
+        assert_eq!(score_row.period_title, "Semester 1");
+        assert_eq!(score_row.score.as_deref(), Some("95.00"));
+        assert_eq!(score_row.status, None);
+        assert_eq!(score_row.comment.as_deref(), Some("Strong work"));
+
+        let status_row = page
+            .items
+            .iter()
+            .find(|r| r.student_id == s_pub_status.user_id())
+            .expect("published status row present");
+        assert_eq!(status_row.period_id, period.id);
+        assert_eq!(status_row.period_title, "Semester 1");
+        assert_eq!(status_row.score, None);
+        assert_eq!(status_row.status, Some(FinalStatus::Exempt));
+        assert_eq!(status_row.comment.as_deref(), Some("Medical exemption"));
+
+        assert!(page.items.iter().all(
+            |r| r.student_id != s_draft_only.user_id() && r.student_id != s_retracted.user_id()
+        ));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn course_final_grades_filters_updated_since_and_paginates_across_periods() {
+    db_test(async |pool| {
+        let owner = user_actor(&pool, "owner-fg-page@x.edu", Role::Teacher).await;
+        let s1 = user_actor(&pool, "fg-s1@x.edu", Role::Student).await;
+        let s2 = user_actor(&pool, "fg-s2@x.edu", Role::Student).await;
+        let s3 = user_actor(&pool, "fg-s3@x.edu", Role::Student).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        let course = teaching::create_course(
+            &mut tx,
+            &owner,
+            CourseTitle::parse("Multi Period Paging").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        for s in [&s1, &s2, &s3] {
+            teaching::put_member(&mut tx, &owner, course.id, s.user_id(), CourseRole::Student)
+                .await
+                .unwrap();
+        }
+        courses::publish(&mut tx, &owner, course.id).await.unwrap();
+
+        let p1 = final_grades::create_period(
+            &mut tx,
+            &owner,
+            course.id,
+            final_grades::CreatePeriodInput {
+                title: "Term 1".to_owned(),
+                source: final_grades::PeriodSource::WholeCourse,
+                module_ids: Vec::new(),
+                source_period_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        let p2 = final_grades::create_period(
+            &mut tx,
+            &owner,
+            course.id,
+            final_grades::CreatePeriodInput {
+                title: "Term 2".to_owned(),
+                source: final_grades::PeriodSource::WholeCourse,
+                module_ids: Vec::new(),
+                source_period_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+        // Batch 1 in one transaction: shares the exact same `published_at` across two periods and
+        // two students, exercising the `(published_at, period_id, student_id)` tie-breaker.
+        for (period_id, student_id, score) in [
+            (p1.id, s1.user_id(), "81"),
+            (p1.id, s2.user_id(), "82"),
+            (p2.id, s1.user_id(), "83"),
+        ] {
+            final_grades::save_draft(
+                &mut tx,
+                &owner,
+                GradingScale::Hundred,
+                course.id,
+                period_id,
+                student_id,
+                final_grades::FinalGradeInput {
+                    score: Some(score.to_owned()),
+                    status: None,
+                    comment: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        final_grades::publish_final_grades(&mut tx, &owner, course.id, p1.id, None)
+            .await
+            .unwrap();
+        final_grades::publish_final_grades(&mut tx, &owner, course.id, p2.id, None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        // Batch 2 in a separate transaction: strictly later `published_at`.
+        let mut tx2 = pool.begin().await.unwrap();
+        for (period_id, student_id, score) in [
+            (p1.id, s3.user_id(), "91"),
+            (p2.id, s2.user_id(), "92"),
+            (p2.id, s3.user_id(), "93"),
+        ] {
+            final_grades::save_draft(
+                &mut tx2,
+                &owner,
+                GradingScale::Hundred,
+                course.id,
+                period_id,
+                student_id,
+                final_grades::FinalGradeInput {
+                    score: Some(score.to_owned()),
+                    status: None,
+                    comment: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        final_grades::publish_final_grades(&mut tx2, &owner, course.id, p1.id, None)
+            .await
+            .unwrap();
+        final_grades::publish_final_grades(&mut tx2, &owner, course.id, p2.id, None)
+            .await
+            .unwrap();
+        tx2.commit().await.unwrap();
+
+        let caller = PluginCaller::for_tests(&[Scope::FinalGradesRead]);
+        let mut conn = pool.acquire().await.unwrap();
+
+        // Page through all 6 rows with `limit = 2`.
+        let mut collected = Vec::new();
+        let mut cursor: Option<String> = None;
+        for expected_pages in 0..3 {
+            let page = course_final_grades(
+                &mut conn,
+                &caller,
+                course.id,
+                None,
+                PluginPage::new(cursor.as_deref(), Some(2)).unwrap(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(page.items.len(), 2);
+            collected.extend(page.items);
+            if expected_pages < 2 {
+                cursor = Some(
+                    page.next
+                        .expect("non-final page has next_cursor")
+                        .to_string(),
+                );
+            } else {
+                assert_eq!(page.next, None);
+            }
+        }
+
+        let keys: Vec<(chrono::DateTime<Utc>, Uuid, Uuid)> = collected
+            .iter()
+            .map(|r| (r.published_at, r.period_id, r.student_id))
+            .collect();
+        let mut sorted_keys = keys.clone();
+        sorted_keys.sort();
+        sorted_keys.dedup();
+        assert_eq!(keys, sorted_keys);
+        assert_eq!(keys.len(), 6);
+
+        // Exact boundary fetch (`limit = 6`) returns `next: None`, and resuming after the last
+        // item yields an empty page.
+        let exact = course_final_grades(
+            &mut conn,
+            &caller,
+            course.id,
+            None,
+            PluginPage::new(None, Some(6)).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(exact.items.len(), 6);
+        assert_eq!(exact.next, None);
+
+        let last = exact.items.last().unwrap();
+        let after_last = Cursor {
+            at: last.published_at,
+            a: last.period_id,
+            b: last.student_id,
+        }
+        .to_string();
+        let empty = course_final_grades(
+            &mut conn,
+            &caller,
+            course.id,
+            None,
+            PluginPage::new(Some(&after_last), Some(2)).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(empty.items.is_empty());
+        assert_eq!(empty.next, None);
+
+        // `updated_since` is inclusive (`>=`) and excludes batch 1 when set to batch 2's time.
+        let batch2_at = exact.items[3].published_at;
+        assert!(batch2_at > exact.items[0].published_at);
+        let since_batch2 = course_final_grades(
+            &mut conn,
+            &caller,
+            course.id,
+            Some(batch2_at),
+            PluginPage::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(since_batch2.items.len(), 3);
+        let mut since_pairs: Vec<(Uuid, Uuid)> = since_batch2
+            .items
+            .iter()
+            .map(|r| (r.period_id, r.student_id))
+            .collect();
+        since_pairs.sort();
+        let mut expected_batch2 = vec![
+            (p1.id, s3.user_id()),
+            (p2.id, s2.user_id()),
+            (p2.id, s3.user_id()),
+        ];
+        expected_batch2.sort();
+        assert_eq!(since_pairs, expected_batch2);
+
+        let after_all = course_final_grades(
+            &mut conn,
+            &caller,
+            course.id,
+            Some(batch2_at + chrono::TimeDelta::microseconds(1)),
+            PluginPage::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(after_all.items.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn course_final_grades_enforces_scope_course_grant_and_not_found_order() {
+    db_test(async |pool| {
+        let owner = user_actor(&pool, "owner-fg-authz@x.edu", Role::Teacher).await;
+        let mut tx = pool.begin().await.unwrap();
+        let course_a = teaching::create_course(
+            &mut tx,
+            &owner,
+            CourseTitle::parse("FG Course A").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let course_b = teaching::create_course(
+            &mut tx,
+            &owner,
+            CourseTitle::parse("FG Course B").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let unknown = Uuid::now_v7();
+        let page = PluginPage::new(None, None).unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+
+        // Missing `final_grades:read`: 403 for both real and unknown courses.
+        let wrong_scope = PluginCaller::for_tests(&[Scope::GradesRead, Scope::ProgressRead]);
+        assert!(matches!(
+            course_final_grades(&mut conn, &wrong_scope, course_a.id, None, page).await,
+            Err(PluginReadError::Forbidden(AccessError::Denied))
+        ));
+        assert!(matches!(
+            course_final_grades(&mut conn, &wrong_scope, unknown, None, page).await,
+            Err(PluginReadError::Forbidden(AccessError::Denied))
+        ));
+
+        // Granted only `course_a`: `course_b` and `unknown` both return 403.
+        let scoped = PluginCaller::for_courses(&[Scope::FinalGradesRead], &[course_a.id]);
+        assert!(
+            course_final_grades(&mut conn, &scoped, course_a.id, None, page)
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            course_final_grades(&mut conn, &scoped, course_b.id, None, page).await,
+            Err(PluginReadError::Forbidden(AccessError::Denied))
+        ));
+        assert!(matches!(
+            course_final_grades(&mut conn, &scoped, unknown, None, page).await,
+            Err(PluginReadError::Forbidden(AccessError::Denied))
+        ));
+
+        // Granted zero courses: 403 even on `course_a`.
+        let none = PluginCaller::for_courses(&[Scope::FinalGradesRead], &[]);
+        assert!(matches!(
+            course_final_grades(&mut conn, &none, course_a.id, None, page).await,
+            Err(PluginReadError::Forbidden(AccessError::Denied))
+        ));
+
+        // Granted all courses: unknown course returns 404.
+        let all = PluginCaller::for_tests(&[Scope::FinalGradesRead]);
+        assert!(matches!(
+            course_final_grades(&mut conn, &all, unknown, None, page).await,
+            Err(PluginReadError::NotFound)
+        ));
+    })
+    .await;
+}

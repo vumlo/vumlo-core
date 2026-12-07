@@ -13,9 +13,9 @@ use uuid::Uuid;
 
 use super::model::{
     Cursor, MailAudience, MailPerson, MailRecipients, MailTarget, PluginAnnouncement,
-    PluginAnswers, PluginAssignment, PluginAttempt, PluginContact, PluginDeletion, PluginGrade,
-    PluginList, PluginMember, PluginPage, PluginStudentProgress, PluginSubmission,
-    PluginSubmissionRow,
+    PluginAnswers, PluginAssignment, PluginAttempt, PluginContact, PluginDeletion,
+    PluginFinalGrade, PluginGrade, PluginList, PluginMember, PluginPage, PluginStudentProgress,
+    PluginSubmission, PluginSubmissionRow,
 };
 use super::repo::{self, After, AssignmentRow};
 use activity::GradedKind;
@@ -31,6 +31,8 @@ pub enum PluginReadError {
     AudienceTooLarge { max: u32 },
     #[error(transparent)]
     Progress(#[from] progress::ProgressError),
+    #[error(transparent)]
+    FinalGrades(#[from] final_grades::FinalGradesError),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -48,6 +50,7 @@ impl From<PluginReadError> for ApiError {
                 ),
             ),
             PluginReadError::Progress(e) => e.into(),
+            PluginReadError::FinalGrades(e) => e.into(),
             PluginReadError::Db(e) => Self::from_db("learning", &e),
         }
     }
@@ -319,6 +322,44 @@ pub async fn course_progress(
         .collect();
     Ok(PluginList::from_rows(items, page.limit, |p| {
         Cursor::by_id(p.student_id)
+    }))
+}
+
+/// Published final grades of a course, never a draft, ordered by
+/// `(published_at, period_id, student_id)` (ADR-0100).
+pub async fn course_final_grades(
+    conn: &mut PgConnection,
+    caller: &PluginCaller,
+    course_id: Uuid,
+    since: Option<DateTime<Utc>>,
+    page: PluginPage,
+) -> Result<PluginList<PluginFinalGrade>, PluginReadError> {
+    authorize_plugin_course(caller, Scope::FinalGradesRead, course_id)?;
+    course_must_exist(conn, course_id).await?;
+    let rows = final_grades::published_for_plugin(
+        conn,
+        course_id,
+        since,
+        page.after.map(|cursor| (cursor.at, cursor.a, cursor.b)),
+        limit(&page),
+    )
+    .await?;
+    let items = rows
+        .into_iter()
+        .map(|row| PluginFinalGrade {
+            period_id: row.period_id,
+            period_title: row.period_title,
+            student_id: row.student_id,
+            score: row.score.map(|value| format!("{value:.2}")),
+            status: row.status,
+            comment: row.comment,
+            published_at: row.published_at,
+        })
+        .collect();
+    Ok(PluginList::from_rows(items, page.limit, |g| Cursor {
+        at: g.published_at,
+        a: g.period_id,
+        b: g.student_id,
     }))
 }
 

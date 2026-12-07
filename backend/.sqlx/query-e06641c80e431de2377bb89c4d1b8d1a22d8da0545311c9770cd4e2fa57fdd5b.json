@@ -1,0 +1,105 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.period_id AS \"period_id!\",\n                  p.title AS \"period_title!\",\n                  g.student_id AS \"student_id!\",\n                  g.published_score,\n                  g.published_status AS \"published_status?: FinalStatus\",\n                  g.published_comment,\n                  g.published_at AS \"published_at!\"\n           FROM final_grades.published_final_grades g\n           JOIN final_grades.periods p ON p.id = g.period_id\n           WHERE p.course_id = $1\n             AND g.published_at IS NOT NULL\n             AND (g.published_score IS NOT NULL\n                  OR g.published_status IS NOT NULL\n                  OR g.published_comment IS NOT NULL)\n             AND ($2::timestamptz IS NULL OR g.published_at >= $2)\n             AND ($3::timestamptz IS NULL\n                  OR (g.published_at, g.period_id, g.student_id) > ($3, $4, $5))\n           ORDER BY g.published_at ASC, g.period_id ASC, g.student_id ASC\n           LIMIT $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "period_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "period_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "period_title!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.periods",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "student_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "student_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "published_score",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "published_score"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "published_status?: FinalStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "published_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "published_comment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "published_comment"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "published_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "final_grades.published_final_grades",
+            "name": "published_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "e06641c80e431de2377bb89c4d1b8d1a22d8da0545311c9770cd4e2fa57fdd5b"
+}

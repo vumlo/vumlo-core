@@ -13,7 +13,7 @@ use access::CourseStatus;
 
 use crate::model::{
     FinalGradeAction, FinalGradeHistoryEntry, FinalStatus, HistoryActor, Period, PeriodSource,
-    PublishedFinalGrade, StudentPeriodFinalGrade,
+    PluginPublishedFinalGrade, PublishedFinalGrade, StudentPeriodFinalGrade,
 };
 
 pub async fn lock_course_periods(
@@ -1097,6 +1097,60 @@ pub async fn published_grades_for_export(
                 score: row.published_score,
                 status: row.published_status,
             },
+        })
+        .collect())
+}
+
+pub async fn published_for_plugin(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+    updated_since: Option<DateTime<Utc>>,
+    after: Option<(DateTime<Utc>, Uuid, Uuid)>,
+    limit: i64,
+) -> Result<Vec<PluginPublishedFinalGrade>, sqlx::Error> {
+    let (after_at, after_period_id, after_student_id) = match after {
+        Some((at, period_id, student_id)) => (Some(at), period_id, student_id),
+        None => (None, Uuid::nil(), Uuid::nil()),
+    };
+    let rows = sqlx::query!(
+        r#"SELECT g.period_id AS "period_id!",
+                  p.title AS "period_title!",
+                  g.student_id AS "student_id!",
+                  g.published_score,
+                  g.published_status AS "published_status?: FinalStatus",
+                  g.published_comment,
+                  g.published_at AS "published_at!"
+           FROM final_grades.published_final_grades g
+           JOIN final_grades.periods p ON p.id = g.period_id
+           WHERE p.course_id = $1
+             AND g.published_at IS NOT NULL
+             AND (g.published_score IS NOT NULL
+                  OR g.published_status IS NOT NULL
+                  OR g.published_comment IS NOT NULL)
+             AND ($2::timestamptz IS NULL OR g.published_at >= $2)
+             AND ($3::timestamptz IS NULL
+                  OR (g.published_at, g.period_id, g.student_id) > ($3, $4, $5))
+           ORDER BY g.published_at ASC, g.period_id ASC, g.student_id ASC
+           LIMIT $6"#,
+        course_id,
+        updated_since,
+        after_at,
+        after_period_id,
+        after_student_id,
+        limit
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| PluginPublishedFinalGrade {
+            period_id: row.period_id,
+            period_title: row.period_title,
+            student_id: row.student_id,
+            score: row.published_score,
+            status: row.published_status,
+            comment: row.published_comment,
+            published_at: row.published_at,
         })
         .collect())
 }

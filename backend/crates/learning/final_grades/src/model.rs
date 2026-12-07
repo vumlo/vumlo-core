@@ -439,5 +439,18 @@ pub struct ExportFinalGrades {
     pub grades: HashMap<(Uuid, Uuid), PublishedFinalGrade>,
 }
 
+/// One published non-empty final grade row exposed to `learning::plugin_read` (ADR-0100).
+/// Never carries draft fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginPublishedFinalGrade {
+    pub period_id: Uuid,
+    pub period_title: String,
+    pub student_id: Uuid,
+    pub score: Option<Decimal>,
+    pub status: Option<FinalStatus>,
+    pub comment: Option<String>,
+    pub published_at: DateTime<Utc>,
+}
+
 #[cfg(test)]
 mod tests;
