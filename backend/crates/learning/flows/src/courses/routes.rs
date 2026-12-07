@@ -3,6 +3,7 @@
 //! function and commit; reads use a pooled connection.
 
 mod cards;
+mod export;
 mod header;
 mod lifecycle;
 mod settings;
@@ -30,4 +31,5 @@ where
         .routes(routes!(lifecycle::make_template))
         .routes(routes!(lifecycle::create_from_template))
         .routes(routes!(settings::put_settings))
+        .routes(routes!(export::export_gradebook))
 }

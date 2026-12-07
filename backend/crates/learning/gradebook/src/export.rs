@@ -21,11 +21,38 @@ pub struct Table {
     pub rows: Vec<Vec<Value>>,
 }
 
+/// One final-grade column appended before `"Note"` in the gradebook export (ADR-0100).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalColumn {
+    pub title: String,
+}
+
+/// One published final-grade cell for workbook export: numeric score or plain status text
+/// (ADR-0100).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FinalCell {
+    pub score: Option<Decimal>,
+    pub status: Option<String>,
+}
+
 /// Students by the order they come in, one column per assignment, then (on the hundred scale) a
 /// subtotal per group, the total, the points earned before the target cut them, whether the pass
 /// mark is reached, and a note for a student who left. Only published marks are read, so a draft
 /// is never in the file.
 pub fn table(columns: &[Column], layout: Option<&LayoutView>, rows: &[GradebookRow]) -> Table {
+    table_with_finals(columns, layout, rows, &[], &[])
+}
+
+/// Like [`table`], appending `final_columns` (and matching per-row `final_rows`) immediately before
+/// `"Note"`. Numeric final scores write as [`Value::Number`], status labels as [`Value::Text`],
+/// and empty/missing cells as [`Value::Blank`].
+pub fn table_with_finals(
+    columns: &[Column],
+    layout: Option<&LayoutView>,
+    rows: &[GradebookRow],
+    final_columns: &[FinalColumn],
+    final_rows: &[Vec<FinalCell>],
+) -> Table {
     let mut header = vec!["Surname".to_owned(), "Name".to_owned()];
     for column in columns {
         let extra = if column.is_bonus { ", extra" } else { "" };
@@ -42,11 +69,13 @@ pub fn table(columns: &[Column], layout: Option<&LayoutView>, rows: &[GradebookR
         }
         header.extend(["Total", "Earned", "Passed"].map(str::to_owned));
     }
+    header.extend(final_columns.iter().map(|column| column.title.clone()));
     header.push("Note".to_owned());
 
     let rows = rows
         .iter()
-        .map(|row| {
+        .enumerate()
+        .map(|(row_index, row)| {
             let mut cells = vec![
                 Value::Text(row.surname.clone()),
                 Value::Text(row.name.clone()),
@@ -77,6 +106,20 @@ pub fn table(columns: &[Column], layout: Option<&LayoutView>, rows: &[GradebookR
                     Some(false) => Value::Text("no".to_owned()),
                     None => Value::Blank,
                 });
+            }
+            let row_finals = final_rows.get(row_index).map(Vec::as_slice).unwrap_or(&[]);
+            for col_index in 0..final_columns.len() {
+                let value = match row_finals.get(col_index) {
+                    Some(cell) => match cell.score {
+                        Some(score) => Value::Number(score),
+                        None => match &cell.status {
+                            Some(status) => Value::Text(status.clone()),
+                            None => Value::Blank,
+                        },
+                    },
+                    None => Value::Blank,
+                };
+                cells.push(value);
             }
             cells.push(if row.former {
                 Value::Text("left the course".to_owned())

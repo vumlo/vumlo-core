@@ -506,3 +506,313 @@ async fn courses_templates_copy_and_remap_periods_and_university_fallback() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn courses_export_appends_published_final_grades_and_ignores_drafts() {
+    use crate::courses;
+    use access::CourseRole;
+    use final_grades::{
+        CreatePeriodInput, FinalGradeInput, FinalStatus, PeriodSource, create_period, list_periods,
+        publish_final_grades, save_draft,
+    };
+    use gradebook::GradebookError;
+    use gradebook::export::{Value, table_with_finals};
+    use teaching::{self, CourseTitle};
+    use vumlo_config::{GradingScale, InstitutionMode};
+
+    db_test(async |pool| {
+        let owner =
+            user_actor_with_role(&pool, "owner-export-fg@x.edu", common::Role::Teacher).await;
+        let outsider =
+            user_actor_with_role(&pool, "outsider-export-fg@x.edu", common::Role::Teacher).await;
+        let s1 = user_actor_with_role(&pool, "s1-export-fg@x.edu", common::Role::Student).await;
+        let s2 = user_actor_with_role(&pool, "s2-export-fg@x.edu", common::Role::Student).await;
+        let s3 = user_actor_with_role(&pool, "s3-export-fg@x.edu", common::Role::Student).await;
+        let s4 = user_actor_with_role(&pool, "s4-export-fg@x.edu", common::Role::Student).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        let course = courses::create(
+            &mut tx,
+            &owner,
+            InstitutionMode::University,
+            CourseTitle::parse("Export Finals Course").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        courses::publish(&mut tx, &owner, course.id).await.unwrap();
+        for student in [&s1, &s2, &s3, &s4] {
+            teaching::put_member(
+                &mut tx,
+                &owner,
+                course.id,
+                student.user_id(),
+                CourseRole::Student,
+            )
+            .await
+            .unwrap();
+        }
+        let sem1 = create_period(
+            &mut tx,
+            &owner,
+            course.id,
+            CreatePeriodInput {
+                title: "Semester 1".to_owned(),
+                source: PeriodSource::WholeCourse,
+                module_ids: vec![],
+                source_period_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        let periods = list_periods(&mut tx, &owner, course.id).await.unwrap();
+        assert_eq!(periods.len(), 2);
+        let final_period = &periods[0];
+        assert_eq!(final_period.title, "Final");
+
+        // Publish numeric score 95 for s1 in "Final", then overwrite draft with 99 (must stay 95 in export).
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            final_period.id,
+            s1.user_id(),
+            FinalGradeInput {
+                score: Some("95".into()),
+                status: None,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        // Publish Passed for s3 and Failed for s4 in "Final".
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            final_period.id,
+            s3.user_id(),
+            FinalGradeInput {
+                score: None,
+                status: Some(FinalStatus::Passed),
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            final_period.id,
+            s4.user_id(),
+            FinalGradeInput {
+                score: None,
+                status: Some(FinalStatus::Failed),
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        publish_final_grades(&mut tx, &owner, course.id, final_period.id, None)
+            .await
+            .unwrap();
+
+        // Now save unpublished drafts: 99 over s1's published 95, and 77 for s2 (never published).
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            final_period.id,
+            s1.user_id(),
+            FinalGradeInput {
+                score: Some("99".into()),
+                status: None,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            final_period.id,
+            s2.user_id(),
+            FinalGradeInput {
+                score: Some("77".into()),
+                status: None,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        // Publish Exempt for s1 and NotAttested for s2 in "Semester 1"; leave s3 draft-only.
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            sem1.id,
+            s1.user_id(),
+            FinalGradeInput {
+                score: None,
+                status: Some(FinalStatus::Exempt),
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            sem1.id,
+            s2.user_id(),
+            FinalGradeInput {
+                score: None,
+                status: Some(FinalStatus::NotAttested),
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+        publish_final_grades(&mut tx, &owner, course.id, sem1.id, None)
+            .await
+            .unwrap();
+        save_draft(
+            &mut tx,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            sem1.id,
+            s3.user_id(),
+            FinalGradeInput {
+                score: Some("81".into()),
+                status: None,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        tx.commit().await.unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let (snapshot, final_columns, final_rows) =
+            courses::export_parts(&mut tx, &owner, true, course.id)
+                .await
+                .unwrap();
+        let table = table_with_finals(
+            &snapshot.columns,
+            snapshot.layout.as_ref(),
+            &snapshot.rows,
+            &final_columns,
+            &final_rows,
+        );
+        assert_eq!(
+            &table.header[table.header.len() - 4..],
+            ["Passed", "Final", "Final: Semester 1", "Note"]
+        );
+
+        let row_for = |student: &Actor| -> &[Value] {
+            let idx = snapshot
+                .rows
+                .iter()
+                .position(|r| r.user_id == student.user_id())
+                .expect("student in snapshot");
+            &table.rows[idx]
+        };
+        let tail = |student: &Actor| -> &[Value] {
+            let r = row_for(student);
+            &r[r.len() - 3..]
+        };
+
+        assert_eq!(
+            tail(&s1),
+            [
+                Value::Number("95".parse().unwrap()),
+                Value::Text("Exempt".to_owned()),
+                Value::Blank,
+            ],
+            "published 95 must appear and unpublished draft 99 must be ignored"
+        );
+        assert_eq!(
+            tail(&s2),
+            [
+                Value::Blank,
+                Value::Text("Not attested".to_owned()),
+                Value::Blank,
+            ],
+            "unpublished draft 77 in Final must be Blank"
+        );
+        assert_eq!(
+            tail(&s3),
+            [Value::Text("Passed".to_owned()), Value::Blank, Value::Blank,],
+            "unpublished draft 81 in Semester 1 must be Blank"
+        );
+        assert_eq!(
+            tail(&s4),
+            [Value::Text("Failed".to_owned()), Value::Blank, Value::Blank,]
+        );
+
+        // Twelve-point scale (`with_totals = false`) still appends final columns right before "Note".
+        let (snap_twelve, cols_twelve, rows_twelve) =
+            courses::export_parts(&mut tx, &owner, false, course.id)
+                .await
+                .unwrap();
+        let table_twelve = table_with_finals(
+            &snap_twelve.columns,
+            snap_twelve.layout.as_ref(),
+            &snap_twelve.rows,
+            &cols_twelve,
+            &rows_twelve,
+        );
+        assert_eq!(
+            table_twelve.header,
+            ["Surname", "Name", "Final", "Final: Semester 1", "Note"]
+        );
+
+        // Full XLSX export succeeds and produces a zip archive (`PK`).
+        let (title, bytes) = courses::export_gradebook(&mut tx, &owner, true, course.id)
+            .await
+            .unwrap();
+        assert_eq!(title, "Export Finals Course");
+        assert_eq!(&bytes[..2], b"PK");
+
+        // Student cannot export (403 Forbidden from gradebook::export_snapshot before reading final_grades).
+        let err = courses::export_gradebook(&mut tx, &s1, true, course.id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, LearningError::Gradebook(GradebookError::Forbidden(_))),
+            "expected Forbidden, got {err:?}"
+        );
+        // Outsider gets CourseNotFound (404).
+        let outsider_err = courses::export_gradebook(&mut tx, &outsider, true, course.id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                outsider_err,
+                LearningError::Gradebook(GradebookError::CourseNotFound)
+            ),
+            "expected CourseNotFound, got {outsider_err:?}"
+        );
+
+        tx.commit().await.unwrap();
+    })
+    .await;
+}
