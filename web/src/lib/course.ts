@@ -1,7 +1,7 @@
 import { dueLabel, relative, shortDay } from "./format";
 import { translate, translatePlural } from "./i18n/core";
 import type { MessageKey } from "./i18n/core";
-import type { CardTodo, Standing, UnmetCondition, WorkStatus } from "./api/types";
+import type { CardTodo, FinalStatusDto, GradingScale, Standing, UnmetCondition, WorkStatus } from "./api/types";
 import { wholePoints } from "./points";
 import type { ContentModule, ContentSubModule, ContentTree, CourseInfo, ItemMeta, ItemSummary, LinkedGroup } from "./api/types";
 
@@ -111,6 +111,33 @@ export function statusPill(status: WorkStatus): { label: string; tone: PillTone 
     default:
       return { label: translate("status.notStarted"), tone: "plain" };
   }
+}
+
+/** Localized label and pill tone for a published final-grade special status (ADR-0100). */
+export function finalGradeStatus(status: FinalStatusDto): { label: string; tone: PillTone } {
+  switch (status) {
+    case "passed":
+      return { label: translate("fg.status.passed"), tone: "ok" };
+    case "failed":
+      return { label: translate("fg.status.failed"), tone: "danger" };
+    case "exempt":
+      return { label: translate("fg.status.exempt"), tone: "accent" };
+    case "not_attested":
+      return { label: translate("fg.status.not_attested"), tone: "plain" };
+  }
+}
+
+/** Formats a published numeric final grade for the course's grading scale and target. */
+export function formatFinalGradeScore(
+  score: string,
+  gradingScale: GradingScale,
+  target?: string | null,
+): string {
+  const formatted = wholePoints(score);
+  if (gradingScale === "hundred" && target) {
+    return translate("fg.outOfTarget", { score: formatted, target: wholePoints(target) });
+  }
+  return formatted;
 }
 
 /** "Closed 9 Oct" / "Due 23 Oct" for the course lists. */

@@ -4,9 +4,10 @@ import Link from "next/link";
 import { ItemTile } from "@/components/ItemTile";
 import { StatusPill } from "@/components/StatusPill";
 import { useContentTree, useCourseInfo, useItemMeta } from "@/lib/api/hooks/courses";
+import { useMyCourseFinalGrades } from "@/lib/api/hooks/finalGrades";
 import { useMyGradeSummary, useMyGrades } from "@/lib/api/hooks/work";
 import { now } from "@/lib/clock";
-import { sections, isAssignment, statusPill } from "@/lib/course";
+import { finalGradeStatus, formatFinalGradeScore, sections, isAssignment, statusPill } from "@/lib/course";
 import { dayLabel, dueSentence, initials, plural } from "@/lib/format";
 import { sumPoints, wholePoints } from "@/lib/points";
 import { CourseHeader } from "./CourseHeader";
@@ -23,6 +24,8 @@ export function StudentCourseGrades({ courseId }: { courseId: string }) {
   const grades = useMyGrades(courseId);
   const info = useCourseInfo(courseId);
   const summary = useMyGradeSummary(courseId);
+  const finalGrades = useMyCourseFinalGrades(courseId);
+  const finalPeriods = finalGrades.data?.periods ?? [];
   // The twelve-point scale has no course total: the server refuses, and the old per-assignment sum stays.
   const total = summary.data;
   const m = meta.data?.items ?? {};
@@ -38,7 +41,55 @@ export function StudentCourseGrades({ courseId }: { courseId: string }) {
         {tree.data && <CourseOutline courseId={courseId} tree={tree.data} meta={m} />}
         <div className={c.main}>
           <CourseHeader courseId={courseId} />
-          {!tree.data || !grades.data ? <p className="loading" role="status">{t("common.loading")}</p> : (
+          {finalGrades.data && finalPeriods.length > 0 && (
+            <section className={s.finalSection} aria-labelledby="fg-student-title">
+              <div className={s.finalHeader}>
+                <h2 id="fg-student-title" className={s.finalHeaderTitle}>{t("fg.studentCardTitle")}</h2>
+                <p className="muted" style={{ fontSize: 13 }}>{t("fg.studentCardLead")}</p>
+              </div>
+              <div className="card card-list">
+                {finalPeriods.map((period) => {
+                  const scoreText =
+                    period.score != null
+                      ? formatFinalGradeScore(period.score, finalGrades.data!.grading_scale, finalGrades.data!.target)
+                      : null;
+                  const pill = period.status ? finalGradeStatus(period.status) : null;
+                  return (
+                    <div key={period.period_id} className={s.sectionRow}>
+                      <div className={s.finalRow}>
+                        <div className={s.finalMain}>
+                          <span className={s.finalTitle}>{period.period_title}</span>
+                          <span className="muted" style={{ fontSize: 13 }}>
+                            {t("fg.publishedAt", { day: dayLabel(period.published_at) })}
+                          </span>
+                        </div>
+                        <div className={s.finalValue}>
+                          {scoreText && <span className={s.finalScore}>{scoreText}</span>}
+                          {pill && <StatusPill tone={pill.tone}>{pill.label}</StatusPill>}
+                        </div>
+                      </div>
+                      {period.comment && (
+                        <div className={s.finalComment}>
+                          {(info.data?.owner_name || info.data?.owner_surname) && (
+                            <span aria-hidden="true" className={s.avatar}>
+                              {initials(info.data?.owner_name ?? "", info.data?.owner_surname ?? "")}
+                            </span>
+                          )}
+                          <span>
+                            {info.data?.owner_name && <strong>{info.data.owner_name}: </strong>}
+                            {period.comment}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+          {!tree.data || !grades.data ? (
+            !tree.error && !grades.error ? <p className="loading" role="status">{t("common.loading")}</p> : null
+          ) : (
             <>
               <div className={`card ${s.summary}`}>
                 {total ? (

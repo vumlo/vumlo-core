@@ -16,4 +16,16 @@
 .sectionRow:first-child { border-top: 0; }
 .link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 60px; padding: 12px 20px; }
 .link:hover { background: var(--hover); }
+.finalSection { margin-top: 24px; }
+.finalHeader { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin: 0 var(--space-1) var(--space-3); }
+.finalHeaderTitle { margin: 0; font-size: 18px; font-weight: 500; letter-spacing: -0.01em; }
+.finalRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 56px; padding: 12px 20px; }
+.finalMain { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.finalTitle { font-weight: 600; }
+.finalValue { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.finalScore { font-size: 18px; font-weight: 600; }
+.finalComment { display: flex; gap: 12px; margin: 0 20px 16px 20px; padding: 12px; border-radius: var(--radius-inner); background: var(--sunken); font-size: 14px; }
+.finalBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 20px; }
+.finalBarLabel { font-size: 13px; font-weight: 500; color: var(--muted); }
+.finalPills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @media (max-width: 720px) { .cellDate, .cellStatus, .cellScore { flex: 1 1 auto; } .comment { margin-left: 20px; } }
