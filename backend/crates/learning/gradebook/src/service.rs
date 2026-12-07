@@ -37,7 +37,8 @@ use common::{Page, PageParams};
 use content::{self, ContentError, OpenError, OpenedAssignment};
 use events::{self, AuditEntry, Event, EventsError};
 pub use groups::{
-    GroupInput, SettingsPatch, course_pass_mark, create_group, delete_group, my_summary, place,
+    GroupInput, PeriodSuggestionInputs, SettingsPatch, SuggestionAssignment, course_pass_mark,
+    course_target, create_group, delete_group, my_summary, period_suggestion_inputs, place,
     published_totals, save_group, structure, update_settings,
 };
 use teaching::{self, TeachingError};
