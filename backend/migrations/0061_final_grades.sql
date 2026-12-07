@@ -19,10 +19,11 @@ CREATE TABLE final_grades.period_modules (
     module_id uuid NOT NULL REFERENCES content.modules (id) ON DELETE CASCADE,
     PRIMARY KEY (period_id, module_id)
 );
+CREATE INDEX period_modules_module_idx ON final_grades.period_modules (module_id);
 
 CREATE TABLE final_grades.period_sources (
     period_id        uuid NOT NULL REFERENCES final_grades.periods (id) ON DELETE CASCADE,
-    source_period_id uuid NOT NULL REFERENCES final_grades.periods (id) ON DELETE RESTRICT,
+    source_period_id uuid NOT NULL REFERENCES final_grades.periods (id) ON DELETE NO ACTION,
     PRIMARY KEY (period_id, source_period_id),
     CHECK (period_id <> source_period_id)
 );
@@ -30,10 +31,10 @@ CREATE TABLE final_grades.period_sources (
 CREATE TABLE final_grades.grades (
     period_id         uuid         NOT NULL REFERENCES final_grades.periods (id) ON DELETE CASCADE,
     student_id        uuid         NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
-    draft_score       numeric(6,2),
+    draft_score       numeric(6,2) CHECK (draft_score IS NULL OR draft_score >= 0),
     draft_status      text         CHECK (draft_status IN ('not_attested', 'exempt', 'passed', 'failed')),
     draft_comment     text         CHECK (draft_comment IS NULL OR (draft_comment = btrim(draft_comment) AND char_length(draft_comment) BETWEEN 1 AND 4000)),
-    published_score   numeric(6,2),
+    published_score   numeric(6,2) CHECK (published_score IS NULL OR published_score >= 0),
     published_status  text         CHECK (published_status IN ('not_attested', 'exempt', 'passed', 'failed')),
     published_comment text         CHECK (published_comment IS NULL OR (published_comment = btrim(published_comment) AND char_length(published_comment) BETWEEN 1 AND 4000)),
     published_at      timestamptz,
@@ -49,7 +50,7 @@ CREATE TABLE final_grades.grade_history (
     period_id  uuid         NOT NULL REFERENCES final_grades.periods (id) ON DELETE CASCADE,
     student_id uuid         NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
     action     text         NOT NULL CHECK (action IN ('save_draft', 'apply_suggested', 'publish')),
-    score      numeric(6,2),
+    score      numeric(6,2) CHECK (score IS NULL OR score >= 0),
     status     text         CHECK (status IN ('not_attested', 'exempt', 'passed', 'failed')),
     comment    text,
     actor_id   uuid         REFERENCES auth.users (id) ON DELETE SET NULL,
