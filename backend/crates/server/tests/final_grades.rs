@@ -849,13 +849,17 @@ async fn assistant_permissions_hundred_validation_archived_course_and_delete_gua
         let periods = w
             .env
             .ok(
-                "POST",
+                "GET",
                 &w.teacher.token,
-                &format!("/courses/{course}/final-grades/periods/preset"),
-                Some(json!({"preset": "single_final"})),
-                201,
+                &format!("/courses/{course}/final-grades/periods"),
+                None,
+                200,
             )
             .await;
+        assert_eq!(periods.as_array().unwrap().len(), 1);
+        assert_eq!(periods[0]["title"], "Final");
+        assert_eq!(periods[0]["source"], "whole_course");
+        assert_eq!(periods[0]["position"], 0);
         let period = id_of(&periods[0]);
 
         // Assistant reads periods, board, and history (200), but gets 403 on every mutation.
@@ -1469,6 +1473,874 @@ async fn migration_0061_backfills_final_period_only_for_regular_courses_in_unive
         .await
         .unwrap();
         assert_eq!(count, 0);
+    })
+    .await;
+}
+
+fn parse_xlsx_rows(xlsx_bytes: &[u8]) -> Vec<Vec<String>> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let script = r#"
+import io, json, re, sys, zipfile
+import xml.etree.ElementTree as ET
+
+def col_idx(ref):
+    m = re.match(r"([A-Z]+)", ref)
+    n = 0
+    for ch in m.group(1):
+        n = n * 26 + (ord(ch) - ord("A") + 1)
+    return n - 1
+
+data = sys.stdin.buffer.read()
+with zipfile.ZipFile(io.BytesIO(data)) as z:
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        sst = ET.fromstring(z.read("xl/sharedStrings.xml"))
+        for si in sst:
+            shared.append("".join(t.text or "" for t in si.iter() if t.tag.endswith("}t") or t.tag == "t"))
+    sheet = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+    rows = []
+    for row in sheet.iter():
+        if not (row.tag.endswith("}row") or row.tag == "row"):
+            continue
+        cells = {}
+        for c in row:
+            if not (c.tag.endswith("}c") or c.tag == "c"):
+                continue
+            idx = col_idx(c.attrib["r"])
+            t = c.attrib.get("t", "")
+            val = ""
+            if t == "s":
+                v = next((x for x in c if x.tag.endswith("}v") or x.tag == "v"), None)
+                if v is not None and v.text is not None:
+                    val = shared[int(v.text)]
+            elif t == "inlineStr":
+                val = "".join(x.text or "" for x in c.iter() if x.tag.endswith("}t") or x.tag == "t")
+            else:
+                v = next((x for x in c if x.tag.endswith("}v") or x.tag == "v"), None)
+                if v is not None and v.text is not None:
+                    val = v.text
+            cells[idx] = val
+        max_c = max(cells.keys(), default=-1)
+        rows.append([cells.get(i, "") for i in range(max_c + 1)])
+    print(json.dumps(rows))
+"#;
+
+    let mut child = Command::new("python3")
+        .arg("-c")
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn python3 to parse xlsx");
+    child
+        .stdin
+        .as_mut()
+        .expect("python3 stdin")
+        .write_all(xlsx_bytes)
+        .expect("write xlsx bytes to python3");
+    let out = child.wait_with_output().expect("wait for python3");
+    assert!(
+        out.status.success(),
+        "python3 xlsx parser failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("parsed xlsx json rows")
+}
+
+#[tokio::test]
+async fn university_and_school_course_lifecycle_periods_and_delete_guards() {
+    db_test(async |pool| {
+        let w = world_with(pool, InstitutionMode::University, GradingScale::Hundred).await;
+        let uni_course = w
+            .create_course_with("Linear Algebra", None, &[&w.alice], false)
+            .await;
+
+        let periods = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{uni_course}/final-grades/periods"),
+                None,
+                200,
+            )
+            .await;
+        assert_eq!(periods.as_array().unwrap().len(), 1);
+        assert_eq!(periods[0]["title"], "Final");
+        assert_eq!(periods[0]["source"], "whole_course");
+        assert_eq!(periods[0]["position"], 0);
+        let final_id = id_of(&periods[0]);
+
+        // Preset fails with 409 because University mode already created "Final".
+        w.env
+            .call(
+                "POST",
+                &w.teacher.token,
+                &format!("/courses/{uni_course}/final-grades/periods/preset"),
+                Some(json!({"preset": "single_final"})),
+            )
+            .await
+            .problem(409);
+
+        // Deleting "Final" leaves 0 periods; subsequent GETs never recreate it.
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{uni_course}/final-grades/periods/{final_id}"),
+                None,
+                204,
+            )
+            .await;
+        assert_eq!(
+            w.env
+                .ok(
+                    "GET",
+                    &w.teacher.token,
+                    &format!("/courses/{uni_course}/final-grades/periods"),
+                    None,
+                    200,
+                )
+                .await,
+            json!([])
+        );
+        assert_eq!(w.board(&w.teacher, uni_course).await["periods"], json!([]));
+
+        // A course with an empty period (auto-created "Final") can be deleted.
+        let deletable_uni = w
+            .create_course_with("Empty Uni Course", None, &[&w.alice], false)
+            .await;
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{deletable_uni}"),
+                None,
+                204,
+            )
+            .await;
+        w.env
+            .call(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{deletable_uni}"),
+                None,
+            )
+            .await
+            .problem(404);
+
+        // Draft or published final grades block DELETE /courses/{id} with 409.
+        let guarded_course = w
+            .create_course_with("Guarded Uni Course", None, &[&w.alice], false)
+            .await;
+        let guarded_periods = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{guarded_course}/final-grades/periods"),
+                None,
+                200,
+            )
+            .await;
+        let guarded_period = id_of(&guarded_periods[0]);
+        w.save_final_draft(
+            &w.teacher,
+            guarded_course,
+            guarded_period,
+            w.alice.id,
+            json!({"score": "88", "status": null, "comment": null}),
+        )
+        .await;
+        w.env
+            .call(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{guarded_course}"),
+                None,
+            )
+            .await
+            .problem(409);
+
+        w.publish_final(&w.teacher, guarded_course, guarded_period, json!({}))
+            .await;
+        w.env
+            .call(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{guarded_course}"),
+                None,
+            )
+            .await
+            .problem(409);
+    })
+    .await;
+
+    db_test(async |pool| {
+        let w = world_with(pool, InstitutionMode::School, GradingScale::Twelve).await;
+        let school_course = w
+            .create_course_with("Biology 10", None, &[&w.alice], false)
+            .await;
+        assert_eq!(
+            w.env
+                .ok(
+                    "GET",
+                    &w.teacher.token,
+                    &format!("/courses/{school_course}/final-grades/periods"),
+                    None,
+                    200,
+                )
+                .await,
+            json!([])
+        );
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{school_course}"),
+                None,
+                204,
+            )
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn template_round_trip_preserves_periods_across_school_and_university_modes() {
+    // 1. School mode: Modules + Periods rollup structure preserved with remapped IDs.
+    db_test(async |pool| {
+        let w = world_with(pool, InstitutionMode::School, GradingScale::Twelve).await;
+        let course = w
+            .create_course_with("World History", None, &[&w.alice], false)
+            .await;
+        let m1 = w.create_module(course, "Module 1", None, false).await;
+        let m2 = w.create_module(course, "Module 2", None, false).await;
+
+        let p1 = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({
+                        "title": "Term 1",
+                        "source": "modules",
+                        "module_ids": [m1],
+                    })),
+                    201,
+                )
+                .await,
+        );
+        let p2 = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({
+                        "title": "Term 2",
+                        "source": "modules",
+                        "module_ids": [m2],
+                    })),
+                    201,
+                )
+                .await,
+        );
+        let p3 = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({
+                        "title": "Annual",
+                        "source": "periods",
+                        "source_period_ids": [p1, p2],
+                    })),
+                    201,
+                )
+                .await,
+        );
+
+        let tpl_id = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/template"),
+                    Some(json!({})),
+                    201,
+                )
+                .await,
+        );
+        let tpl_content = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{tpl_id}/content"),
+                None,
+                200,
+            )
+            .await;
+        let tpl_modules = tpl_content["modules"].as_array().unwrap();
+        let tpl_m1 = id_of(
+            tpl_modules
+                .iter()
+                .find(|m| m["title"] == "Module 1")
+                .unwrap(),
+        );
+        let tpl_m2 = id_of(
+            tpl_modules
+                .iter()
+                .find(|m| m["title"] == "Module 2")
+                .unwrap(),
+        );
+        assert_ne!(tpl_m1, m1);
+        assert_ne!(tpl_m2, m2);
+
+        let tpl_periods = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{tpl_id}/final-grades/periods"),
+                None,
+                200,
+            )
+            .await;
+        let tpl_periods = tpl_periods.as_array().unwrap();
+        assert_eq!(tpl_periods.len(), 3);
+        let tpl_p1 = id_of(&tpl_periods[0]);
+        let tpl_p2 = id_of(&tpl_periods[1]);
+        let tpl_p3 = id_of(&tpl_periods[2]);
+        assert_ne!(tpl_p1, p1);
+        assert_ne!(tpl_p2, p2);
+        assert_ne!(tpl_p3, p3);
+        assert_eq!(tpl_periods[0]["module_ids"], json!([tpl_m1]));
+        assert_eq!(tpl_periods[1]["module_ids"], json!([tpl_m2]));
+        let mut tpl_sources: Vec<String> = tpl_periods[2]["source_period_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        tpl_sources.sort();
+        let mut expected_tpl_sources = vec![tpl_p1.to_string(), tpl_p2.to_string()];
+        expected_tpl_sources.sort();
+        assert_eq!(tpl_sources, expected_tpl_sources);
+
+        let copy_id = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/templates/{tpl_id}/courses"),
+                    Some(json!({})),
+                    201,
+                )
+                .await,
+        );
+        let copy_content = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{copy_id}/content"),
+                None,
+                200,
+            )
+            .await;
+        let copy_modules = copy_content["modules"].as_array().unwrap();
+        let copy_m1 = id_of(
+            copy_modules
+                .iter()
+                .find(|m| m["title"] == "Module 1")
+                .unwrap(),
+        );
+        let copy_m2 = id_of(
+            copy_modules
+                .iter()
+                .find(|m| m["title"] == "Module 2")
+                .unwrap(),
+        );
+        assert_ne!(copy_m1, tpl_m1);
+        assert_ne!(copy_m2, tpl_m2);
+
+        let copy_periods = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{copy_id}/final-grades/periods"),
+                None,
+                200,
+            )
+            .await;
+        let copy_periods = copy_periods.as_array().unwrap();
+        assert_eq!(copy_periods.len(), 3);
+        let copy_p1 = id_of(&copy_periods[0]);
+        let copy_p2 = id_of(&copy_periods[1]);
+        let copy_p3 = id_of(&copy_periods[2]);
+        assert_ne!(copy_p1, tpl_p1);
+        assert_ne!(copy_p2, tpl_p2);
+        assert_ne!(copy_p3, tpl_p3);
+        assert_eq!(copy_periods[0]["title"], "Term 1");
+        assert_eq!(copy_periods[0]["source"], "modules");
+        assert_eq!(copy_periods[0]["module_ids"], json!([copy_m1]));
+        assert_eq!(copy_periods[1]["title"], "Term 2");
+        assert_eq!(copy_periods[1]["source"], "modules");
+        assert_eq!(copy_periods[1]["module_ids"], json!([copy_m2]));
+        assert_eq!(copy_periods[2]["title"], "Annual");
+        assert_eq!(copy_periods[2]["source"], "periods");
+        let mut copy_sources: Vec<String> = copy_periods[2]["source_period_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        copy_sources.sort();
+        let mut expected_copy_sources = vec![copy_p1.to_string(), copy_p2.to_string()];
+        expected_copy_sources.sort();
+        assert_eq!(copy_sources, expected_copy_sources);
+    })
+    .await;
+
+    // 2. University mode: non-empty template preserves copied periods without adding "Final";
+    //    0-period template initializes "Final".
+    db_test(async |pool| {
+        let w = world_with(pool, InstitutionMode::University, GradingScale::Hundred).await;
+
+        // Non-empty template (custom Modules + Periods rollup, no "Final").
+        let custom_course = w
+            .create_course_with("Systems Design", None, &[], false)
+            .await;
+        let auto_final = id_of(
+            &w.env
+                .ok(
+                    "GET",
+                    &w.teacher.token,
+                    &format!("/courses/{custom_course}/final-grades/periods"),
+                    None,
+                    200,
+                )
+                .await[0],
+        );
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{custom_course}/final-grades/periods/{auto_final}"),
+                None,
+                204,
+            )
+            .await;
+
+        let m1 = w.create_module(custom_course, "Part A", None, false).await;
+        let m2 = w.create_module(custom_course, "Part B", None, false).await;
+        let p_mid = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{custom_course}/final-grades/periods"),
+                    Some(json!({
+                        "title": "Midterm",
+                        "source": "modules",
+                        "module_ids": [m1],
+                    })),
+                    201,
+                )
+                .await,
+        );
+        let p_proj = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{custom_course}/final-grades/periods"),
+                    Some(json!({
+                        "title": "Project",
+                        "source": "modules",
+                        "module_ids": [m2],
+                    })),
+                    201,
+                )
+                .await,
+        );
+        let _p_comp = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{custom_course}/final-grades/periods"),
+                    Some(json!({
+                        "title": "Composite",
+                        "source": "periods",
+                        "source_period_ids": [p_mid, p_proj],
+                    })),
+                    201,
+                )
+                .await,
+        );
+
+        let non_empty_tpl = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{custom_course}/template"),
+                    Some(json!({})),
+                    201,
+                )
+                .await,
+        );
+        let from_non_empty = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/templates/{non_empty_tpl}/courses"),
+                    Some(json!({})),
+                    201,
+                )
+                .await,
+        );
+        let copied_periods = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{from_non_empty}/final-grades/periods"),
+                None,
+                200,
+            )
+            .await;
+        let titles: Vec<&str> = copied_periods
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, vec!["Midterm", "Project", "Composite"]);
+
+        // 0-period University template initializes "Final" when instantiated.
+        let empty_course = w
+            .create_course_with("Empty Periods Source", None, &[], false)
+            .await;
+        let empty_auto_final = id_of(
+            &w.env
+                .ok(
+                    "GET",
+                    &w.teacher.token,
+                    &format!("/courses/{empty_course}/final-grades/periods"),
+                    None,
+                    200,
+                )
+                .await[0],
+        );
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{empty_course}/final-grades/periods/{empty_auto_final}"),
+                None,
+                204,
+            )
+            .await;
+
+        let empty_tpl = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{empty_course}/template"),
+                    Some(json!({})),
+                    201,
+                )
+                .await,
+        );
+        assert_eq!(
+            w.env
+                .ok(
+                    "GET",
+                    &w.teacher.token,
+                    &format!("/courses/{empty_tpl}/final-grades/periods"),
+                    None,
+                    200,
+                )
+                .await,
+            json!([])
+        );
+        let from_empty = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/templates/{empty_tpl}/courses"),
+                    Some(json!({})),
+                    201,
+                )
+                .await,
+        );
+        let init_periods = w
+            .env
+            .ok(
+                "GET",
+                &w.teacher.token,
+                &format!("/courses/{from_empty}/final-grades/periods"),
+                None,
+                200,
+            )
+            .await;
+        assert_eq!(init_periods.as_array().unwrap().len(), 1);
+        assert_eq!(init_periods[0]["title"], "Final");
+        assert_eq!(init_periods[0]["source"], "whole_course");
+        assert_eq!(init_periods[0]["position"], 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn xlsx_export_includes_published_final_grades_and_never_leaks_drafts() {
+    db_test(async |pool| {
+        let w = world_with(pool, InstitutionMode::School, GradingScale::Hundred).await;
+        let course = w
+            .create_course_with("Applied Math", None, &[&w.alice, &w.bob, &w.carol], true)
+            .await;
+        let module = w.create_module(course, "Week 1", None, true).await;
+        let hw = w.create_assignment(module, "Homework", "100").await;
+        w.save_assignment_grade(hw, w.alice.id, "88").await;
+        w.publish_assignment_grade(hw, w.alice.id).await;
+        // Draft-only assignment mark for Bob must also never appear.
+        w.save_assignment_grade(hw, w.bob.id, "77").await;
+
+        let p_final = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({"title": "Final", "source": "whole_course"})),
+                    201,
+                )
+                .await,
+        );
+        let p_sem1 = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({"title": "Semester 1", "source": "whole_course"})),
+                    201,
+                )
+                .await,
+        );
+        let p_sem2 = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({"title": "Semester 2", "source": "whole_course"})),
+                    201,
+                )
+                .await,
+        );
+
+        // Alice: published 92.50 in Final (overwritten with draft 41.25), draft-only 63.75 in Sem 1,
+        // published "exempt" in Sem 2.
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_final,
+            w.alice.id,
+            json!({"score": "92.50", "status": null, "comment": null}),
+        )
+        .await;
+        w.publish_final(
+            &w.teacher,
+            course,
+            p_final,
+            json!({"student_ids": [w.alice.id]}),
+        )
+        .await;
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_final,
+            w.alice.id,
+            json!({"score": "41.25", "status": null, "comment": null}),
+        )
+        .await;
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_sem1,
+            w.alice.id,
+            json!({"score": "63.75", "status": null, "comment": null}),
+        )
+        .await;
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_sem2,
+            w.alice.id,
+            json!({"score": null, "status": "exempt", "comment": null}),
+        )
+        .await;
+        w.publish_final(
+            &w.teacher,
+            course,
+            p_sem2,
+            json!({"student_ids": [w.alice.id]}),
+        )
+        .await;
+
+        // Bob: published "not_attested" in Final (overwritten with draft "failed"), published 85 in Sem 1,
+        // draft-only "passed" in Sem 2.
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_final,
+            w.bob.id,
+            json!({"score": null, "status": "not_attested", "comment": null}),
+        )
+        .await;
+        w.publish_final(
+            &w.teacher,
+            course,
+            p_final,
+            json!({"student_ids": [w.bob.id]}),
+        )
+        .await;
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_final,
+            w.bob.id,
+            json!({"score": null, "status": "failed", "comment": null}),
+        )
+        .await;
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_sem1,
+            w.bob.id,
+            json!({"score": "85", "status": null, "comment": null}),
+        )
+        .await;
+        w.publish_final(
+            &w.teacher,
+            course,
+            p_sem1,
+            json!({"student_ids": [w.bob.id]}),
+        )
+        .await;
+        w.save_final_draft(
+            &w.teacher,
+            course,
+            p_sem2,
+            w.bob.id,
+            json!({"score": null, "status": "passed", "comment": null}),
+        )
+        .await;
+
+        // Remove Carol from roster after publishing one assignment grade so her Note cell is
+        // "left the course" right after the final-grade columns.
+        w.save_assignment_grade(hw, w.carol.id, "50").await;
+        w.publish_assignment_grade(hw, w.carol.id).await;
+        w.env
+            .ok(
+                "DELETE",
+                &w.teacher.token,
+                &format!("/courses/{course}/members/{}", w.carol.id),
+                None,
+                204,
+            )
+            .await;
+
+        let resp = w
+            .env
+            .http
+            .get(&format!("/courses/{course}/gradebook/export.xlsx"))
+            .bearer(&w.teacher.token)
+            .send()
+            .await;
+        assert_eq!(resp.status, 200);
+        assert_eq!(&resp.body[..2], b"PK");
+        assert_eq!(
+            resp.header("content-type"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+        assert!(
+            resp.header("content-disposition")
+                .starts_with("attachment;")
+        );
+        assert_eq!(resp.header("cache-control"), "private, no-store");
+
+        let rows = parse_xlsx_rows(&resp.body);
+        assert_eq!(rows.len(), 4, "header + 3 students: {rows:?}");
+        let header = &rows[0];
+        let tail = &header[header.len() - 4..];
+        assert_eq!(
+            tail,
+            &["Final", "Final: Semester 1", "Final: Semester 2", "Note"]
+        );
+
+        let final_col = header.len() - 4;
+        let sem1_col = header.len() - 3;
+        let sem2_col = header.len() - 2;
+        let note_col = header.len() - 1;
+
+        let alice_row = rows
+            .iter()
+            .skip(1)
+            .find(|r| r[0] == "Alpha" && r[1] == "Alice")
+            .expect("Alice row");
+        assert_eq!(alice_row[final_col].parse::<f64>().unwrap(), 92.5);
+        assert_eq!(alice_row[sem1_col], "");
+        assert_eq!(alice_row[sem2_col], "Exempt");
+        assert_eq!(
+            alice_row.get(note_col).map(String::as_str).unwrap_or(""),
+            ""
+        );
+
+        let bob_row = rows
+            .iter()
+            .skip(1)
+            .find(|r| r[0] == "Beta" && r[1] == "Bob")
+            .expect("Bob row");
+        assert_eq!(bob_row[final_col], "Not attested");
+        assert_eq!(bob_row[sem1_col].parse::<f64>().unwrap(), 85.0);
+        assert_eq!(bob_row.get(sem2_col).map(String::as_str).unwrap_or(""), "");
+        assert_eq!(bob_row.get(note_col).map(String::as_str).unwrap_or(""), "");
+
+        let carol_row = rows
+            .iter()
+            .skip(1)
+            .find(|r| r[0] == "Gamma" && r[1] == "Carol")
+            .expect("Carol row");
+        assert_eq!(carol_row[final_col], "");
+        assert_eq!(carol_row[sem1_col], "");
+        assert_eq!(carol_row[sem2_col], "");
+        assert_eq!(carol_row[note_col], "left the course");
+
+        // Confirm no unpublished draft score or status appears anywhere in any data row.
+        for row in rows.iter().skip(1) {
+            for cell in row {
+                assert_ne!(cell, "41.25", "draft final score leaked: {rows:?}");
+                assert_ne!(cell, "63.75", "draft final score leaked: {rows:?}");
+                assert_ne!(cell, "77", "draft assignment score leaked: {rows:?}");
+                assert_ne!(cell, "Failed", "draft final status leaked: {rows:?}");
+                assert_ne!(cell, "Passed", "draft final status leaked: {rows:?}");
+            }
+        }
     })
     .await;
 }
