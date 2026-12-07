@@ -10,6 +10,32 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Final grades** (ADR-0100). Migration `0061` creates schema `final_grades` (`periods`, `period_modules`,
+  `period_sources`, `grades`, `grade_history`, and the declared view `final_grades.published_final_grades`) and
+  backfills one `"Final"` (`whole_course`) period for existing `regular` courses when `org.installation` has
+  `mode = 'university'`. Run `db migrate`. Plugin additions (`final_grade.published`, scope `final_grades:read`,
+  `GET /plugin-api/courses/{id}/final-grades`) are additive to `api = "2"`.
+
+### Added
+
+- **Course grading periods, suggestions, and published final grades** (ADR-0100): the `final_grades` crate
+  (layer 11, sibling of `progress`) manages course-scoped periods (`whole_course`, `modules`, and depth-1
+  `periods` rollups). University regular courses initialize `"Final"` on creation; school courses start empty with
+  one-click `school_year` and `single_final` presets. Teachers enter numeric scores (`1..=12` integer on `twelve`,
+  `0..=target` up to 2 decimals on `hundred`) or special statuses (`not_attested`, `exempt`, `passed`, `failed`)
+  plus optional plain-text comment, with separate draft/published slots, immutable `grade_history`, and deterministic
+  half-up integer suggestions computed strictly from published marks alongside `raw_suggested` and
+  `unpublished_drafts` counts.
+- **Final grades across staff, student, export, and plugin surfaces** (ADR-0100): staff get a `"Final grades"` mode
+  on `/course/grades` with period management, bulk `apply-suggested` (`overwrite: false` default), publishing, and
+  cell history (assistants and viewers see read-only via `can.manage_final_grades`); students see published final
+  grades on `/course/grades` and `/grades`; `GET /courses/{id}/gradebook/export.xlsx` appends published final-grade
+  columns before `Note`; plugins gain `final_grades:read`, `final_grade.published`, and
+  `GET /plugin-api/courses/{id}/final-grades`; template copying and course deletion guards include final-grade
+  periods and grades.
+
 ## [0.8.0] - 2026-12-03
 
 ### Upgrade notes
