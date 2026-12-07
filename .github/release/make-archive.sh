@@ -42,7 +42,7 @@ rm -rf \
     "$stage"/web/AGENTS.md "$stage"/web/API_GAPS.md "$stage"/web/pnpm-lock.yaml \
     "$stage"/web-admin/e2e "$stage"/web-admin/playwright.config.ts
 # The unit tests of a source file live in a file of their own (`mod tests;` behind #[cfg(test)]).
-find "$stage/backend/crates" -type f \( -name tests.rs -o -name content_tests.rs -o -name test_support.rs \) -delete
+find "$stage/backend/crates" -type f \( -name '*tests.rs' -o -name test_support.rs \) -delete
 find "$stage/backend/crates" -type d -empty -delete
 # The same for the desktop app, and its Node test.
 find "$stage/desktop" -type f \( -name tests.rs -o -name '*.test.mjs' \) -delete

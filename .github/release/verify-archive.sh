@@ -39,7 +39,7 @@ for unwanted in .github docs/decisions backend/crates/server/tests backend/crate
 done
 # No crate ships its tests or the test harness: every `tests.rs` is deleted, and a `mod tests;` declaration
 # behind #[cfg(test)] compiles away.
-leftover="$(find backend/crates -type f \( -name tests.rs -o -name content_tests.rs -o -name test_support.rs \) -print)"
+leftover="$(find backend/crates -type f \( -name '*tests.rs' -o -name test_support.rs \) -print)"
 [ -z "$leftover" ] || { echo "the archive contains test files:" >&2; echo "$leftover" >&2; exit 1; }
 leftover="$(find backend/crates -type d \( -name tests -o -name test-support \) -print)"
 [ -z "$leftover" ] || { echo "the archive contains test directories:" >&2; echo "$leftover" >&2; exit 1; }
