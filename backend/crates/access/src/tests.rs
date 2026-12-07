@@ -1217,6 +1217,7 @@ fn scopes_have_the_names_the_manifest_and_the_cli_use() {
         ("announcements:read", Scope::AnnouncementsRead),
         ("mail:send", Scope::MailSend),
         ("progress:read", Scope::ProgressRead),
+        ("final_grades:read", Scope::FinalGradesRead),
     ];
     for (text, scope) in expected {
         assert_eq!(text.parse::<Scope>(), Ok(scope));

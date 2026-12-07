@@ -40,6 +40,8 @@ pub enum Scope {
     MailSend,
     /// Read whether learners have completed an activity or a course (ADR-0099).
     ProgressRead,
+    /// Read published final grades, never a draft (ADR-0100).
+    FinalGradesRead,
 }
 text_enum!(Scope {
     SubmissionsRead => "submissions:read",
@@ -53,10 +55,11 @@ text_enum!(Scope {
     AnnouncementsRead => "announcements:read",
     MailSend => "mail:send",
     ProgressRead => "progress:read",
+    FinalGradesRead => "final_grades:read",
 });
 
 impl Scope {
-    pub const ALL: [Scope; 11] = [
+    pub const ALL: [Scope; 12] = [
         Scope::SubmissionsRead,
         Scope::ReportsWrite,
         Scope::SettingsRead,
@@ -68,6 +71,7 @@ impl Scope {
         Scope::AnnouncementsRead,
         Scope::MailSend,
         Scope::ProgressRead,
+        Scope::FinalGradesRead,
     ];
 }
 

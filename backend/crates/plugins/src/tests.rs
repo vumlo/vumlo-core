@@ -111,6 +111,7 @@ fn the_events_a_plugin_may_subscribe_to_are_events_that_exist_and_hold_ids_only(
             "announcement.published",
             "activity.completed",
             "course.completed",
+            "final_grade.published",
         ]
     );
 }
