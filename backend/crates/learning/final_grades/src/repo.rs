@@ -996,6 +996,18 @@ pub async fn copy_periods(
     Ok(())
 }
 
+pub async fn lock_periods_of_course(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM final_grades.periods WHERE course_id = $1 ORDER BY id FOR UPDATE",
+        course_id
+    )
+    .fetch_all(conn)
+    .await
+}
+
 pub async fn has_final_grades_in_course(
     conn: &mut PgConnection,
     course_id: Uuid,

@@ -1508,6 +1508,8 @@ with zipfile.ZipFile(io.BytesIO(data)) as z:
         for c in row:
             if not (c.tag.endswith("}c") or c.tag == "c"):
                 continue
+            if any(x.tag.endswith("}f") or x.tag == "f" for x in c):
+                raise ValueError(f"unexpected formula element in cell {c.attrib.get('r')}")
             idx = col_idx(c.attrib["r"])
             t = c.attrib.get("t", "")
             val = ""
@@ -2153,6 +2155,18 @@ async fn xlsx_export_includes_published_final_grades_and_never_leaks_drafts() {
                 .await,
         );
 
+        let _p_formula = id_of(
+            &w.env
+                .ok(
+                    "POST",
+                    &w.teacher.token,
+                    &format!("/courses/{course}/final-grades/periods"),
+                    Some(json!({"title": "=SUM(A1)", "source": "whole_course"})),
+                    201,
+                )
+                .await,
+        );
+
         // Alice: published 92.50 in Final (overwritten with draft 41.25), draft-only 63.75 in Sem 1,
         // published "exempt" in Sem 2.
         w.save_final_draft(
@@ -2287,15 +2301,22 @@ async fn xlsx_export_includes_published_final_grades_and_never_leaks_drafts() {
         let rows = parse_xlsx_rows(&resp.body);
         assert_eq!(rows.len(), 4, "header + 3 students: {rows:?}");
         let header = &rows[0];
-        let tail = &header[header.len() - 4..];
+        let tail = &header[header.len() - 5..];
         assert_eq!(
             tail,
-            &["Final", "Final: Semester 1", "Final: Semester 2", "Note"]
+            &[
+                "Final",
+                "Final: Semester 1",
+                "Final: Semester 2",
+                "Final: =SUM(A1)",
+                "Note",
+            ]
         );
 
-        let final_col = header.len() - 4;
-        let sem1_col = header.len() - 3;
-        let sem2_col = header.len() - 2;
+        let final_col = header.len() - 5;
+        let sem1_col = header.len() - 4;
+        let sem2_col = header.len() - 3;
+        let formula_col = header.len() - 2;
         let note_col = header.len() - 1;
 
         let alice_row = rows
@@ -2306,6 +2327,10 @@ async fn xlsx_export_includes_published_final_grades_and_never_leaks_drafts() {
         assert_eq!(alice_row[final_col].parse::<f64>().unwrap(), 92.5);
         assert_eq!(alice_row[sem1_col], "");
         assert_eq!(alice_row[sem2_col], "Exempt");
+        assert_eq!(
+            alice_row.get(formula_col).map(String::as_str).unwrap_or(""),
+            ""
+        );
         assert_eq!(
             alice_row.get(note_col).map(String::as_str).unwrap_or(""),
             ""
@@ -2319,6 +2344,10 @@ async fn xlsx_export_includes_published_final_grades_and_never_leaks_drafts() {
         assert_eq!(bob_row[final_col], "Not attested");
         assert_eq!(bob_row[sem1_col].parse::<f64>().unwrap(), 85.0);
         assert_eq!(bob_row.get(sem2_col).map(String::as_str).unwrap_or(""), "");
+        assert_eq!(
+            bob_row.get(formula_col).map(String::as_str).unwrap_or(""),
+            ""
+        );
         assert_eq!(bob_row.get(note_col).map(String::as_str).unwrap_or(""), "");
 
         let carol_row = rows
@@ -2329,6 +2358,7 @@ async fn xlsx_export_includes_published_final_grades_and_never_leaks_drafts() {
         assert_eq!(carol_row[final_col], "");
         assert_eq!(carol_row[sem1_col], "");
         assert_eq!(carol_row[sem2_col], "");
+        assert_eq!(carol_row[formula_col], "");
         assert_eq!(carol_row[note_col], "left the course");
 
         // Confirm no unpublished draft score or status appears anywhere in any data row.

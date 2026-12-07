@@ -287,13 +287,115 @@ async fn courses_delete_guards_final_grades_and_purges_empty_periods() {
             .unwrap();
         tx.commit().await.unwrap();
 
-        let remaining_periods: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM final_grades.periods WHERE course_id = $1")
-                .bind(empty_rollup.id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let remaining_periods = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM final_grades.periods WHERE course_id = $1"#,
+            empty_rollup.id
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(remaining_periods, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn concurrent_save_draft_and_courses_delete_serialize_via_lock_course_periods() {
+    use crate::courses;
+    use access::CourseRole;
+    use common::PageParams;
+    use final_grades::{FinalGradeInput, list_periods, save_draft};
+    use teaching::{self, CourseTitle};
+    use test_support::wait_until_blocked;
+    use vumlo_config::{GradingScale, InstitutionMode};
+
+    db_test(async |pool| {
+        let owner =
+            user_actor_with_role(&pool, "owner-conc-del-fg@x.edu", common::Role::Teacher).await;
+        let student =
+            user_actor_with_role(&pool, "student-conc-del-fg@x.edu", common::Role::Student).await;
+
+        let mut tx = pool.begin().await.unwrap();
+        let course = courses::create(
+            &mut tx,
+            &owner,
+            InstitutionMode::University,
+            CourseTitle::parse("Concurrent Delete Finals").unwrap(),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        teaching::put_member(
+            &mut tx,
+            &owner,
+            course.id,
+            student.user_id(),
+            CourseRole::Student,
+        )
+        .await
+        .unwrap();
+        let periods = list_periods(&mut tx, &owner, course.id).await.unwrap();
+        let period_id = periods[0].id;
+        tx.commit().await.unwrap();
+
+        // In-flight `save_draft` holds `FOR SHARE` on the `final_grades.periods` row.
+        let mut holder = pool.begin().await.unwrap();
+        save_draft(
+            &mut holder,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            period_id,
+            student.user_id(),
+            FinalGradeInput {
+                score: Some("91".into()),
+                status: None,
+                comment: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let deleter = tokio::spawn({
+            let (pool, owner, course_id) = (pool.clone(), owner.clone(), course.id);
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let res = courses::delete(&mut tx, &owner, course_id).await;
+                if res.is_ok() {
+                    tx.commit().await.unwrap();
+                } else {
+                    tx.rollback().await.unwrap();
+                }
+                res
+            }
+        });
+
+        wait_until_blocked(&pool, &deleter).await;
+        holder.commit().await.unwrap();
+
+        let err = deleter.await.unwrap().unwrap_err();
+        assert!(
+            matches!(err, LearningError::CourseHasFinalGrades),
+            "expected CourseHasFinalGrades, got {err:?}"
+        );
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(teaching::course_exists(&mut conn, course.id).await.unwrap());
+        let board = final_grades::board(
+            &mut conn,
+            &owner,
+            GradingScale::Hundred,
+            course.id,
+            PageParams::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(board.rows.len(), 1);
+        assert_eq!(
+            board.rows[0].cells[0].draft_score,
+            Some("91".parse().unwrap())
+        );
     })
     .await;
 }

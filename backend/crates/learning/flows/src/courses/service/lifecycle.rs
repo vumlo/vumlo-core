@@ -44,9 +44,10 @@ pub async fn publish(
 }
 
 /// Deletes a course nobody has graded (assignment or final grade) or submitted work in. The
-/// assignment rows are locked first and the guards ask in later statements, so a grade write or a
-/// submit in flight is seen (ADR-0035 point 12, ADR-0048, ADR-0100). The course row is locked
-/// before the assignment rows, as every writer of the course does.
+/// assignment and final-grade period rows are locked first and the guards ask in later statements,
+/// so a grade write, final-grade write, or submit in flight is seen (ADR-0035 point 12, ADR-0048,
+/// ADR-0100). The course row is locked before the assignment and period rows, as every writer of the
+/// course does.
 pub async fn delete(
     conn: &mut PgConnection,
     actor: &Actor,
@@ -54,6 +55,7 @@ pub async fn delete(
 ) -> Result<(), LearningError> {
     let access = teaching::begin_delete_course(conn, actor, course_id).await?;
     content::lock_course_assignments(conn, course_id).await?;
+    final_grades::lock_course_periods(conn, course_id).await?;
     if gradebook::has_grades_in_course(conn, course_id).await? {
         return Err(LearningError::CourseHasGrades);
     }

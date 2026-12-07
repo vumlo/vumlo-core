@@ -1131,6 +1131,20 @@ pub async fn copy_periods(
     Ok(())
 }
 
+/// Locks every period row of `course_id` `FOR UPDATE`, for course deletion (ADR-0100): an
+/// in-flight final-grade write (`save_draft`, `apply_suggested`, `publish_final_grades`) holds
+/// `FOR SHARE` on a period row, so locking the periods before `has_final_grades_in_course` ensures
+/// any committed final grade is seen. Does not take the period advisory lock because callers
+/// already hold `FOR UPDATE` on `teaching.courses` (taking the advisory lock afterwards would
+/// invert lock order with `create_period` / `apply_preset`).
+pub async fn lock_course_periods(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+) -> Result<(), FinalGradesError> {
+    repo::lock_periods_of_course(conn, course_id).await?;
+    Ok(())
+}
+
 /// True when any period of `course_id` has a non-empty draft or published final grade.
 pub async fn has_final_grades_in_course(
     conn: &mut PgConnection,
