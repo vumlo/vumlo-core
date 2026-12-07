@@ -486,6 +486,59 @@
         ],
         "type": "string"
       },
+      "ApplyPeriodPresetRequest": {
+        "description": "Applies a one-click period preset to a course with 0 periods (ADR-0100).",
+        "properties": {
+          "preset": {
+            "$ref": "#/components/schemas/PeriodPresetKind"
+          }
+        },
+        "required": [
+          "preset"
+        ],
+        "type": "object"
+      },
+      "ApplySuggestedRequest": {
+        "description": "Bulk-applies system suggestions into draft cells for a period (ADR-0100).",
+        "properties": {
+          "overwrite": {
+            "description": "When `true`, overwrites existing draft `score` or `status`. Defaults to `false`.",
+            "type": "boolean"
+          },
+          "student_ids": {
+            "description": "Target active students; `null` or omitted applies to all active students.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ApplySuggestedResponse": {
+        "description": "Result of applying suggested final grades to draft cells (ADR-0100).",
+        "properties": {
+          "applied_count": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped_count": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "applied_count",
+          "skipped_count"
+        ],
+        "type": "object"
+      },
       "Assignment": {
         "description": "The assignment part of an item of kind `assignment` (ADR-0021).",
         "properties": {
@@ -1647,6 +1700,9 @@
           "manage_course": {
             "type": "boolean"
           },
+          "manage_final_grades": {
+            "type": "boolean"
+          },
           "manage_progress": {
             "type": "boolean"
           },
@@ -1663,7 +1719,8 @@
           "grade",
           "manage_roster",
           "manage_course",
-          "manage_progress"
+          "manage_progress",
+          "manage_final_grades"
         ],
         "type": "object"
       },
@@ -2174,6 +2231,39 @@
         ],
         "type": "object"
       },
+      "CreatePeriodRequest": {
+        "description": "Creates a grading period in a course (ADR-0100).",
+        "properties": {
+          "module_ids": {
+            "description": "Top-level module IDs when `source` is `modules`.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PeriodSourceDto"
+          },
+          "source_period_ids": {
+            "description": "Child period IDs when `source` is `periods`.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Period title, 1 to 100 characters after trimming.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "source"
+        ],
+        "type": "object"
+      },
       "CreateTermRequest": {
         "description": "`ends_on` must not be before `starts_on`.",
         "properties": {
@@ -2543,6 +2633,274 @@
           "size"
         ],
         "type": "object"
+      },
+      "FinalGradeActionDto": {
+        "description": "What a final-grade history row records (ADR-0100).",
+        "enum": [
+          "save_draft",
+          "apply_suggested",
+          "publish"
+        ],
+        "type": "string"
+      },
+      "FinalGradeBoardResponse": {
+        "description": "Staff final-grades board for a course (ADR-0100).",
+        "properties": {
+          "grading_scale": {
+            "$ref": "#/components/schemas/GradingScale"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pass_mark": {
+            "description": "Course pass mark on `hundred` when configured; `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/GradingPeriodDto"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FinalGradeBoardRowDto"
+            },
+            "type": "array"
+          },
+          "target": {
+            "description": "Course target points on `hundred`; `null` on `twelve`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "periods",
+          "grading_scale",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "FinalGradeBoardRowDto": {
+        "description": "One student row on the staff final-grades board (ADR-0100).",
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/FinalGradeCellDto"
+            },
+            "type": "array"
+          },
+          "former": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "surname": {
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "surname",
+          "cells"
+        ],
+        "type": "object"
+      },
+      "FinalGradeCellDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FinalGradeSuggestionDto"
+          },
+          {
+            "properties": {
+              "draft_comment": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "draft_score": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "draft_status": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FinalStatusDto"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "has_unpublished_changes": {
+                "type": "boolean"
+              },
+              "period_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "published_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "published_comment": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "published_score": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "published_status": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FinalStatusDto"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "period_id",
+              "has_unpublished_changes"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Staff view of one `(period, student)` final-grade cell (ADR-0100). Never sent to students."
+      },
+      "FinalGradeHistoryEntryDto": {
+        "description": "One immutable audit/history entry for a `(period, student)` final grade (ADR-0100).",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/FinalGradeActionDto"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GradeActor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "score": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FinalStatusDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "at"
+        ],
+        "type": "object"
+      },
+      "FinalGradeSuggestionDto": {
+        "description": "Computed suggestion for one `(period, student)` cell from published marks only (ADR-0100).",
+        "properties": {
+          "missing_sources": {
+            "description": "Count of non-exempt child periods lacking a published numeric score (`periods` rollup only).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passed": {
+            "description": "Whether `raw_suggested >= pass_mark` on `hundred` when `pass_mark` is set; `null` otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "raw_suggested": {
+            "description": "Unrounded 2-decimal value before half-up rounding, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suggested_score": {
+            "description": "Half-up integer suggestion (`1..=12` on `twelve`, `0..=target` on `hundred`), or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unpublished_drafts": {
+            "description": "Count of in-scope assignments or child periods with unpublished draft changes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unpublished_drafts",
+          "missing_sources"
+        ],
+        "type": "object"
+      },
+      "FinalStatusDto": {
+        "description": "Non-numeric final-grade status (ADR-0100).",
+        "enum": [
+          "not_attested",
+          "exempt",
+          "passed",
+          "failed"
+        ],
+        "type": "string"
       },
       "FormResponseRow": {
         "description": "The answers of one student to a form: their latest attempt (ADR-0051 point 7).",
@@ -3297,6 +3655,48 @@
         "required": [
           "published",
           "draft"
+        ],
+        "type": "object"
+      },
+      "GradingPeriodDto": {
+        "description": "A course grading period (ADR-0100).",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "module_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "position": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PeriodSourceDto"
+          },
+          "source_period_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "position",
+          "source",
+          "module_ids",
+          "source_period_ids"
         ],
         "type": "object"
       },
@@ -4615,6 +5015,98 @@
         ],
         "type": "object"
       },
+      "MyCourseFinalGradesResponse": {
+        "description": "Published final grades of the caller in one course (ADR-0100).",
+        "properties": {
+          "course_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "grading_scale": {
+            "$ref": "#/components/schemas/GradingScale"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/StudentPeriodFinalGradeDto"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "course_id",
+          "grading_scale",
+          "periods"
+        ],
+        "type": "object"
+      },
+      "MyFinalGradesCourseEntryDto": {
+        "description": "One course's published final grades on the student `/grades` overview (ADR-0100).",
+        "properties": {
+          "course_code": {
+            "type": "string"
+          },
+          "course_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "course_title": {
+            "type": "string"
+          },
+          "former": {
+            "type": "boolean"
+          },
+          "grading_scale": {
+            "$ref": "#/components/schemas/GradingScale"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/StudentPeriodFinalGradeDto"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "term_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "course_id",
+          "course_title",
+          "course_code",
+          "grading_scale",
+          "periods"
+        ],
+        "type": "object"
+      },
+      "MyFinalGradesResponse": {
+        "description": "Published final grades across all open and former courses of the caller (ADR-0100).",
+        "properties": {
+          "courses": {
+            "items": {
+              "$ref": "#/components/schemas/MyFinalGradesCourseEntryDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "courses"
+        ],
+        "type": "object"
+      },
       "MyGrade": {
         "description": "A published grade as its student sees it. It has no draft field by construction.",
         "properties": {
@@ -5299,6 +5791,78 @@
         ],
         "type": "object"
       },
+      "Page_FinalGradeHistoryEntryDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "One immutable audit/history entry for a `(period, student)` final grade (ADR-0100).",
+              "properties": {
+                "action": {
+                  "$ref": "#/components/schemas/FinalGradeActionDto"
+                },
+                "actor": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GradeActor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "comment": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "score": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/FinalStatusDto"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "action",
+                "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass as `cursor` to get the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_GradeHistoryEntry": {
         "properties": {
           "items": {
@@ -5684,6 +6248,74 @@
                 "id",
                 "course_id",
                 "deleted_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Pass as `cursor` to get the next page; `null` on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_PluginFinalGrade": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A published final grade in a course grading period (ADR-0100). A draft is never here.",
+              "properties": {
+                "comment": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "period_id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "period_title": {
+                  "type": "string"
+                },
+                "published_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "score": {
+                  "description": "A decimal number as text (two decimals, e.g. `\"95.00\"`); `null` when `status` is set.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/FinalStatusDto"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "student_id": {
+                  "format": "uuid",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "period_id",
+                "period_title",
+                "student_id",
+                "published_at"
               ],
               "type": "object"
             },
@@ -6305,6 +6937,23 @@
         ],
         "type": "object"
       },
+      "PeriodPresetKind": {
+        "description": "Built-in period preset for school-mode courses (ADR-0100).",
+        "enum": [
+          "school_year",
+          "single_final"
+        ],
+        "type": "string"
+      },
+      "PeriodSourceDto": {
+        "description": "How a grading period collects its marks (ADR-0100).",
+        "enum": [
+          "whole_course",
+          "modules",
+          "periods"
+        ],
+        "type": "string"
+      },
       "PersonRow": {
         "description": "One person on a course.",
         "properties": {
@@ -6531,6 +7180,56 @@
           "id",
           "course_id",
           "deleted_at"
+        ],
+        "type": "object"
+      },
+      "PluginFinalGrade": {
+        "description": "A published final grade in a course grading period (ADR-0100). A draft is never here.",
+        "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "period_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "period_title": {
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "score": {
+            "description": "A decimal number as text (two decimals, e.g. `\"95.00\"`); `null` when `status` is set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FinalStatusDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "student_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period_id",
+          "period_title",
+          "student_id",
+          "published_at"
         ],
         "type": "object"
       },
@@ -7001,6 +7700,23 @@
         ],
         "type": "object"
       },
+      "PublishFinalGradesRequest": {
+        "description": "Publishes draft final grades for a period (ADR-0100).",
+        "properties": {
+          "student_ids": {
+            "description": "Target active students; `null` or omitted publishes all active students with unpublished changes.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PublishGradesRequest": {
         "description": "Copies draft to published. The body is required and has no default.",
         "properties": {
@@ -7272,6 +7988,22 @@
         ],
         "type": "object"
       },
+      "ReorderPeriodsRequest": {
+        "description": "Reorders all grading periods of a course (ADR-0100).",
+        "properties": {
+          "period_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "period_ids"
+        ],
+        "type": "object"
+      },
       "ReplaceMembersRequest": {
         "description": "The members a group must have after a rollover (ADR-0037).",
         "properties": {
@@ -7370,6 +8102,36 @@
         "required": [
           "content"
         ],
+        "type": "object"
+      },
+      "SaveFinalGradeRequest": {
+        "description": "Saves or clears a draft final grade for one student in one period (ADR-0100).",
+        "properties": {
+          "comment": {
+            "description": "Plain text, 1 to 4000 characters after trimming; `null` or blank clears the comment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "score": {
+            "description": "Decimal string (`1..=12` integer on `twelve`, `0..=target` up to 2dp on `hundred`), or\n`null` to clear. A JSON number is rejected.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FinalStatusDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "SaveGradeRequest": {
@@ -7753,6 +8515,59 @@
           "user_id",
           "name",
           "surname"
+        ],
+        "type": "object"
+      },
+      "StudentPeriodFinalGradeDto": {
+        "description": "A student's published final grade for one period (ADR-0100). Never carries draft fields.",
+        "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "period_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "period_title": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "score": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/PeriodSourceDto"
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FinalStatusDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "period_id",
+          "period_title",
+          "position",
+          "source",
+          "published_at"
         ],
         "type": "object"
       },
@@ -8643,6 +9458,55 @@
         },
         "type": "object"
       },
+      "UpdatePeriodRequest": {
+        "description": "Updates a grading period's title, source scope, or position (ADR-0100).",
+        "properties": {
+          "module_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "position": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PeriodSourceDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_period_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateTermRequest": {
         "description": "Only the fields present change; the dates are checked together after the merge.",
         "properties": {
@@ -9055,7 +9919,7 @@
       "name": ""
     },
     "title": "Vumlo API",
-    "version": "0.7.5"
+    "version": "0.8.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -12894,7 +13758,7 @@
     },
     "/api/v1/courses/{id}": {
       "delete": {
-        "description": "A course in which any grade has a value or any work was submitted cannot be deleted: archive\nit instead.",
+        "description": "A course in which any grade (assignment or final grade) has a value or any work was submitted\ncannot be deleted: archive it instead.",
         "operationId": "delete_course",
         "parameters": [
           {
@@ -12950,7 +13814,7 @@
                 }
               }
             },
-            "description": "The course has grades or submitted work"
+            "description": "The course has grades, final grades, or submitted work"
           }
         },
         "security": [
@@ -13883,6 +14747,1133 @@
         ]
       }
     },
+    "/api/v1/courses/{id}/final-grades": {
+      "get": {
+        "operationId": "get_board",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalGradeBoardResponse"
+                }
+              }
+            },
+            "description": "A page of students with final-grade cells and suggestions"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid cursor"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reads the staff final-grades board with suggestions (`ViewFinalGrades`), cursor-paginated over\nstudents by surname, name, and id.",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods": {
+      "get": {
+        "operationId": "get_periods",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GradingPeriodDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Grading periods of the course"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lists grading periods of a course (`ViewFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      },
+      "post": {
+        "operationId": "post_period",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePeriodRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GradingPeriodDto"
+                }
+              }
+            },
+            "description": "Created grading period"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The course is archived"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid period scope or title"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Creates a grading period in a course (`ManageFinalGrades`; not on archived courses).",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods/order": {
+      "put": {
+        "operationId": "put_periods_order",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderPeriodsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GradingPeriodDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Reordered grading periods"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The course is archived"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Must list every period of the course once"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reorders all grading periods of a course (`ManageFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods/preset": {
+      "post": {
+        "operationId": "post_period_preset",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyPeriodPresetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GradingPeriodDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Created grading periods"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Periods already exist or the course is archived"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Applies a one-click grading period preset when the course has 0 periods (`ManageFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}": {
+      "delete": {
+        "operationId": "delete_period",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grading period id",
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course or period not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Period has grades, is referenced by a rollup, or course is archived"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Deletes an empty, unreferenced grading period (`ManageFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_period",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grading period id",
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePeriodRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GradingPeriodDto"
+                }
+              }
+            },
+            "description": "Updated grading period"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course or period not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course is archived or referenced child cannot become a rollup"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid period fields or scope"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Updates a grading period's title, source scope, or position (`ManageFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/apply-suggested": {
+      "post": {
+        "operationId": "post_apply_suggested",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grading period id",
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplySuggestedRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplySuggestedResponse"
+                }
+              }
+            },
+            "description": "Applied and skipped counts"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course or period not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The course is archived"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A listed student is not an active student of the course"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Bulk-applies system suggestions into draft final-grade cells (`ManageFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/publish": {
+      "post": {
+        "operationId": "post_publish_final_grades",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grading period id",
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishFinalGradesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishGradesResponse"
+                }
+              }
+            },
+            "description": "Student ids whose published final grade changed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course or period not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The course is archived"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A listed student is not an active student of the course"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Publishes draft final grades for one period (`ManageFinalGrades`), emitting\n`final_grade.published` only when a student's published grade becomes non-empty.",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/students/{student_id}": {
+      "put": {
+        "operationId": "put_draft_final_grade",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grading period id",
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Active student user id",
+            "in": "path",
+            "name": "student_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveFinalGradeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinalGradeCellDto"
+                }
+              }
+            },
+            "description": "Updated draft cell"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course, period, or student not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course is archived or student is a former student"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid score, status, or comment"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Saves or clears a draft final grade for one active student in one period (`ManageFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/final-grades/periods/{period_id}/students/{student_id}/history": {
+      "get": {
+        "operationId": "get_final_grade_history",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grading period id",
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Student user id",
+            "in": "path",
+            "name": "student_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FinalGradeHistoryEntryDto"
+                }
+              }
+            },
+            "description": "A page of history entries"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Course or period not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid cursor"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lists immutable history entries for one `(period, student)` cell, newest first\n(`ViewFinalGrades`).",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
     "/api/v1/courses/{id}/gradebook": {
       "get": {
         "operationId": "get_gradebook",
@@ -14053,7 +16044,7 @@
             "bearer": []
           }
         ],
-        "summary": "The gradebook of a course as an Excel workbook, for staff and admins: published marks only, with\na subtotal per group and the course total (ADR-0090).",
+        "summary": "The gradebook of a course as an Excel workbook, for staff and admins: published marks and\npublished final grades only, with a subtotal per group and the course total (ADR-0090,\nADR-0100).",
         "tags": [
           "gradebook"
         ]
@@ -15701,6 +17692,77 @@
         "summary": "Sets the order of the top-level modules, or of the sub-modules of `parent_id`.",
         "tags": [
           "content"
+        ]
+      }
+    },
+    "/api/v1/courses/{id}/my-final-grades": {
+      "get": {
+        "operationId": "get_my_final_grades",
+        "parameters": [
+          {
+            "description": "Course id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCourseFinalGradesResponse"
+                }
+              }
+            },
+            "description": "The caller's published final grades in the course"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The caller is not a student of the course"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course, or not visible to the caller"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reads the caller's published final grades in one course (active or former student). Never\nincludes draft fields.",
+        "tags": [
+          "final_grades"
         ]
       }
     },
@@ -18843,6 +20905,45 @@
         ]
       }
     },
+    "/api/v1/me/final-grades": {
+      "get": {
+        "operationId": "get_me_final_grades",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyFinalGradesResponse"
+                }
+              }
+            },
+            "description": "Published final grades across the caller's courses"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not logged in"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reads the caller's published final grades across all open and former courses (`/grades`\noverview). Never includes draft fields.",
+        "tags": [
+          "final_grades"
+        ]
+      }
+    },
     "/api/v1/me/password": {
       "post": {
         "description": "Clears `must_change_password` and revokes all other sessions of the user; the current\nsession stays. The new password must satisfy the policy (length, strength).",
@@ -20540,6 +22641,113 @@
           }
         ],
         "summary": "The submitted attempts of an assignment, without their content, by the time they were\nsubmitted; `updated_since` is that time. The scope `submissions:read`.",
+        "tags": [
+          "plugin-api"
+        ]
+      }
+    },
+    "/api/v1/plugin-api/courses/{id}/final-grades": {
+      "get": {
+        "operationId": "get_course_final_grades",
+        "parameters": [
+          {
+            "description": "A course",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only what changed at or after this time (RFC 3339), so a plugin can catch up after events it\nmissed. What counts as a change is said on each list.",
+            "in": "query",
+            "name": "updated_since",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PluginFinalGrade"
+                }
+              }
+            },
+            "description": "A page of final grades"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No token, or one that is unknown or disabled"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The plugin was not granted `final_grades:read`, or not the course"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such course"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A cursor or a time that is not valid"
+          }
+        },
+        "security": [
+          {
+            "plugin": []
+          }
+        ],
+        "summary": "Published final grades of a course, never a draft, by the time they were published;\n`updated_since` is that time. The scope `final_grades:read`.",
         "tags": [
           "plugin-api"
         ]
