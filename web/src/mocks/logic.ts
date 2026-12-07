@@ -143,8 +143,18 @@ export function isStaff(user: DbUser, course: DbCourse): boolean {
 export function canOf(user: DbUser, course: DbCourse): CourseCan {
   const staff = onStaff(user, course);
   const g = unitGrantOf(user, course.id);
+  const m = memberOf(course.id, user.id);
+  const assistant = user.role !== "admin" && !!m && m.role === "assistant" && !m.left_on;
   const can = staff
-    ? { view_grades: true, edit_content: true, grade: true, manage_roster: true, manage_course: true, manage_progress: true }
+    ? {
+        view_grades: true,
+        edit_content: true,
+        grade: true,
+        manage_roster: true,
+        manage_course: true,
+        manage_progress: true,
+        manage_final_grades: !assistant || g.has("grade"),
+      }
     : {
         view_grades: g.has("view_grades"),
         edit_content: g.has("edit_content"),
@@ -152,9 +162,12 @@ export function canOf(user: DbUser, course: DbCourse): CourseCan {
         manage_roster: g.has("manage_roster"),
         manage_course: g.has("manage_courses"),
         manage_progress: g.has("edit_content") || g.has("manage_courses"),
+        manage_final_grades: g.has("grade"),
       };
   // An archived course is read only: every write reads as false (`access::course_can`, ADR-0048). Restoring, deleting and handing it over are not in `can`.
-  return course.status === "archived" ? { ...can, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false } : can;
+  return course.status === "archived"
+    ? { ...can, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false, manage_final_grades: false }
+    : can;
 }
 
 /** Students see a course only once it is published (or archived, read only) and only when on its roster. */
