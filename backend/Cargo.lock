@@ -2251,6 +2251,7 @@ dependencies = [
  "content",
  "events",
  "files",
+ "final-grades",
  "gradebook",
  "object_store",
  "org",

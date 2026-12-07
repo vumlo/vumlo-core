@@ -20,7 +20,7 @@ use gradebook::{GradeInput, SettingsPatch, Students, publish_grades, save_grade}
 use progress::{self, CompletionMode, ProgressError};
 use teaching::{self, CourseTitle};
 use test_support::wait_until_blocked;
-use vumlo_config::GradingScale;
+use vumlo_config::{GradingScale, InstitutionMode};
 
 static PROFILES: LazyLock<EffectiveProfiles> = LazyLock::new(EffectiveProfiles::unrestricted);
 
@@ -648,9 +648,17 @@ async fn progress_recheck_worker_lifecycle_copy_purge_and_rebuild_facts() {
         let template = courses::make_template(&mut tx, &owner, course.id, None)
             .await
             .unwrap();
-        let copy = courses::create_from_template(&mut tx, &owner, template.id, None, None, None)
-            .await
-            .unwrap();
+        let copy = courses::create_from_template(
+            &mut tx,
+            &owner,
+            InstitutionMode::University,
+            template.id,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             progress::course_mode(&mut tx, template.id).await.unwrap(),
             CompletionMode::Off

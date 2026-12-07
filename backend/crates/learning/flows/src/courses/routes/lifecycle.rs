@@ -1,8 +1,8 @@
 //! Publishing, deleting and copying a course (ADR-0048).
 
 use api_types::{
-    Course, CreateFromTemplateRequest, MakeTemplateRequest, Page, PageQuery, ProblemDetails,
-    TemplateSummary,
+    Course, CreateCourseRequest, CreateFromTemplateRequest, MakeTemplateRequest, Page, PageQuery,
+    ProblemDetails, TemplateSummary,
 };
 use axum::Json;
 use axum::extract::{Path, State};
@@ -19,6 +19,47 @@ use teaching::{CourseTitle, TeachingError, api_course};
 /// Counts are far below `u32::MAX`; a database that disagreed would still not overflow the field.
 fn count(n: i64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// Creates a draft course owned by the caller. Teachers and admins only.
+///
+/// A teacher joins the course as its `teacher`. An admin owns it without a membership.
+#[utoipa::path(
+    post,
+    path = "/courses",
+    tag = "courses",
+    security(("cookie" = []), ("bearer" = [])),
+    request_body = CreateCourseRequest,
+    responses(
+        (status = 201, description = "The new draft course", body = Course),
+        (status = 401, description = "Not logged in", body = ProblemDetails,
+            content_type = "application/problem+json"),
+        (status = 403, description = "Not a teacher or admin, or no right to create courses in the unit",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid title, or a term_id or unit_id that names nothing",
+            body = ProblemDetails,
+            content_type = "application/problem+json"),
+    )
+)]
+pub async fn create_course(
+    State(state): State<LearningState>,
+    actor: Actor,
+    ValidJson(request): ValidJson<CreateCourseRequest>,
+) -> Result<(StatusCode, Json<Course>), ApiError> {
+    let title = CourseTitle::parse(&request.title).map_err(TeachingError::from)?;
+    let mode = state.config.institution.mode;
+    let mut tx = state.db.begin().await.map_err(LearningError::from)?;
+    let course = service::create(
+        &mut tx,
+        &actor,
+        mode,
+        title,
+        request.term_id,
+        request.unit_id,
+    )
+    .await?;
+    tx.commit().await.map_err(LearningError::from)?;
+    Ok((StatusCode::CREATED, Json(api_course(course))))
 }
 
 /// Publishes a draft course so its students can see it. Owner, course teacher or admin.
@@ -55,8 +96,8 @@ pub async fn publish_course(
 
 /// Deletes a course with its content, members and links. The owner or an admin, in every status.
 ///
-/// A course in which any grade has a value or any work was submitted cannot be deleted: archive
-/// it instead.
+/// A course in which any grade (assignment or final grade) has a value or any work was submitted
+/// cannot be deleted: archive it instead.
 #[utoipa::path(
     delete,
     path = "/courses/{id}",
@@ -71,7 +112,7 @@ pub async fn publish_course(
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "No such course, or not visible to the caller",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "The course has grades or submitted work",
+        (status = 409, description = "The course has grades, final grades, or submitted work",
             body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
@@ -199,10 +240,18 @@ pub async fn create_from_template(
         .map(CourseTitle::parse)
         .transpose()
         .map_err(TeachingError::from)?;
+    let mode = state.config.institution.mode;
     let mut tx = state.db.begin().await.map_err(LearningError::from)?;
-    let course =
-        service::create_from_template(&mut tx, &actor, id, title, request.term_id, request.unit_id)
-            .await?;
+    let course = service::create_from_template(
+        &mut tx,
+        &actor,
+        mode,
+        id,
+        title,
+        request.term_id,
+        request.unit_id,
+    )
+    .await?;
     tx.commit().await.map_err(LearningError::from)?;
     Ok((StatusCode::CREATED, Json(api_course(course))))
 }
