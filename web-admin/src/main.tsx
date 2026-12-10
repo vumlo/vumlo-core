@@ -4,6 +4,7 @@ import { clientConfig } from "@/lib/clientConfig";
 import { LanguageProvider } from "@/lib/i18n";
 import { ThemeProvider } from "@/lib/theme";
 import "@/styles/globals.css";
+import "./fonts.css";
 import { App } from "./App";
 
 document.documentElement.dataset.accent = clientConfig.public.institution.accent;

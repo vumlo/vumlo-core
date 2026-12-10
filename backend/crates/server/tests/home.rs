@@ -329,6 +329,32 @@ async fn a_course_card_says_whether_its_term_ended_and_names_the_owner() {
     .await;
 }
 
+#[tokio::test]
+async fn a_work_course_says_when_its_term_ends_so_a_client_can_order_terms() {
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let work = w.get(&w.student, "/me/work").await;
+        assert_eq!(work["courses"][0]["term_name"], Value::Null);
+        assert_eq!(work["courses"][0]["term_ends_on"], Value::Null);
+        let term = Uuid::now_v7();
+        sqlx::query!(
+            "INSERT INTO org.terms (id, name, starts_on, ends_on) VALUES ($1, 'Old term', '2000-01-01', '2000-06-30')",
+            term
+        )
+        .execute(&w.env.pool)
+        .await
+        .unwrap();
+        sqlx::query!("UPDATE teaching.courses SET term_id = $2, code = 'CS 1' WHERE id = $1", w.course, term)
+            .execute(&w.env.pool)
+            .await
+            .unwrap();
+        let work = w.get(&w.student, "/me/work").await;
+        assert_eq!(work["courses"][0]["term_name"], "Old term");
+        assert_eq!(work["courses"][0]["term_ends_on"], "2000-06-30");
+    })
+    .await;
+}
+
 // ---------------------------------------------------------------------------------------------
 // /me/work
 // ---------------------------------------------------------------------------------------------

@@ -78,3 +78,11 @@ test("an address that is no page says so inside the frame", async ({ page }) => 
   await page.reload();
   await expect(page.getByText("There is no such page in the admin console.")).toBeVisible();
 });
+
+test("the console is set in a sans-serif font, not the browser's default serif", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("heading").first()).toBeVisible();
+  // The shared styles name `--font-onest`, which only the student app's next/font sets; the console defines its own.
+  const family = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+  expect(family).toContain("system-ui");
+});

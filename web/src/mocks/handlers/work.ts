@@ -262,7 +262,7 @@ export const workHandlers = [
     const db = getDb();
     const mine = db.courses.filter((c) => c.kind === "regular" && c.status !== "draft" && memberOf(c.id, user.id)?.role === "student");
     const work: MyWork = {
-      courses: mine.map((c) => ({ id: c.id, code: c.code, title: c.title, term_name: db.terms.find((t) => t.id === c.term_id)?.name ?? null, owner_name: userById(c.owner_id).name, owner_surname: userById(c.owner_id).surname })),
+      courses: mine.map((c) => ({ id: c.id, code: c.code, title: c.title, term_name: db.terms.find((t) => t.id === c.term_id)?.name ?? null, term_ends_on: db.terms.find((t) => t.id === c.term_id)?.ends_on ?? null, owner_name: userById(c.owner_id).name, owner_surname: userById(c.owner_id).surname })),
       items: mine.flatMap((c) => flatItems(c, false).filter((i) => i.assignment).map((i) => { const w = workItem(i, user.id); return { ...w, class_on: w.class_on ? isoToLocal(w.class_on).slice(0, 10) : null }; })),
     };
     return HttpResponse.json(work);

@@ -9788,6 +9788,14 @@
           "owner_surname": {
             "type": "string"
           },
+          "term_ends_on": {
+            "description": "The last day of the course's term, `YYYY-MM-DD`; `null` for a course without a term. A term's name\nsays nothing about its order, so a client that lists terms newest first sorts by this.",
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "term_name": {
             "type": [
               "string",

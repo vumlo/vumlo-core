@@ -10,6 +10,18 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+### Added
+
+- **`term_ends_on` on a course of `GET /me/work`** (`YYYY-MM-DD`, `null` for a course without a term). A term's name says
+  nothing about its order; a client that lists terms newest first sorts by this. Additive, no migration.
+
+### Fixed
+
+- **The student's grades overview opened on the wrong term.** `/grades` ordered the terms by name, so "Spring 2026" came
+  before "Autumn 2026" and the page opened on a term that had ended; it now orders them by the term's last day.
+- **The admin console was set in the browser's default serif font.** The shared styles name `--font-onest` and
+  `--font-mono`, which only the student app's `next/font` sets; the console now defines them as the system fonts.
+
 ### Changed
 
 - **The web app is linted with Oxlint** (a Rust linter, the one `web-admin` already uses) instead of ESLint, whose

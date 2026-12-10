@@ -6794,6 +6794,12 @@ export interface components {
             id: string;
             owner_name: string;
             owner_surname: string;
+            /**
+             * Format: date
+             * @description The last day of the course's term, `YYYY-MM-DD`; `null` for a course without a term. A term's name
+             *     says nothing about its order, so a client that lists terms newest first sorts by this.
+             */
+            term_ends_on?: string | null;
             term_name?: string | null;
             title: string;
         };

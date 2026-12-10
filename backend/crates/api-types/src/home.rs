@@ -1,7 +1,7 @@
 //! The read models of the home screens and search (ADR-0052). They carry numbers and kinds, never
 //! sentences: the client words them.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -87,6 +87,9 @@ pub struct WorkCourse {
     pub code: String,
     pub title: String,
     pub term_name: Option<String>,
+    /// The last day of the course's term, `YYYY-MM-DD`; `null` for a course without a term. A term's name
+    /// says nothing about its order, so a client that lists terms newest first sorts by this.
+    pub term_ends_on: Option<NaiveDate>,
     pub owner_name: String,
     pub owner_surname: String,
 }

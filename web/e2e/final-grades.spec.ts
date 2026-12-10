@@ -250,3 +250,11 @@ test("creating a new course in university mode initializes a default Final perio
   await page.getByRole("group", { name: "Gradebook mode" }).getByRole("button", { name: "Final grades" }).click();
   await expect(page.getByRole("tablist", { name: "Period" }).getByRole("tab", { name: /Final/ })).toBeVisible();
 });
+
+test("the student's grades overview opens on the newest term, not the last one alphabetically", async ({ page }) => {
+  await signIn(page, "student");
+  await navLink(page, "Grades").click();
+  await page.waitForURL(/\/grades/);
+  // "Spring 2026" sorts after "Autumn 2026" as text, but it ended earlier.
+  await expect(page.getByLabel("Term")).toHaveValue("Autumn 2026");
+});
