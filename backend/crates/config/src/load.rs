@@ -328,7 +328,12 @@ fn validate(settings: &mut Settings) -> Vec<String> {
             1,
             3650,
         ),
-        ("retention.outbox_days", settings.retention.outbox_days, 1, 365),
+        (
+            "retention.outbox_days",
+            settings.retention.outbox_days,
+            1,
+            365,
+        ),
     ] {
         if !(low..=high).contains(&value) {
             errors.push(format!("{name} must be between {low} and {high}"));

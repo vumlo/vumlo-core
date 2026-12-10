@@ -5342,15 +5342,22 @@ async fn a_link_item_validates_url_requires_it_to_publish_supports_files_and_com
         assert_eq!(refused.status, 409);
 
         // Template copy preserves `type = "link"` and its body.
-        let template = created(&post(
+        let template = created(
+            &post(
+                &w.http,
+                &w.owner.token,
+                &format!("/courses/{}/template", w.course),
+                json!({}),
+            )
+            .await,
+        );
+        let tpl_id = template["id"].as_str().unwrap();
+        let tpl_tree = ok(&get(
             &w.http,
             &w.owner.token,
-            &format!("/courses/{}/template", w.course),
-            json!({}),
+            &format!("/courses/{tpl_id}/content"),
         )
         .await);
-        let tpl_id = template["id"].as_str().unwrap();
-        let tpl_tree = ok(&get(&w.http, &w.owner.token, &format!("/courses/{tpl_id}/content")).await);
         let tpl_item = &tpl_tree["modules"][0]["items"][0];
         assert_eq!(tpl_item["type"], "link");
         let tpl_item_id = tpl_item["id"].as_str().unwrap();
