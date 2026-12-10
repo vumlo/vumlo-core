@@ -20,6 +20,8 @@ pub enum ApiError {
     /// The caller is known but may not do this.
     Forbidden(&'static str),
     Conflict(&'static str),
+    /// A conflict whose message is dynamic (e.g. from an activity type's `check_publishable`).
+    ConflictMessage(String),
     /// The resource existed once and is gone for good, e.g. a spent or expired link.
     Gone(&'static str),
     Unprocessable {
@@ -71,7 +73,7 @@ impl ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
-            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Conflict(_) | Self::ConflictMessage(_) => StatusCode::CONFLICT,
             Self::Gone(_) => StatusCode::GONE,
             Self::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::TooManyRequests { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -132,6 +134,7 @@ impl IntoResponse for ApiError {
             Self::Forbidden(detail) | Self::Conflict(detail) | Self::Gone(detail) => {
                 (Some(detail.to_owned()), Vec::new())
             }
+            Self::ConflictMessage(detail) => (Some(detail), Vec::new()),
             Self::ServiceUnavailable(detail) => {
                 extra_headers.push((
                     header::RETRY_AFTER,

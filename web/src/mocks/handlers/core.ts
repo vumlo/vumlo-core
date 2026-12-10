@@ -111,9 +111,33 @@ function checkFileBody(body: unknown) {
   checkDocument(b.description, { profile: "full" }, "body.description");
 }
 
-/** A file item cannot be published, or have a revision published, while its working body names no file. */
+/** A link item's body is `{url?, description?}` with an http/https URL of at most 2048 chars. */
+function checkLinkBody(body: unknown) {
+  const b = body as Record<string, unknown>;
+  const bad = (field: string, message: string) => problem(422, "Unprocessable", undefined, [{ field: field ? `body.${field}` : "body", message }]);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw bad("", "the body must be an object");
+  for (const key of Object.keys(b)) if (key !== "url" && key !== "description") throw bad(key, "unknown field");
+  if ("url" in b) {
+    const raw = typeof b.url === "string" ? b.url.trim() : "";
+    let valid = raw.length > 0 && raw.length <= 2048 && !/\s/.test(raw);
+    if (valid) {
+      try {
+        const parsed = new URL(raw);
+        valid = (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host.length > 0;
+      } catch {
+        valid = false;
+      }
+    }
+    if (!valid) throw bad("url", "must be an http:// or https:// URL of at most 2048 characters");
+    b.url = raw;
+  }
+  checkDocument(b.description, { profile: "full" }, "body.description");
+}
+
+/** A file item or link item cannot be published while its working body lacks its file or URL. */
 function needsFile(item: DbItem) {
   if (item.type === "shared_file" && !(item.body as { file_id?: string }).file_id) throw problem(409, "Conflict", "a file item needs a file before it is published");
+  if (item.type === "link" && !(item.body as { url?: string }).url) throw problem(409, "Conflict", "a link item needs a URL before it is published");
 }
 
 function requireMarkableItem(id: string) {
@@ -306,7 +330,7 @@ export const coreHandlers = [
     const items: TemplateSummary[] = db.courses.filter((c) => c.kind === "template" && c.owner_id === u.id).map((c) => {
       const mods = db.modules.filter((m) => m.course_id === c.id);
       const its = db.items.filter((i) => i.course_id === c.id);
-      return { course: publicCourse(c), sections: mods.length, lectures: its.filter((i) => i.type === "lecture" || i.type === "shared_file").length, assignments: its.filter((i) => i.kind === "assignment").length, updated_at: c.template_updated_at ?? c.created_at };
+      return { course: publicCourse(c), sections: mods.length, lectures: its.filter((i) => i.type === "lecture" || i.type === "shared_file" || i.type === "link").length, assignments: its.filter((i) => i.kind === "assignment").length, updated_at: c.template_updated_at ?? c.created_at };
     });
     return HttpResponse.json({ items, next_cursor: null });
   }),
@@ -714,6 +738,7 @@ export const coreHandlers = [
     }
     if (b.body) {
       if (item.type === "shared_file") checkFileBody(b.body);
+      else if (item.type === "link") checkLinkBody(b.body);
       else checkDocument(b.body, { profile: "full" }, "body");
       item.body = b.body as Item["body"];
     }
@@ -868,7 +893,7 @@ export const coreHandlers = [
     if (!m) throw notFound();
     const { course } = requireStaff(m.course_id, "edit_content");
     requireNotArchived(course);
-    const b = (await request.json()) as { type?: "lecture" | "shared_file"; title: string; body?: unknown; completion_policy?: Item["completion_policy"] | null; assignment?: Record<string, unknown> };
+    const b = (await request.json()) as { type?: "lecture" | "shared_file" | "link"; title: string; body?: unknown; completion_policy?: Item["completion_policy"] | null; assignment?: Record<string, unknown> };
     const title = (b.title ?? "").trim();
     if (!title) throw problem(422, "Validation failed", undefined, [{ field: "title", message: "Give it a title" }]);
     const id = uid(`item:new:${db.items.length}:${title}`);
@@ -880,8 +905,13 @@ export const coreHandlers = [
     const completionPolicy = b.completion_policy != null
       ? resolveCompletionPolicy(itemType, maxPoints, b.completion_policy)
       : defaultCompletionPolicy(itemType);
+    if (b.body !== undefined) {
+      if (itemType === "shared_file") checkFileBody(b.body);
+      else if (itemType === "link") checkLinkBody(b.body);
+      else checkDocument(b.body, { profile: "full" }, "body");
+    }
     const item: DbItem = {
-      id, module_id: m.id, course_id: m.course_id, position: sibs.length + 1, kind: a ? "assignment" : "resource", type: itemType, title, body: (b.body ?? (itemType === "shared_file" ? {} : { v: 1, blocks: [] })) as Item["body"], completion_policy: completionPolicy, status: "draft", publish_at: null,
+      id, module_id: m.id, course_id: m.course_id, position: sibs.length + 1, kind: a ? "assignment" : "resource", type: itemType, title, body: (b.body ?? (itemType === "shared_file" || itemType === "link" ? {} : { v: 1, blocks: [] })) as Item["body"], completion_policy: completionPolicy, status: "draft", publish_at: null,
       created_at: MOCK_NOW.toISOString(), updated_at: MOCK_NOW.toISOString(), last_published_at: null, unpublished_changes: false,
       ...(a ? {
         assignment: {

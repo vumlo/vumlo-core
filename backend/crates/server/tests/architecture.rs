@@ -533,7 +533,14 @@ fn no_builtin_type_name_is_left() {
 /// The ids of the built-in activity types. Only the crate that holds them, the optional modules
 /// (which may build on a built-in), the CLI (its seed and its checks name what they create) and
 /// tests may name one; everything else asks the registry (ADR-0098).
-const BUILTIN_TYPE_IDS: &[&str] = &["quiz", "form", "no_submission", "lecture", "shared_file"];
+const BUILTIN_TYPE_IDS: &[&str] = &[
+    "quiz",
+    "form",
+    "no_submission",
+    "lecture",
+    "shared_file",
+    "link",
+];
 /// The module paths of the two built-in types whose ids are common words (`text`, `file`): a
 /// string literal of those is not told from any other text, a path is.
 const BUILTIN_TYPE_PATHS: &[&str] = &[
@@ -544,6 +551,7 @@ const BUILTIN_TYPE_PATHS: &[&str] = &[
     "types::no_submission",
     "types::lecture",
     "types::shared_file",
+    "types::link",
 ];
 
 fn is_test_file(file: &Path) -> bool {

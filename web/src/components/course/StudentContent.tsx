@@ -118,6 +118,7 @@ export function StudentContent({ courseId }: { courseId: string }) {
                   const groups = [
                     { label: t("search.filter.lecture"), swatch: "var(--lec-fg)", list: sec.items.filter((i) => kindOf(i) === "lecture") },
                     { label: t("search.filter.file"), swatch: "var(--file-fg)", list: sec.items.filter((i) => kindOf(i) === "file") },
+                    { label: t("search.filter.link"), swatch: "var(--link-fg)", list: sec.items.filter((i) => kindOf(i) === "link") },
                     { label: t("search.filter.assignment"), swatch: "var(--asg-text)", list: sec.items.filter(isAssignment) },
                   ].filter((g) => g.list.length > 0);
                   return (
@@ -143,7 +144,7 @@ export function StudentContent({ courseId }: { courseId: string }) {
                                     <span className={s.rowMain}>
                                       <span className={s.rowTitle}>{i.title}</span>
                                       <span className={s.rowMeta}>
-                                        {kindOf(i) === "file" ? t("row.file") : t("row.lecture")}
+                                        {kindOf(i) === "file" ? t("row.file") : kindOf(i) === "link" ? t("row.link") : t("row.lecture")}
                                         {m[i.id]?.read_minutes ? `, ${t("row.readMinutes", { n: m[i.id]!.read_minutes! })}` : ""}
                                         {hint ? ` · ${hint}` : ""}
                                       </span>

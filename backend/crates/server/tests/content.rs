@@ -5227,3 +5227,135 @@ async fn a_quiz_image_must_be_an_image_file_too() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_link_item_validates_url_requires_it_to_publish_supports_files_and_completion_and_copies()
+{
+    db_test(async |pool| {
+        let w = world(pool).await;
+        let module_id = module(&w, "Links", None).await;
+        publish_module(&w, module_id, false).await;
+
+        let res = post(
+            &w.http,
+            &w.owner.token,
+            &format!("/modules/{module_id}/items"),
+            json!({"type": "link", "title": "Course docs"}),
+        )
+        .await;
+        let created_item = created(&res);
+        let item_id: Uuid = created_item["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(created_item["kind"], "resource");
+        assert_eq!(created_item["type"], "link");
+        assert_eq!(created_item["body"], json!({}));
+        assert_eq!(created_item["completion_policy"]["kind"], "marked");
+
+        // Cannot publish a link without a URL.
+        let pub_empty = post(
+            &w.http,
+            &w.owner.token,
+            &format!("/items/{item_id}/publish"),
+            json!(null),
+        )
+        .await;
+        assert_eq!(pub_empty.status, 409);
+        assert_eq!(
+            pub_empty.problem(409).detail.as_deref(),
+            Some("a link item needs a URL before it is published")
+        );
+
+        // Invalid URLs are rejected with 422.
+        for bad_url in [
+            "javascript:alert(1)",
+            "ftp://example.org/file",
+            "",
+            &format!("https://example.org/{}", "a".repeat(2040)),
+        ] {
+            let bad = patch(
+                &w.http,
+                &w.owner.token,
+                &format!("/items/{item_id}"),
+                json!({"body": {"url": bad_url}}),
+            )
+            .await;
+            assert_eq!(error_fields(&bad), ["body.url"], "{bad_url}");
+        }
+
+        // Valid URL + rich description containing an uploaded file reference.
+        let pdf = upload_named(&w, item_id, "notes.pdf", PDF).await;
+        let updated = ok(&patch(
+            &w.http,
+            &w.owner.token,
+            &format!("/items/{item_id}"),
+            json!({
+                "body": {
+                    "url": "https://example.org/reading",
+                    "description": doc(json!([
+                        paragraph("p", "Read this first"),
+                        file_block("f", pdf)
+                    ]))
+                }
+            }),
+        )
+        .await);
+        assert_eq!(updated["body"]["url"], "https://example.org/reading");
+        assert_eq!(reference_rows(&w.pool, item_id).await, [(pdf, false)]);
+
+        // Publish: student sees it, reads the attached file, and can mark it done.
+        ok(&post(
+            &w.http,
+            &w.owner.token,
+            &format!("/items/{item_id}/publish"),
+            json!(null),
+        )
+        .await);
+        assert_eq!(file_status(&w, &w.student.token, pdf).await, 200);
+
+        let student_item = ok(&get(&w.http, &w.student.token, &format!("/items/{item_id}")).await);
+        assert_eq!(student_item["type"], "link");
+        assert_eq!(student_item["body"]["url"], "https://example.org/reading");
+
+        let marked = put(
+            &w.http,
+            &w.student.token,
+            &format!("/items/{item_id}/completion"),
+            json!(null),
+        )
+        .await;
+        assert_eq!(marked.status, 204);
+
+        // Switching completion_policy to none refuses completion marking with 409.
+        ok(&patch(
+            &w.http,
+            &w.owner.token,
+            &format!("/items/{item_id}"),
+            json!({"completion_policy": {"kind": "none"}}),
+        )
+        .await);
+        let refused = put(
+            &w.http,
+            &w.student.token,
+            &format!("/items/{item_id}/completion"),
+            json!(null),
+        )
+        .await;
+        assert_eq!(refused.status, 409);
+
+        // Template copy preserves `type = "link"` and its body.
+        let template = created(&post(
+            &w.http,
+            &w.owner.token,
+            &format!("/courses/{}/template", w.course),
+            json!({}),
+        )
+        .await);
+        let tpl_id = template["id"].as_str().unwrap();
+        let tpl_tree = ok(&get(&w.http, &w.owner.token, &format!("/courses/{tpl_id}/content")).await);
+        let tpl_item = &tpl_tree["modules"][0]["items"][0];
+        assert_eq!(tpl_item["type"], "link");
+        let tpl_item_id = tpl_item["id"].as_str().unwrap();
+        let tpl_full = ok(&get(&w.http, &w.owner.token, &format!("/items/{tpl_item_id}")).await);
+        assert_eq!(tpl_full["body"]["url"], "https://example.org/reading");
+    })
+    .await;
+}

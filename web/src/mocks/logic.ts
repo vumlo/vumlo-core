@@ -503,6 +503,7 @@ type Capabilities = { submissions: boolean; graded: boolean };
 const BUILTIN_CAPABILITIES: Record<string, Capabilities> = {
   lecture: { submissions: false, graded: false },
   shared_file: { submissions: false, graded: false },
+  link: { submissions: false, graded: false },
   no_submission: { submissions: false, graded: true },
   text: { submissions: true, graded: true },
   file: { submissions: true, graded: true },
@@ -511,7 +512,7 @@ const BUILTIN_CAPABILITIES: Record<string, Capabilities> = {
 };
 
 export function defaultCompletionPolicy(itemType: string): CompletionPolicyDto {
-  if (itemType === "lecture" || itemType === "shared_file") return { kind: "marked" };
+  if (itemType === "lecture" || itemType === "shared_file" || itemType === "link") return { kind: "marked" };
   if (itemType === "no_submission") return { kind: "graded" };
   return { kind: "submitted" };
 }

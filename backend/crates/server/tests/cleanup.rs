@@ -1,9 +1,8 @@
 use chrono::{TimeDelta, Utc};
+use server::cleanup::{CleanupReport, sweep};
 use test_support::db_test;
 use uuid::Uuid;
 use vumlo_config::RetentionSettings;
-
-use super::{CleanupReport, sweep};
 
 #[tokio::test]
 async fn sweep_cleans_expired_and_retained_rows_while_preserving_active_and_dead_rows() {

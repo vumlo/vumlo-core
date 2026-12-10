@@ -94,6 +94,3 @@ pub async fn run_cleanup(db: PgPool, retention: RetentionSettings) {
         tokio::time::sleep(INTERVAL).await;
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -76,9 +76,7 @@ impl From<ContentError> for ApiError {
                 Self::invalid_field(&field, "an image block needs a PNG, JPEG, GIF or WebP file")
             }
             ContentError::StoredDocument => Self::Internal,
-            ContentError::FileMissing => {
-                Self::Conflict("a file item needs a file before it is published")
-            }
+            ContentError::NotPublishable(e) => Self::ConflictMessage(e.to_string()),
             ContentError::Settings(problems) => Self::Unprocessable {
                 detail: "the request has invalid fields".to_owned(),
                 errors: problems

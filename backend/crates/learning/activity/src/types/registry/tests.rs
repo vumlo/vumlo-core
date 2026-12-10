@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::types::{file, form, lecture, no_submission, quiz, shared_file, text};
+use crate::types::{file, form, lecture, link, no_submission, quiz, shared_file, text};
 use crate::{
     ActivityType, Capabilities, ClassFacts, CompletionPolicy, DocumentErrors, EffectiveProfiles,
     Graded, Stage, Submissions, ValidContent, Viewer,
@@ -38,6 +38,7 @@ fn built_in_table() {
             "file",
             "form",
             "lecture",
+            "link",
             "no_submission",
             "quiz",
             "shared_file",
@@ -53,6 +54,7 @@ fn built_in_table() {
     let table = [
         (lecture::ID, no_points, CompletionPolicy::Marked),
         (shared_file::ID, no_points, CompletionPolicy::Marked),
+        (link::ID, no_points, CompletionPolicy::Marked),
         (
             text::ID,
             caps(true, false),
