@@ -34,6 +34,11 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
   the caller can view and manage gradebook grades, assignment creation (`ContentManage`) and settings
   (`AssignmentSettings`) show a custom-group picker (`custom` layout) or the owning top-level section (`course` layout).
 
+### Security
+
+- **Next.js 16.5.1** (was 16.4.2): 16.4.2 is listed in a security advisory, and its production build stops with
+  `SecurityFatalError`. The web app and the desktop app's web build use the new version; no configuration changes.
+
 ### Fixed
 
 - **Hardening for concurrent writes and file sweeps:** `make_template` and `create_from_template` lock copied course
