@@ -10,6 +10,27 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+### Added
+
+- **Hourly retention cleanup jobs and `[retention]` configuration** (ADR-0007): `server::cleanup` sweeps expired
+  `auth.sessions`, expired/used `auth.email_tokens`, processed `events.outbox` rows older than
+  `retention.outbox_days` (default `14`, range `1..=365`, keeping pending rows and dead letters), and
+  `events.audit_log` rows older than `retention.audit_log_days` (default `365`, `0` keeps forever or `30..=3650`),
+  backed by migration `0062_cleanup_indexes.sql`.
+- **`link` resource activity type** (ADR-0024): teachers can add external `http://`/`https://` URL resources (up to
+  2048 chars, with optional rich-text description) via `LinkItemEditor`, and students view and mark them done on
+  `LinkPage` (`CompletionPolicy::Marked` by default).
+- **`"Counts in"` gradebook group field on assignment forms** (ADR-0089): when a course uses the `hundred` scale and
+  the caller can view and manage gradebook grades, assignment creation (`ContentManage`) and settings
+  (`AssignmentSettings`) show a custom-group picker (`custom` layout) or the owning top-level section (`course` layout).
+
+### Fixed
+
+- **Hardening for concurrent writes and file sweeps:** `make_template` and `create_from_template` lock copied course
+  file rows before copying references so the orphan sweep cannot delete them mid-transaction; Postgres `40P01` and
+  `40001` map to `409 Conflict` in `ApiError::from_db`; `architecture.rs` tightens the `FILE_FINISHES` check to exact
+  file paths and scans `vumlo-cli`; `ContentError::NotPublishable` surfaces each activity type's publish check detail.
+
 ## [0.8.0] - 2026-12-08
 
 ### Upgrade notes

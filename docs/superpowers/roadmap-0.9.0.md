@@ -9,10 +9,10 @@ Every item below is done the same way: an ADR line (`docs/decisions/`), a spec (
 | # | Item | State |
 |---|---|---|
 | 1 | Split `learning` into crates (ADR-0093) | Done. PR A #61, PR B #62, files-usage #63, PR C #64, all merged |
-| 2 | Org units and contextual roles (ADR-0094) | Done. PR A (backend) #65 and #66 merged; the web part (units page, unit picker, course screens driven by `can`) is built on `feat/units-web-activity-types`, together with item 3, awaiting review. Spec: `docs/superpowers/specs/2026-11-13-org-units-design.md` |
-| 3 | Activity type contract, replacing `BuiltinType` (ADR-0097) | Built on `feat/units-web-activity-types`, awaiting review: the `activity` crate, the registry, the five built-in types, capabilities in SQL, completion by the type's policy. The completion events stay in item 4. Spec: `docs/superpowers/specs/2026-11-14-activity-types-design.md` |
-| 4 | Progress: completion policies (ADR-0099) | Done in `vumlo-core` (stages 1–4 built; `vumlo-plugins` SDK follow-up tracked separately). Spec: `docs/superpowers/specs/2026-12-02-progress-completion-design.md` |
-| 5 | New modules: final grades, question bank, notifications, calendar, forums | Final grades (ADR-0100) Done in `vumlo-core` (stages 1–4 built; `vumlo-plugins` SDK follow-up tracked separately; spec: `docs/superpowers/specs/2026-12-07-final-grades-design.md`). Question bank, notifications, calendar, and forums not started |
+| 2 | Org units and contextual roles (ADR-0094) | Done. PR A (backend) #65/#66 and PR B (web `/units`, unit picker, `can`-driven screens) merged and released in `0.7.5`. Spec: `docs/superpowers/specs/2026-11-13-org-units-design.md` |
+| 3 | Activity type contract, replacing `BuiltinType` (ADR-0097, ADR-0098) | Done. Built and released in `0.7.5` / `0.8.0` (`activity` crate tiers, built-in resources + assignments, module activity types, plugin `api = "2"`). Specs: `docs/superpowers/specs/2026-11-14-activity-types-design.md`, `2026-11-26-activity-generalization-design.md` |
+| 4 | Progress: completion policies (ADR-0099) | Done in `vumlo-core` (0.8.0) and synced in `vumlo-plugins`. Spec: `docs/superpowers/specs/2026-12-02-progress-completion-design.md` |
+| 5 | New modules: final grades, question bank, notifications, calendar, forums | Final grades (ADR-0100) Done in `vumlo-core` (0.8.0) and synced in `vumlo-plugins`; spec: `docs/superpowers/specs/2026-12-07-final-grades-design.md`. Question bank, notifications, calendar, and forums not started |
 | 6 | Interop: Moodle XML/GIFT, QTI, LTI 1.3, SCORM, H5P | Not started |
 | 7 | More setup choices for the admin when a Vumlo is created (installer and admin settings) | Not started; brainstorm after item 2 |
 
@@ -72,5 +72,4 @@ Moodle XML and GIFT, QTI (into the question bank), LTI 1.3, SCORM, H5P (as activ
 
 ## Not on the roadmap
 
-- Cleanup jobs from ADR-0007 in the scheduler: expired sessions, retention of processed outbox rows and of the audit log.
-- Deferred minors of #62 and #63: `copy_course_content` copies file references without locking the files; the guard that only flows complete a write naming files exempts whole folders and does not scan `vumlo-cli`; a Postgres deadlock abort (40P01) has no dedicated error mapping.
+- `40P01` deadlock / `40001` serialization mapping, `copy_course_content` file locking, files-guard scope, and ADR-0007 cleanup jobs were completed separately on `feat/backlog-cleanup`. Remaining minor: `lesson` item with steps (ADR-0026).
