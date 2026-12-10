@@ -125,6 +125,7 @@ async fn get_my_work(
                 code: card.code,
                 title: card.course.title,
                 term_name: card.term_name,
+                term_ends_on: card.term_ends,
                 owner_name: card.owner_name,
                 owner_surname: card.owner_surname,
             })

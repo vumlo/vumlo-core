@@ -1,0 +1,7 @@
+/* The student app loads Onest and JetBrains Mono with next/font, which sets these two variables on <html>; the shared
+   styles use them. The console is not built by Next, so without them `font-family: var(--font-onest), ...` is invalid
+   and the text falls back to the browser's default serif. The console uses the system fonts. */
+:root {
+  --font-onest: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+}

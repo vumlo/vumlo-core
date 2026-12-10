@@ -61,14 +61,19 @@ export function StudentGrades() {
   );
 
   const terms = useMemo(() => {
+    const label = (name?: string | null) => name ?? t("courses.noTerm");
     const names = new Set<string>();
+    const ends = new Map<string, string>();
     for (const c of work.data?.courses ?? []) {
-      names.add(c.term_name ?? t("courses.noTerm"));
+      names.add(label(c.term_name));
+      if (c.term_ends_on) ends.set(label(c.term_name), c.term_ends_on);
     }
     for (const c of finalCourses) {
-      names.add(c.term_name ?? t("courses.noTerm"));
+      names.add(label(c.term_name));
     }
-    return [...names].sort().reverse();
+    // Newest first, by the last day of the term (`YYYY-MM-DD`, so it compares as text); a name says nothing about order.
+    // A term only a former course's final grade knows has no date here and goes last.
+    return [...names].sort((a, b) => (ends.get(b) ?? "").localeCompare(ends.get(a) ?? "") || b.localeCompare(a));
   }, [work.data, finalCourses, t]);
 
   const [term, setTerm] = useState<string>("");
