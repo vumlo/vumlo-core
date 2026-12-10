@@ -39,6 +39,7 @@ export function useAutosave<T>(value: T, save: (v: T) => Promise<unknown>, delay
         if (ok === undefined) {
           dirty.current = true;
           setFailed(true);
+          // oxlint-disable-next-line react/immutability -- `run` is read in a timer, after it is defined
           if (alive.current) retry.current = setTimeout(() => void run(), RETRY_MS);
           return false;
         }

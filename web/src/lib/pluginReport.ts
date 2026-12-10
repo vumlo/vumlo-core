@@ -51,6 +51,7 @@ export function isPluginPath(pluginId: string, path: unknown): path is string {
   if (typeof path !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(pluginId)) return false;
   const prefix = `/api/v1/plugins/${pluginId}/`;
   // Not allowed anywhere: control characters, space, backslash and a `#` (a link goes to the core, not to a part of a page).
+  // oxlint-disable-next-line no-control-regex -- the control characters are what this refuses
   if (!path.startsWith(prefix) || path.length === prefix.length || /[\u0000- \u007f\\#]/.test(path)) return false;
   const [route = ""] = path.split("?", 1);
   return !route.split("/").some((segment) => /^(\.|%2e){1,2}$/i.test(segment)) && !/%2f|%5c/i.test(route);

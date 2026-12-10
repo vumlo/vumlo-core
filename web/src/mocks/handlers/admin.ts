@@ -2,7 +2,7 @@ import { http, HttpResponse } from "msw";
 import { MOCK_NOW } from "@/lib/clock";
 import type { AdminCourse, AppPlatform, GroupOverview, TermStat, UserFacts } from "@/lib/api/types";
 import { auditRow, getDb, uid } from "../db";
-import { activeStudents, fullName, notFound, paged, problem, publicUser, requireAdmin, requireUser, teacherName, userById } from "../logic";
+import { activeStudents, fullName, notFound, paged, problem, publicUser, requireAdmin, requireUser, userById } from "../logic";
 
 const A = "/api/v1";
 

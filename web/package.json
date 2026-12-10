@@ -10,7 +10,7 @@
     "build": "node scripts/brand.mjs && next build",
     "build:desktop": "node scripts/build-desktop.mjs",
     "start": "next start",
-    "lint": "eslint . --max-warnings 0 && node scripts/check-colors.mjs",
+    "lint": "oxlint --deny-warnings && node scripts/check-colors.mjs",
     "typecheck": "node scripts/brand.mjs && tsc --noEmit",
     "gen:api": "openapi-typescript openapi.json -o src/lib/api/schema.d.ts",
     "test:e2e": "playwright test"
@@ -27,10 +27,9 @@
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "eslint": "^10.13.0",
-    "eslint-config-next": "^14.2.35",
     "msw": "^3.0.3",
     "openapi-typescript": "^7.13.0",
+    "oxlint": "^1.97.0",
     "typescript": "^5.9.3"
   },
   "msw": {

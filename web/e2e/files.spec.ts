@@ -436,7 +436,7 @@ test("student_removes_a_file_before_submitting", async ({ page }) => {
   await page.getByRole("button", { name: "Remove a.pdf" }).click();
   await expect(filesList(page).getByRole("listitem")).toHaveCount(1);
   await expect(filesList(page)).not.toContainText("a.pdf");
-  await expect.poll(() => (saved.at(-1)?.content as { files: string[] }).files.length).toBe(1);
+  await expect.poll(() => (saved.at(-1)?.content as { files: string[] } | undefined)?.files.length).toBe(1);
   // The kept file is the one that is sent.
   await submitButton(page).click();
   const stored = await page.evaluate(async () => {

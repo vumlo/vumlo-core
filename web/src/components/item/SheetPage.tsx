@@ -11,7 +11,7 @@ import { useMySubmission, useQuizResult, useSaveDraft, useSubmitDraft } from "@/
 import { useMyGrades } from "@/lib/api/hooks/work";
 import type { Answer, AnswerMap, FormConfig, QuizConfig } from "@/lib/api/gaps";
 import { answersFromWire, answersToWire } from "@/lib/api/sheetWire";
-import { bodyOf, type Document, type Item } from "@/lib/api/types";
+import { bodyOf, type Item } from "@/lib/api/types";
 import { deadline } from "@/lib/assignment";
 import { ownerName } from "@/lib/course";
 import { initials, timeOf } from "@/lib/format";

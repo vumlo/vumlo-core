@@ -7,7 +7,7 @@ Next.js (App Router), React, TypeScript, CSS Modules. pnpm.
 
     pnpm dev:mock      # the app against the MSW mock API (no backend needed)
     pnpm dev           # the app proxied to the Rust server (VUMLO_API_ORIGIN)
-    pnpm lint          # eslint + no colour literals outside styles/tokens.css
+    pnpm lint          # oxlint + no colour literals outside styles/tokens.css
     pnpm typecheck     # needs `vumlo-cli brand apply` first (see below)
     pnpm build         # likewise
     pnpm build:desktop # the static export the desktop app loads (web/out, ADR-0057)

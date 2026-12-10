@@ -2,7 +2,7 @@
  * Types for data the server does not return yet. Every type here has an entry in
  * web/API_GAPS.md and a mocked endpoint in src/mocks/. Delete a type when its gap is closed.
  */
-import type { Course, CourseRole, Document, Role } from "./types";
+import type { Document, Role } from "./types";
 import type { Points } from "../points";
 
 

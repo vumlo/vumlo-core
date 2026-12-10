@@ -37,6 +37,7 @@ export function AssignmentPage({ item, courseId, staff }: { item: Item; courseId
   const grades = useMyGrades(staff ? null : courseId);
   const profiles = useEditorProfiles();
   const save = useSaveDraft(item.id);
+  const saveRun = save.run;
   const submit = useSubmitDraft(item.id);
   const waiting = useQueued(`/assignments/${item.id}/submission/submit`);
   const [focus, setFocus] = useState(false);
@@ -63,10 +64,10 @@ export function AssignmentPage({ item, courseId, staff }: { item: Item; courseId
 
   // Autosave: the draft is stored a moment after the last change (ADR-0035, "saved as you type").
   const flush = useCallback(async (next: Document) => {
-    const saved = await save.run(next);
+    const saved = await saveRun(next);
     if (saved) setSavedAt(saved.updated_at);
     return !!saved;
-  }, [save.run]);
+  }, [saveRun]);
   const onChange = useCallback((next: Document) => {
     setDoc(next);
     if (timer.current) clearTimeout(timer.current);

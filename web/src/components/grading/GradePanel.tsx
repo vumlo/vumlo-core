@@ -45,6 +45,7 @@ export function GradePanel({ assignmentId, row, col, cell, former, drafts, dirty
   const [asking, setAsking] = useState(false);
   const [touched, setTouched] = useState(false);
   useEffect(() => {
+    // oxlint-disable-next-line react/immutability -- `dirty` is a ref the parent reads to guard leaving the page
     dirty.current = points !== stored.points || comment !== stored.comment;
     return () => { dirty.current = false; };
   }, [dirty, points, comment, stored]);
@@ -58,6 +59,7 @@ export function GradePanel({ assignmentId, row, col, cell, former, drafts, dirty
     }
     if (!(await save.run(row.user_id, points.trim() === "" ? null : points.trim(), comment))) return false;
     // The page moves on right after this; the effect above has not run yet, so clear the flag here.
+    // oxlint-disable-next-line react/immutability -- the same ref as above
     dirty.current = false;
     setStored({ points, comment });
     return true;
