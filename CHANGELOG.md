@@ -10,6 +10,16 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
+### Upgrade notes
+
+- **Nothing to do by hand.** Migration `0062` (indexes for the cleanup) runs when the server starts; `config_version` is
+  unchanged and the new `[retention]` section is optional.
+- **The first hourly cleanup after the upgrade deletes old rows.** With the defaults it removes processed outbox rows older
+  than 14 days and audit-log rows older than 365 days, and expired sessions and email tokens. To keep the audit log longer
+  or forever, set `retention.audit_log_days` (`0` keeps it forever) before you start the new version.
+
 ### Added
 
 - **Hourly retention cleanup jobs and `[retention]` configuration** (ADR-0007): `server::cleanup` sweeps expired
@@ -507,7 +517,8 @@ There is nothing to upgrade from; follow [docs/install.md](docs/install.md).
 - Any optional module, and an end-user CLI (ADR-0055).
 - Published container images: the images are built on your server from the archive.
 
-[Unreleased]: https://github.com/Vumlo/vumlo-core/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Vumlo/vumlo-core/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Vumlo/vumlo-core/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Vumlo/vumlo-core/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/Vumlo/vumlo-core/compare/v0.7.0...v0.7.5
 [0.7.0]: https://github.com/Vumlo/vumlo-core/compare/v0.6.1...v0.7.0
