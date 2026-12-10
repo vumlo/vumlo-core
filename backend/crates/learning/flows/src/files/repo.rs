@@ -53,6 +53,23 @@ pub async fn is_referenced(conn: &mut PgConnection, file_id: Uuid) -> Result<boo
     Ok(referenced)
 }
 
+/// Distinct file ids named by items of `course_id`, sorted ascending for deadlock-free locking.
+pub async fn course_item_files(
+    conn: &mut PgConnection,
+    course_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT f.file_id AS "file_id!"
+           FROM content.item_file_list f
+           JOIN content.item_list i ON i.id = f.item_id
+           WHERE i.course_id = $1
+           ORDER BY f.file_id ASC"#,
+        course_id
+    )
+    .fetch_all(conn)
+    .await
+}
+
 /// How many of the submission rows `held_by` belong to `student` on `assignment_id`. Equal to
 /// `held_by.len()` when every one of them is an attempt or draft of that author on that assignment.
 pub async fn count_own_rows_on(

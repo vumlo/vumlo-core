@@ -82,6 +82,7 @@ pub async fn make_template(
     title: Option<CourseTitle>,
 ) -> Result<Course, LearningError> {
     let template = teaching::new_template(conn, actor, course_id, title).await?;
+    crate::files::lock_course_files(conn, course_id).await?;
     let ids = content::copy_course_content(conn, course_id, template.id).await?;
     gradebook::copy_layout(conn, course_id, template.id, &ids).await?;
     progress::copy_settings(conn, course_id, template.id).await?;
@@ -104,6 +105,7 @@ pub async fn create_from_template(
     let course =
         teaching::new_course_from_template(conn, actor, template_id, title, term_id, unit_id)
             .await?;
+    crate::files::lock_course_files(conn, template_id).await?;
     let ids = content::copy_course_content(conn, template_id, course.id).await?;
     gradebook::copy_layout(conn, template_id, course.id, &ids).await?;
     progress::copy_settings(conn, template_id, course.id).await?;

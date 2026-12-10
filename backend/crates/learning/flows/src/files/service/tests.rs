@@ -1499,3 +1499,38 @@ async fn sweep_keeps_a_file_whose_attach_committed_while_the_sweep_skipped_it() 
     })
     .await;
 }
+
+#[tokio::test]
+async fn sweep_skips_a_day_old_file_while_make_template_holds_its_lock() {
+    db_test(async |pool| {
+        let f = fixture(pool).await;
+        let storage = memory();
+        let id = stored_file(&f.pool, &storage, &f.owner, b"abc").await;
+        item_names(&f.pool, f.lesson, false, id).await;
+        let later = Utc::now() + Duration::hours(25);
+
+        let mut copy_tx = f.pool.begin().await.unwrap();
+        let _template = crate::courses::make_template(&mut copy_tx, &f.owner, f.course, None)
+            .await
+            .unwrap();
+
+        // Remove the original item's reference on a separate connection so the file looks
+        // unreferenced to outside transactions while `copy_tx` is still uncommitted.
+        let mut other = f.pool.acquire().await.unwrap();
+        content::replace_item_files(&mut other, f.lesson, false, &[])
+            .await
+            .unwrap();
+        assert!(files::try_lock(&mut other, id).await.unwrap().is_none());
+        drop(other);
+
+        // The sweep sees the file row locked by `make_template` and skips it.
+        assert_eq!(sweep(&f.pool, &storage, later).await.unwrap(), 0);
+        assert!(kept(&f.pool, &storage, id).await);
+
+        copy_tx.commit().await.unwrap();
+        // Now the committed template holds the reference, so the sweep keeps it.
+        assert_eq!(sweep(&f.pool, &storage, later).await.unwrap(), 0);
+        assert!(kept(&f.pool, &storage, id).await);
+    })
+    .await;
+}
