@@ -13,7 +13,10 @@ export function AcceptPicker({ value, onChange }: { value: string[]; onChange: (
   const [open, setOpen] = useState<MessageKey[]>(() => ACCEPT_GROUPS.filter((g) => g.types.some((x) => x.exts.some((e) => value.includes(e)))).map((g) => g.title));
   const set = (exts: string[], on: boolean) => {
     const next = new Set(value);
-    for (const e of exts) (on ? next.add(e) : next.delete(e));
+    for (const e of exts) {
+      if (on) next.add(e);
+      else next.delete(e);
+    }
     onChange(MENU_EXTS.filter((e) => next.has(e)));
   };
   const toggle = (title: MessageKey, on: boolean) => setOpen((o) => (on ? [...o, title] : o.filter((x) => x !== title)));

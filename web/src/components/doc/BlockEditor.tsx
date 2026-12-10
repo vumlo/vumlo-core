@@ -621,6 +621,7 @@ export function BlockEditor({ value, onChange, features, label, mode, minHeight 
       const block = blocksRef.current[Number(/^\d+/.exec(err.field.slice(start.length))?.[0])];
       if (block && !isTextBlock(block)) found[block.id] = /cannot be used here/.test(err.message) ? translate("files.reupload") : err.message;
     }
+    // oxlint-disable-next-line react/set-state-in-effect -- the server's errors arrive as a prop and are mapped to blocks here
     setErrorById(found);
   }, [errors, errorPath]);
 

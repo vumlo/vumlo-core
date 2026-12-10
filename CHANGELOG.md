@@ -10,6 +10,12 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+### Changed
+
+- **The web app is linted with Oxlint** (a Rust linter, the one `web-admin` already uses) instead of ESLint, whose
+  config for Next.js 14 did not run with Next.js 16. `npm run lint` works again and fails on any warning; the
+  `legacy-peer-deps` workaround in `web/.npmrc` is gone.
+
 ## [0.9.0] - 2026-12-10
 
 ### Upgrade notes
