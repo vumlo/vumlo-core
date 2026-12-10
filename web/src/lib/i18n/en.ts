@@ -1035,6 +1035,10 @@ export const en = {
   "as.attempts": "Attempts",
   "as.unlimited": "Unlimited",
   "as.attemptsHint": "Leave empty to allow as many attempts as students need.",
+  "as.countsIn": "Counts in",
+  "as.notSorted": "Not sorted",
+  "as.countsInCourseLayout": "Follows course section ({module}).",
+  "as.countsInPlaceFailed": "The assignment was created, but placing it in the group failed.",
   "as.save": "Save settings",
 
   // quiz builder

@@ -35,3 +35,58 @@ test("a student sees a total of the course", async ({ page }) => {
   await page.goto(courseHref(await firstCourse(page), "grades"));
   await expect(page.getByText("Your total")).toBeVisible();
 });
+
+test("Counts in shows section hint in course layout and group picker in custom layout", async ({ page }) => {
+  await signIn(page, "teacher");
+  // Navigate to the first course via SPA links so in-memory MSW state persists.
+  await page.getByRole("navigation", { name: "Main" }).first().getByRole("link", { name: "Courses", exact: true }).click();
+  await page.waitForURL(/\/courses/);
+  await page.getByRole("link", { name: /Algorithms and Data Structures/ }).first().click();
+  await page.waitForURL(/\/course\?id=/);
+
+  // Course layout: New assignment dialog shows the section hint.
+  await page.getByRole("button", { name: "Assignment" }).first().click();
+  await expect(page.getByText(/Follows course section/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // Switch to custom layout and create two custom groups in Structure mode.
+  await page.getByRole("tab", { name: "Gradebook", exact: true }).click();
+  await page.waitForURL(/\/course\/grades/);
+  await page.getByRole("group", { name: "Gradebook mode" }).getByRole("button", { name: "Structure" }).click();
+  await page.getByRole("radio", { name: /My layout/ }).click();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByRole("textbox", { name: "Group name" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Group name" }).fill("Labs");
+  await page.getByRole("button", { name: "New group" }).click();
+  await expect(page.getByRole("heading", { name: "Labs" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Group name" }).fill("Exams");
+  await page.getByRole("button", { name: "New group" }).click();
+  await expect(page.getByRole("heading", { name: "Exams" })).toBeVisible();
+
+  // Create a new assignment and pick "Labs" in Counts in.
+  await page.getByRole("tab", { name: "Content", exact: true }).click();
+  await page.waitForURL(/\/course\?id=/);
+  await page.getByRole("button", { name: "Assignment" }).first().click();
+  await page.getByLabel("Title").fill("Lab 99");
+  await page.getByLabel("Counts in").selectOption({ label: "Labs" });
+  await page.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/course\/item\/edit/);
+
+  // Editing settings keeps "Labs" selected and lets the teacher move it to "Exams".
+  const labsOption = await page.getByLabel("Counts in").locator("option", { hasText: "Labs" }).getAttribute("value");
+  expect(labsOption).toBeTruthy();
+  await expect(page.getByLabel("Counts in")).toHaveValue(labsOption!);
+
+  await page.getByLabel("Counts in").selectOption({ label: "Exams" });
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+
+  // Navigate to Gradebook Structure via breadcrumb -> Gradebook tab to confirm placement persisted.
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link").first().click();
+  await page.waitForURL(/\/course\?id=/);
+  await page.getByRole("tab", { name: "Gradebook", exact: true }).click();
+  await page.waitForURL(/\/course\/grades/);
+  await page.getByRole("group", { name: "Gradebook mode" }).getByRole("button", { name: "Structure" }).click();
+  const examsSection = page.locator("section", { has: page.getByRole("heading", { name: "Exams" }) });
+  await expect(examsSection.getByText("Lab 99")).toBeVisible();
+});

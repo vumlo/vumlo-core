@@ -11,6 +11,10 @@ import { errorText } from "@/lib/api/client";
 import { useMenuDismiss } from "@/lib/useMenuDismiss";
 import { useContentTree, useCourseInfo, useItemMeta } from "@/lib/api/hooks/courses";
 import { useCreateItem, useCreateModule, useDeleteItem, useDeleteModule, usePublishItem, usePublishModule, useReorderItems, useReorderModules, useUpdateModule } from "@/lib/api/hooks/content";
+import { useGradebookStructure, usePlaceAssignments } from "@/lib/api/hooks/gradebook";
+import { useInstitution } from "@/lib/api/hooks/institution";
+import { useCourseAccess } from "./useCourseAccess";
+import { notice } from "@/lib/notice";
 import type { ItemMeta } from "@/lib/api/types";
 import type { ContentModule, ContentSubModule, ItemSummary } from "@/lib/api/types";
 import { now } from "@/lib/clock";
@@ -67,6 +71,11 @@ export function ContentManage({ courseId, canEdit }: { courseId: string; canEdit
   const tree = useContentTree(courseId);
   const meta = useItemMeta(courseId);
   const info = useCourseInfo(courseId);
+  const institution = useInstitution();
+  const { can } = useCourseAccess(courseId);
+  const canPlace = institution.data?.grading_scale === "hundred" && can.view_grades && can.grade;
+  const structure = useGradebookStructure(courseId, canPlace);
+  const place = usePlaceAssignments(courseId);
   const createModule = useCreateModule(courseId);
   const updateModule = useUpdateModule(courseId);
   const deleteModule = useDeleteModule(courseId);
@@ -80,6 +89,7 @@ export function ContentManage({ courseId, canEdit }: { courseId: string; canEdit
   const [text, setText] = useState("");
   const [type, setType] = useState<string>("text");
   const [points, setPoints] = useState("10");
+  const [countsIn, setCountsIn] = useState("");
   const [choice, setChoice] = useState<"only" | "all" | null>(null);
   // The new-item dialog complains about a blank title only once the person has typed or tried to create.
   const [tried, setTried] = useState(false);
@@ -105,10 +115,11 @@ export function ContentManage({ courseId, canEdit }: { courseId: string; canEdit
     setText(d.kind === "rename" ? d.sec.title : "");
     setType("text");
     setPoints("10");
+    setCountsIn("");
     setChoice(null);
     setTried(false);
     setMenu(null);
-    createModule.reset(); createItem.reset(); updateModule.reset(); publishModule.reset(); deleteModule.reset(); deleteItem.reset();
+    createModule.reset(); createItem.reset(); updateModule.reset(); publishModule.reset(); deleteModule.reset(); deleteItem.reset(); place.reset();
     setDlg(d);
   }
   const close = () => setDlg(null);
@@ -127,7 +138,14 @@ export function ContentManage({ courseId, canEdit }: { courseId: string; canEdit
       : dlg.type === "file"
       ? { type: "shared_file", title: text }
       : { title: text, assignment: { type, max_points: points || "10", config: starterConfig(type, points || "10") } });
-    if (made) { close(); router.push(editItemHref(courseId, made.id)); }
+    if (made) {
+      if (dlg.type === "assignment" && canPlace && structure.data?.settings.layout === "custom" && countsIn !== "") {
+        const placed = await place.run([made.id], countsIn);
+        if (!placed) notice(t("as.countsInPlaceFailed"));
+      }
+      close();
+      router.push(editItemHref(courseId, made.id));
+    }
   }
 
   function reorder<T extends { id: string }>(list: T[], from: string, to: string): string[] | null {
@@ -298,7 +316,7 @@ export function ContentManage({ courseId, canEdit }: { courseId: string; canEdit
       )}
       {dlg?.kind === "new-item" && (
         <Dialog title={dlg.type === "lecture" ? t("cm.addLecture") : dlg.type === "file" ? t("cm.addFile") : t("cm.addAssignment")} description={t("cm.startsDraft", { title: dlg.sec.title })} onClose={close}
-          actions={<><button type="button" className="btn" onClick={close}>{t("common.cancel")}</button><button type="button" className="btn btn-primary" onClick={saveItem} disabled={createItem.pending}>{t("cm.createEdit")}</button></>}>
+          actions={<><button type="button" className="btn" onClick={close}>{t("common.cancel")}</button><button type="button" className="btn btn-primary" onClick={saveItem} disabled={createItem.pending || place.pending}>{t("cm.createEdit")}</button></>}>
           <div className="stack" style={{ gap: 20 }}>
             <div className="field">
               <label htmlFor="item-title">{t("cm.title")}</label>
@@ -336,6 +354,22 @@ export function ContentManage({ courseId, canEdit }: { courseId: string; canEdit
                     </div>
                     <p id="item-points-err" role="alert" className="hint" style={{ color: pointsBad || pointsError ? "var(--danger)" : undefined, minHeight: 18 }}>{pointsBad ? t("qb.pointsError") : pointsError ?? (type === "no_submission" ? t("cm.pointsHintInClass") : t("cm.pointsHint"))}</p>
                   </div>
+                )}
+                {canPlace && structure.data && (
+                  structure.data.settings.layout === "custom" ? (
+                    <div className="field">
+                      <label htmlFor="item-counts-in">{t("as.countsIn")}</label>
+                      <select id="item-counts-in" className="select" value={countsIn} onChange={(e) => setCountsIn(e.target.value)}>
+                        <option value="">{t("as.notSorted")}</option>
+                        {structure.data.groups.map((g) => <option key={g.key} value={g.key}>{g.title}</option>)}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="field">
+                      <span className="label">{t("as.countsIn")}</span>
+                      <p className="hint">{t("as.countsInCourseLayout", { module: mods.find((m) => m.id === dlg.sec.id || m.submodules.some((sub) => sub.id === dlg.sec.id))?.title ?? dlg.sec.title })}</p>
+                    </div>
+                  )
                 )}
               </>
             )}

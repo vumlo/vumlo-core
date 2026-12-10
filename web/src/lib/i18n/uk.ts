@@ -1072,6 +1072,10 @@ export const uk: Record<Keys, string> & Extra = {
   "as.attempts": "Спроби",
   "as.unlimited": "Без обмежень",
   "as.attemptsHint": "Залиште порожнім, щоб дозволити стільки спроб, скільки потрібно студентам.",
+  "as.countsIn": "У журналі оцінок",
+  "as.notSorted": "Не розсортовано",
+  "as.countsInCourseLayout": "За розділом курсу ({module}).",
+  "as.countsInPlaceFailed": "Завдання створено, але додати його до групи не вдалося.",
   "as.save": "Зберегти налаштування",
 
   // quiz builder
