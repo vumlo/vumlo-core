@@ -1,5 +1,6 @@
 //! SQL only. Every function takes the connection it runs on and never begins a transaction.
 
+use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -112,6 +113,46 @@ pub async fn mark_failed(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+pub async fn prune_processed_outbox(
+    conn: &mut PgConnection,
+    cutoff: DateTime<Utc>,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query!(
+        "DELETE FROM events.outbox
+         WHERE id IN (
+             SELECT id FROM events.outbox
+             WHERE processed_at IS NOT NULL AND processed_at < $1
+             LIMIT $2
+         )",
+        cutoff,
+        limit
+    )
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn prune_audit_log(
+    conn: &mut PgConnection,
+    cutoff: DateTime<Utc>,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query!(
+        "DELETE FROM events.audit_log
+         WHERE id IN (
+             SELECT id FROM events.audit_log
+             WHERE at < $1
+             LIMIT $2
+         )",
+        cutoff,
+        limit
+    )
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected())
 }
 
 #[cfg(test)]

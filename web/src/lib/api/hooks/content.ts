@@ -6,7 +6,7 @@ import { configToWire, itemFromWire } from "../sheetWire";
 import type { AccessRule, CompletionPolicyDto, Document, EditorProfiles, Item, ItemRevision, Module } from "../types";
 
 export type NewItem =
-  | { type: "lecture" | "shared_file"; title: string; body?: Document; completion_policy?: CompletionPolicyDto }
+  | { type: "lecture" | "shared_file" | "link"; title: string; body?: Document; completion_policy?: CompletionPolicyDto }
   | { title: string; body?: Document; completion_policy?: CompletionPolicyDto; assignment: { type: string; max_points: string; config?: Record<string, unknown>; due_at?: string | null; on_deadline?: string | null; accept_late?: boolean | null; max_attempts?: number | null } };
 
 export type ItemPatch = Partial<{

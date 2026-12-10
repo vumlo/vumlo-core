@@ -844,3 +844,41 @@ pub async fn find_account_by_email(
     .fetch_optional(conn)
     .await
 }
+
+pub async fn prune_expired_sessions(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query!(
+        "DELETE FROM auth.sessions
+         WHERE id IN (
+             SELECT id FROM auth.sessions WHERE expires_at <= $1 LIMIT $2
+         )",
+        now,
+        limit
+    )
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn prune_email_tokens(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query!(
+        "DELETE FROM auth.email_tokens
+         WHERE id IN (
+             SELECT id FROM auth.email_tokens
+             WHERE expires_at <= $1 OR used_at IS NOT NULL
+             LIMIT $2
+         )",
+        now,
+        limit
+    )
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected())
+}

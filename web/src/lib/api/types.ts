@@ -167,6 +167,17 @@ export function fileBodyToWire(fileId: string | null, description: Document): Do
   return body as unknown as Document;
 }
 
+/** The body of a `link` item (ADR-0024): `{ url?, description? }`. */
+export type LinkItemBody = { url?: string; description?: Document };
+export const linkBodyOf = (item: Pick<Item, "body">): LinkItemBody => item.body as unknown as LinkItemBody;
+
+/** What `PATCH /items/{id}` takes for a link item. An empty URL omits `url`. */
+export function linkBodyToWire(url: string, description: Document): Document {
+  const clean = url.trim();
+  const body: LinkItemBody = { ...(clean ? { url: clean } : {}), ...(description.blocks.length > 0 ? { description } : {}) };
+  return body as unknown as Document;
+}
+
 // The admin console (ADR-0095).
 export type AdminPlugin = S["AdminPlugin"];
 export type AdminPluginSetting = S["AdminPluginSetting"];

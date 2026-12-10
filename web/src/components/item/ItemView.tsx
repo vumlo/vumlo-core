@@ -10,6 +10,7 @@ import { FileAssignmentPage } from "./FileAssignmentPage";
 import { FilePage } from "./FilePage";
 import { FormPage } from "./FormPage";
 import { LecturePage } from "./LecturePage";
+import { LinkPage } from "./LinkPage";
 import { LockedPage } from "./LockedPage";
 import { UnavailablePage } from "./UnavailablePage";
 import { NoSubmissionPage } from "./NoSubmissionPage";
@@ -28,6 +29,7 @@ export function ItemView({ courseId, itemId }: { courseId: string; itemId: strin
   if (it.unavailable) return <UnavailablePage item={it} courseId={courseId} />;
   if (it.type === "lecture") return <LecturePage item={it} courseId={courseId} staff={staff} />;
   if (it.type === "shared_file") return <FilePage item={it} courseId={courseId} staff={staff} />;
+  if (it.type === "link") return <LinkPage item={it} courseId={courseId} staff={staff} />;
   switch (it.type) {
     case "no_submission": return <NoSubmissionPage item={it} courseId={courseId} staff={staff} />;
     case "quiz": return <QuizPage item={it} courseId={courseId} staff={staff} />;

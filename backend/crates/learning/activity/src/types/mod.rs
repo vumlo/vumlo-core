@@ -1,10 +1,11 @@
 //! The types built into the server: the assignment types `text`, `no_submission`, `quiz`
-//! (ADR-0050), `form` (ADR-0051) and `file` (ADR-0069), and the two without points, `lecture` and
-//! `shared_file` (ADR-0098). Pure code: no database, no HTTP.
+//! (ADR-0050), `form` (ADR-0051) and `file` (ADR-0069), and the three without points, `lecture`,
+//! `shared_file` (ADR-0098), and `link` (ADR-0024). Pure code: no database, no HTTP.
 
 pub mod file;
 pub mod form;
 pub mod lecture;
+pub mod link;
 pub mod no_submission;
 pub mod quiz;
 mod registry;

@@ -685,8 +685,8 @@ pub struct Item {
     pub course_id: Uuid,
     pub position: i32,
     pub kind: ItemKind,
-    /// The id of the activity type of the item (ADR-0098): `lecture`, `shared_file`, or the type
-    /// of its assignment (`text`, `no_submission`, `quiz`, `form`, `file`).
+    /// The id of the activity type of the item (ADR-0098): `lecture`, `shared_file`, `link`, or the
+    /// type of its assignment (`text`, `no_submission`, `quiz`, `form`, `file`).
     #[serde(rename = "type")]
     pub item_type: String,
     /// `true` when the module that provides the type of this item is not enabled (ADR-0098). The
@@ -696,7 +696,8 @@ pub struct Item {
     pub unavailable: bool,
     pub title: String,
     /// A block document (ADR-0025) for a lecture and an assignment, `{file_id?, description?}`
-    /// for a shared file. The server returns the stored body as is.
+    /// for a shared file, `{url?, description?}` for a link. The server returns the stored body as
+    /// is.
     #[schema(value_type = Document)]
     pub body: Map<String, Value>,
     pub status: ContentStatus,
@@ -891,9 +892,9 @@ pub struct NewAssignment {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Validate, ToSchema)]
 pub struct CreateItemRequest {
-    /// The type of a resource: `lecture` (the default) or `shared_file`, or any other registered
-    /// type that has no points. Not allowed with an `assignment` object: the item is then of the
-    /// type of that assignment.
+    /// The type of a resource: `lecture` (the default), `shared_file`, `link`, or any other
+    /// registered type that has no points. Not allowed with an `assignment` object: the item is then
+    /// of the type of that assignment.
     #[serde(default, rename = "type")]
     #[garde(skip)]
     pub item_type: Option<String>,

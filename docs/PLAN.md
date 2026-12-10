@@ -20,12 +20,10 @@ The plan below is only what those files already say; nothing in it has a date or
 ## Plan
 
 Now (partly built, [in-progress.md](decisions/in-progress.md)):
-- Cleanup jobs in the scheduler: expired sessions, retention of processed outbox rows and of the audit log (`publish_at` and `auto_submit` are built, ADR-0091).
-- The `link` item kind and the `lesson` item made of steps.
-- Org units and unit roles (0094): the backend is built (`org` owns units, unit roles and the abilities an admin switches; a unit role reaches the courses below it through `access`); the web pages are next.
+- The `lesson` item made of steps (ADR-0026).
 
 Next (decide first, [planned.md](decisions/planned.md)):
-- Final and term grades; what the institution mode changes beyond the grading scale.
+- What `institution.mode` should change beyond the grading scale (terminology, dashboards).
 - Webhook subscriptions, CLI login with personal access tokens, `import-users`.
 
 Later, or only if asked:

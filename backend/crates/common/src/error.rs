@@ -20,6 +20,8 @@ pub enum ApiError {
     /// The caller is known but may not do this.
     Forbidden(&'static str),
     Conflict(&'static str),
+    /// A conflict whose message is dynamic (e.g. from an activity type's `check_publishable`).
+    ConflictMessage(String),
     /// The resource existed once and is gone for good, e.g. a spent or expired link.
     Gone(&'static str),
     Unprocessable {
@@ -50,9 +52,14 @@ impl ApiError {
 
     /// The response for a database error met in `module`. A database that cannot be reached, a pool
     /// that has no connection to give within its timeout and a server that is full or shutting down
-    /// are `503` with `Retry-After`: the request can be tried again. Anything else is logged and
-    /// answered with a generic `500` (ADR-0039).
+    /// are `503` with `Retry-After`: the request can be tried again. A deadlock or serialization
+    /// failure is `409 Conflict`. Anything else is logged and answered with a generic `500`
+    /// (ADR-0039).
     pub fn from_db(module: &str, error: &sqlx::Error) -> Self {
+        if is_serialization_conflict(error) {
+            tracing::warn!(error = %error, "{module}: concurrent database conflict");
+            return Self::Conflict("concurrent change conflicted, try again");
+        }
         if is_unavailable(error) {
             tracing::warn!(error = %error, "{module}: the database is unavailable");
             return Self::ServiceUnavailable("the database is busy or unavailable, try again");
@@ -66,7 +73,7 @@ impl ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
-            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Conflict(_) | Self::ConflictMessage(_) => StatusCode::CONFLICT,
             Self::Gone(_) => StatusCode::GONE,
             Self::Unprocessable { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::TooManyRequests { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -89,6 +96,15 @@ fn is_unavailable(error: &sqlx::Error) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Concurrent transaction conflicts (deadlock or serialization failure) that warrant a `409`.
+fn is_serialization_conflict(error: &sqlx::Error) -> bool {
+    matches!(
+        error,
+        sqlx::Error::Database(db)
+            if db.code().is_some_and(|code| matches!(code.as_ref(), "40P01" | "40001"))
+    )
 }
 
 impl From<Report> for ApiError {
@@ -118,6 +134,7 @@ impl IntoResponse for ApiError {
             Self::Forbidden(detail) | Self::Conflict(detail) | Self::Gone(detail) => {
                 (Some(detail.to_owned()), Vec::new())
             }
+            Self::ConflictMessage(detail) => (Some(detail), Vec::new()),
             Self::ServiceUnavailable(detail) => {
                 extra_headers.push((
                     header::RETRY_AFTER,
@@ -240,3 +257,6 @@ where
         Ok(Self(value))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -51,6 +51,7 @@ export function allowedCompletionPolicies(
   switch (itemType) {
     case "lecture":
     case "shared_file":
+    case "link":
       base = RESOURCE_POLICIES;
       break;
     case "no_submission":

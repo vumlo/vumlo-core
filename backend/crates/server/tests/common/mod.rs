@@ -86,6 +86,7 @@ pub fn test_settings() -> Settings {
         },
         mail: None,
         plugins: PluginsSettings::default(),
+        retention: vumlo_config::RetentionSettings::default(),
         modules: std::collections::BTreeMap::new(),
         module_state: Modules::default(),
         base_dir: std::path::PathBuf::new(),

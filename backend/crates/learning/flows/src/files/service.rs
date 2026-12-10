@@ -117,6 +117,16 @@ pub async fn register_upload(
     Ok(files::insert(conn, stored, actor.user_id(), name, mime).await?)
 }
 
+/// Locks every file row referenced by items of `course_id` in ascending id order so the orphan
+/// sweep cannot delete a file whose only original holder is deleted while a copy is uncommitted.
+pub async fn lock_course_files(conn: &mut PgConnection, course_id: Uuid) -> Result<(), FileError> {
+    let ids = repo::course_item_files(conn, course_id).await?;
+    if !ids.is_empty() {
+        files::lock(conn, &ids).await?;
+    }
+    Ok(())
+}
+
 /// The file, if the actor may read it: if **any** row that references it grants access (an item's
 /// published copy to whoever may view the item, its working copy to whoever may manage content, a
 /// submission to its author and, once submitted, to staff), or, when nothing references it, if the

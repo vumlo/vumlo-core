@@ -119,8 +119,12 @@ export type Db = {
   fileMax: number;
   /** Course completion modes (ADR-0099); missing defaults to `"all_tracked"`. */
   completionModes: Record<string, CompletionMode>;
-  /** Gradebook settings per course (ADR-0089, ADR-0099); missing defaults to `{ target: "100.00", pass_mark: null }`. */
-  gradebookSettings: Record<string, { target: string; pass_mark: string | null }>;
+  /** Gradebook settings per course (ADR-0089, ADR-0099); missing defaults to `{ target: "100.00", pass_mark: null, layout: "course" }`. */
+  gradebookSettings: Record<string, { target: string; pass_mark: string | null; layout?: "course" | "custom" }>;
+  /** Custom gradebook groups per course (ADR-0089). */
+  gradebookGroups: Record<string, { key: string; title: string; cap: string | null; best_k: number | null; counts: boolean; bonus: boolean }[]>;
+  /** Custom gradebook assignment placements: `courseId -> assignmentId -> groupKey | null` (ADR-0089). */
+  gradebookPlacements: Record<string, Record<string, string | null>>;
   /** Manual item completion marks: `itemId -> studentId -> marked_at ISO` (ADR-0092, ADR-0099). */
   itemMarks: Record<string, Record<string, string>>;
   /** Live + monotonic item completion timestamps: `itemId -> studentId -> completion record`. */

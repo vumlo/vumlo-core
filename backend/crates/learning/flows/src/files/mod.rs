@@ -10,5 +10,7 @@ mod sweep;
 
 pub use model::{Owner, UsageOwner};
 pub use routes::router;
-pub use service::{FileError, authorize_upload, check, open_for_read, register_upload};
+pub use service::{
+    FileError, authorize_upload, check, lock_course_files, open_for_read, register_upload,
+};
 pub use sweep::{run_sweeper, sweep};

@@ -71,9 +71,10 @@ pub enum ContentError {
     /// server, never of the request.
     #[error("a stored document cannot be read")]
     StoredDocument,
-    /// Publishing a `file` item whose published body would name no file.
-    #[error("a file item needs a file before it is published")]
-    FileMissing,
+    /// Publishing an item whose published body is not yet complete (e.g. a `shared_file`
+    /// without a file or a `link` without a URL).
+    #[error("{0}")]
+    NotPublishable(activity::ConfigError),
     /// No such module, or the actor may not see it.
     #[error("module not found")]
     ModuleNotFound,
@@ -976,10 +977,9 @@ async fn sync_published_files(conn: &mut PgConnection, item: &Item) -> Result<()
     let Some(slot) = &item.published else {
         return Ok(());
     };
-    // The one refusal a type makes today is a shared file without its file.
     item.item_type
         .check_publishable(&slot.body)
-        .map_err(|_| ContentError::FileMissing)?;
+        .map_err(ContentError::NotPublishable)?;
     let config = type_and_config(conn, item).await?;
     let ids = referenced_file_ids(
         item.item_type,

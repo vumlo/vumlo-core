@@ -378,3 +378,90 @@ async fn the_database_refuses_an_app_client_console_session() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn prune_expired_removes_expired_sessions_and_expired_or_used_email_tokens_only() {
+    db_test(async |pool| {
+        let user_id = insert_user(&pool, "u@x.edu", "student").await;
+        let now = Utc::now();
+        let past = now - chrono::TimeDelta::minutes(5);
+        let future = now + chrono::TimeDelta::hours(2);
+
+        let expired_s1 = Uuid::now_v7();
+        let expired_s2 = Uuid::now_v7();
+        let active_s = Uuid::now_v7();
+        for (id, hash_byte, expires_at) in [
+            (expired_s1, 1u8, past),
+            (expired_s2, 2u8, now),
+            (active_s, 3u8, future),
+        ] {
+            sqlx::query!(
+                "INSERT INTO auth.sessions (id, user_id, token_hash, kind, audience, expires_at)
+                 VALUES ($1, $2, $3, 'web', 'app', $4)",
+                id,
+                user_id,
+                &[hash_byte; 32][..],
+                expires_at
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let expired_tok = Uuid::now_v7();
+        let used_tok = Uuid::now_v7();
+        let valid_tok = Uuid::now_v7();
+        sqlx::query!(
+            "INSERT INTO auth.email_tokens (id, user_id, purpose, token_hash, created_at, expires_at, used_at)
+             VALUES ($1, $2, 'verify', $3, $4, $5, NULL),
+                    ($6, $2, 'reset',  $7, $4, $8, $9),
+                    ($10, $2, 'verify', $11, $4, $8, NULL)",
+            expired_tok,
+            user_id,
+            &[10u8; 32][..],
+            past - chrono::TimeDelta::hours(1),
+            past,
+            used_tok,
+            &[11u8; 32][..],
+            future,
+            past,
+            valid_tok,
+            &[12u8; 32][..],
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        // Limit = 1 bounds each delete to at most 1 row.
+        let first = prune_expired(&mut conn, now, 1).await.unwrap();
+        assert_eq!(
+            first,
+            PruneReport {
+                sessions: 1,
+                email_tokens: 1,
+            }
+        );
+        let second = prune_expired(&mut conn, now, 10).await.unwrap();
+        assert_eq!(
+            second,
+            PruneReport {
+                sessions: 1,
+                email_tokens: 1,
+            }
+        );
+
+        let kept_sessions = sqlx::query_scalar!("SELECT id FROM auth.sessions")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept_sessions, vec![active_s]);
+
+        let kept_tokens = sqlx::query_scalar!("SELECT id FROM auth.email_tokens")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept_tokens, vec![valid_tok]);
+    })
+    .await;
+}

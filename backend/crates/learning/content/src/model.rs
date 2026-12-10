@@ -426,7 +426,8 @@ pub struct Item {
     pub course_id: Uuid,
     pub position: i32,
     pub kind: ItemKind,
-    /// The activity type of the item: `lecture`, `shared_file`, or the type of its assignment.
+    /// The activity type of the item: `lecture`, `shared_file`, `link`, or the type of its
+    /// assignment.
     pub item_type: Kind,
     pub title: String,
     pub body: Map<String, Value>,

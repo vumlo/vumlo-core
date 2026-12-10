@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM events.audit_log\n         WHERE id IN (\n             SELECT id FROM events.audit_log\n             WHERE at < $1\n             LIMIT $2\n         )",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "20eeeffc2db861043923c9f08eee120e1d9cabb723c39dd9f4670debbb6c94d8"
+}

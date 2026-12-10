@@ -66,7 +66,7 @@ export function CourseOutline({ courseId, tree, meta, code, title, currentItemId
                       className={s.item}
                       aria-current={i.id === currentItemId ? "page" : undefined}
                     >
-                      <Icon name={k} size={15} strokeWidth={2} className={k === "lecture" ? s.iconLecture : k === "file" ? s.iconFile : s.iconAssignment} />
+                      <Icon name={k} size={15} strokeWidth={2} className={k === "lecture" ? s.iconLecture : k === "file" ? s.iconFile : k === "link" ? s.iconLink : s.iconAssignment} />
                       <span className={s.itemTitle}>{i.title}</span>
                       {locked ? (
                         <span className={s.mark}><Icon name="lock" size={13} strokeWidth={2} /><span className="sr-only">{t("locked.badge")}</span></span>

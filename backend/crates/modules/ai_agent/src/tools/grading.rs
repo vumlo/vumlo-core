@@ -252,6 +252,7 @@ pub fn explain(error: &ApiError) -> String {
     match error {
         ApiError::NotFound => "not found, or the user may not see it".to_owned(),
         ApiError::Forbidden(m) | ApiError::Conflict(m) | ApiError::Gone(m) => (*m).to_owned(),
+        ApiError::ConflictMessage(m) => m.clone(),
         ApiError::Unprocessable { detail, errors } if errors.is_empty() => detail.clone(),
         ApiError::Unprocessable { errors, .. } => errors
             .iter()

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE events.outbox SET failed_at = $2, last_error = 'dead' WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d1844ee5104261e331f26b7a64d07a437d3170814246ba688f904e53c2dd4a97"
+}

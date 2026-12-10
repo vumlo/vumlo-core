@@ -533,7 +533,14 @@ fn no_builtin_type_name_is_left() {
 /// The ids of the built-in activity types. Only the crate that holds them, the optional modules
 /// (which may build on a built-in), the CLI (its seed and its checks name what they create) and
 /// tests may name one; everything else asks the registry (ADR-0098).
-const BUILTIN_TYPE_IDS: &[&str] = &["quiz", "form", "no_submission", "lecture", "shared_file"];
+const BUILTIN_TYPE_IDS: &[&str] = &[
+    "quiz",
+    "form",
+    "no_submission",
+    "lecture",
+    "shared_file",
+    "link",
+];
 /// The module paths of the two built-in types whose ids are common words (`text`, `file`): a
 /// string literal of those is not told from any other text, a path is.
 const BUILTIN_TYPE_PATHS: &[&str] = &[
@@ -544,6 +551,7 @@ const BUILTIN_TYPE_PATHS: &[&str] = &[
     "types::no_submission",
     "types::lecture",
     "types::shared_file",
+    "types::link",
 ];
 
 fn is_test_file(file: &Path) -> bool {
@@ -608,26 +616,30 @@ const FILE_FINISHES: &[&str] = &[
     "finish_submit",
 ];
 
-/// Where a `FILE_FINISHES` name may appear: the owners that define them (and `set_due_at`, which
-/// names no file) and the flows that call them.
+/// Where a `FILE_FINISHES` name may appear: the exact source files that define, re-export, or call
+/// them (`set_due_at` inside `content/src/service.rs` calls `finish_update_item` with no files).
 const FILE_FINISH_HOMES: &[&str] = &[
-    "learning/content/src/",
-    "learning/assessment/src/",
-    "learning/flows/src/items/",
-    "learning/flows/src/submissions/",
+    "learning/content/src/lib.rs",
+    "learning/content/src/service.rs",
+    "learning/assessment/src/lib.rs",
+    "learning/assessment/src/service.rs",
+    "learning/flows/src/items/service.rs",
+    "learning/flows/src/submissions/service.rs",
 ];
 
 #[test]
 fn only_the_flows_complete_a_write_that_names_files() {
     let modules = crates_dir().join("modules");
+    let cli = crates_dir().join("vumlo-cli/src");
     let mut files = source_files();
     let mut extra = BTreeSet::new();
     rust_files(&modules, &mut extra);
+    rust_files(&cli, &mut extra);
     files.extend(extra);
     let mut found = Vec::new();
     for file in files.into_iter().filter(|f| !is_test_code(f)) {
         let here = shown(&file);
-        if FILE_FINISH_HOMES.iter().any(|home| here.starts_with(home)) {
+        if FILE_FINISH_HOMES.contains(&here.as_str()) {
             continue;
         }
         let text = fs::read_to_string(&file).expect("a Rust file is UTF-8");

@@ -520,7 +520,7 @@ export function createSeed(): Db {
   const db: Db = {
     users, units, unitRoles, unitAbilities, terms, groups, subgroups, groupMembers, courses, members, links, modules, items, submissions, grades, sessions, audit, institution,
     mail: [], signups: [], resets: [], formResponses: {}, quizResults, files, fileMax: 52428800,
-    completionModes, gradebookSettings, itemMarks, itemCompletions: {}, courseCompletions: {}, finalPeriods, finalGrades: [],
+    completionModes, gradebookSettings, gradebookGroups: {}, gradebookPlacements: {}, itemMarks, itemCompletions: {}, courseCompletions: {}, finalPeriods, finalGrades: [],
   };
   backfillSeedProgress(db);
   return db;

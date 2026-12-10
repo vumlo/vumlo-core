@@ -356,9 +356,15 @@ export const workHandlers = [
   }),
   http.get(`${A}/courses/:id/gradebook/structure`, ({ params }) => {
     const { course } = requireStaff(String(params.id), "view_grades");
-    const items = gradedItems(course, true);
-    const { settings, groups, possible, setup } = gradebookLayout(course, items);
-    const columns = items.map((i) => ({ assignment_id: i.id, title: i.title, max_points: i.assignment!.max_points, is_bonus: i.assignment!.is_bonus, status: i.status, group: topModule(i) }));
+    const db = getDb();
+    const items = flatItems(course, true).filter((i) => i.kind === "assignment");
+    const { settings, groups, possible, setup } = gradebookLayout(course, items.filter((i) => toCents(i.assignment!.max_points) > 0), db);
+    const placements = db.gradebookPlacements[course.id] ?? {};
+    const validKeys = new Set(groups.map((g) => g.key));
+    const columns = items.map((i) => {
+      const group = settings.layout === "custom" ? (placements[i.id] && validKeys.has(placements[i.id]!) ? placements[i.id]! : null) : topModule(i);
+      return { assignment_id: i.id, title: i.title, max_points: i.assignment!.max_points, is_bonus: i.assignment!.is_bonus, status: i.status, group };
+    });
     return HttpResponse.json({ settings, groups, columns, possible, setup, suggestions: [] });
   }),
   // Not a real workbook: the mock only has to answer the download link.
@@ -366,25 +372,67 @@ export const workHandlers = [
     requireStaff(String(params.id), "view_grades");
     return new HttpResponse(new Uint8Array([0x50, 0x4b]), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": 'attachment; filename="gradebook.xlsx"' } });
   }),
-  // The target and the pass mark are kept; the layout stays "as the course" in the mock, and group rules and placement are not kept.
   http.put(`${A}/courses/:id/gradebook/settings`, async ({ request, params }) => {
     const { course } = requireStaff(String(params.id), "grade");
     requireNotArchived(course);
     if (getDb().institution.grading_scale === "twelve") throw problem(409, "Conflict", "The twelve-point scale has no course total");
-    const b = (await request.json()) as { target: string; pass_mark?: string | null };
+    const b = (await request.json()) as { target: string; pass_mark?: string | null; layout?: "course" | "custom" };
     const target = decimal(b.target, "target");
     const pass_mark = b.pass_mark ? decimal(b.pass_mark, "pass_mark") : null;
     if (pass_mark === null && courseModeOf(course.id) === "all_tracked_and_pass_mark") {
       throw problem(409, "Conflict", "pass mark cannot be cleared while course completion uses all_tracked_and_pass_mark");
     }
-    getDb().gradebookSettings[course.id] = { target, pass_mark };
+    const prev = gradebookSettingsOf(course.id);
+    getDb().gradebookSettings[course.id] = { target, pass_mark, layout: b.layout ?? prev.layout };
     if (courseModeOf(course.id) === "all_tracked_and_pass_mark") recheckCourseProgress(course.id);
     return HttpResponse.json(gradebookSettingsOf(course.id));
   }),
-  http.post(`${A}/courses/:id/gradebook/groups`, ({ params }) => { requireStaff(String(params.id), "grade"); return HttpResponse.json({ key: uid("group") }, { status: 201 }); }),
-  http.put(`${A}/courses/:id/gradebook/groups/:key`, ({ params }) => { requireStaff(String(params.id), "grade"); return new HttpResponse(null, { status: 204 }); }),
-  http.delete(`${A}/courses/:id/gradebook/groups/:key`, ({ params }) => { requireStaff(String(params.id), "grade"); return new HttpResponse(null, { status: 204 }); }),
-  http.put(`${A}/courses/:id/gradebook/placement`, ({ params }) => { requireStaff(String(params.id), "grade"); return new HttpResponse(null, { status: 204 }); }),
+  http.post(`${A}/courses/:id/gradebook/groups`, async ({ request, params }) => {
+    const { course } = requireStaff(String(params.id), "grade");
+    const b = (await request.json()) as { title?: string; cap?: string | null; best_k?: number | null; counts?: boolean; bonus?: boolean; assignments?: string[] };
+    const db = getDb();
+    const list = (db.gradebookGroups[course.id] ??= []);
+    const key = uid(`group:${course.id}:${list.length}:${b.title ?? ""}`);
+    list.push({ key, title: b.title?.trim() || "Group", cap: b.cap ?? null, best_k: b.best_k ?? null, counts: b.counts ?? true, bonus: b.bonus ?? false });
+    if (Array.isArray(b.assignments) && b.assignments.length > 0) {
+      const p = (db.gradebookPlacements[course.id] ??= {});
+      for (const a of b.assignments) p[a] = key;
+    }
+    return HttpResponse.json({ key }, { status: 201 });
+  }),
+  http.put(`${A}/courses/:id/gradebook/groups/:key`, async ({ request, params }) => {
+    const { course } = requireStaff(String(params.id), "grade");
+    const b = (await request.json()) as { title?: string; cap?: string | null; best_k?: number | null; counts?: boolean; bonus?: boolean };
+    const g = (getDb().gradebookGroups[course.id] ?? []).find((x) => x.key === String(params.key));
+    if (g) {
+      if (b.title !== undefined) g.title = b.title.trim() || g.title;
+      if (b.cap !== undefined) g.cap = b.cap;
+      if (b.best_k !== undefined) g.best_k = b.best_k;
+      if (b.counts !== undefined) g.counts = b.counts;
+      if (b.bonus !== undefined) g.bonus = b.bonus;
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.delete(`${A}/courses/:id/gradebook/groups/:key`, ({ params }) => {
+    const { course } = requireStaff(String(params.id), "grade");
+    const db = getDb();
+    const key = String(params.key);
+    db.gradebookGroups[course.id] = (db.gradebookGroups[course.id] ?? []).filter((x) => x.key !== key);
+    const p = db.gradebookPlacements[course.id];
+    if (p) for (const [k, v] of Object.entries(p)) if (v === key) delete p[k];
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.put(`${A}/courses/:id/gradebook/placement`, async ({ request, params }) => {
+    const { course } = requireStaff(String(params.id), "grade");
+    const b = (await request.json()) as { assignments: string[]; group: string | null };
+    const db = getDb();
+    const p = (db.gradebookPlacements[course.id] ??= {});
+    for (const id of b.assignments ?? []) {
+      if (b.group) p[id] = b.group;
+      else delete p[id];
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
   http.get(`${A}/assignments/:id/responses`, ({ params }) => {
     const { item, course } = staffAssignment(String(params.id), "view_grades");
     if (item.type !== "form") throw notFound();

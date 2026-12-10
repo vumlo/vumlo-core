@@ -503,6 +503,7 @@ type Capabilities = { submissions: boolean; graded: boolean };
 const BUILTIN_CAPABILITIES: Record<string, Capabilities> = {
   lecture: { submissions: false, graded: false },
   shared_file: { submissions: false, graded: false },
+  link: { submissions: false, graded: false },
   no_submission: { submissions: false, graded: true },
   text: { submissions: true, graded: true },
   file: { submissions: true, graded: true },
@@ -511,7 +512,7 @@ const BUILTIN_CAPABILITIES: Record<string, Capabilities> = {
 };
 
 export function defaultCompletionPolicy(itemType: string): CompletionPolicyDto {
-  if (itemType === "lecture" || itemType === "shared_file") return { kind: "marked" };
+  if (itemType === "lecture" || itemType === "shared_file" || itemType === "link") return { kind: "marked" };
   if (itemType === "no_submission") return { kind: "graded" };
   return { kind: "submitted" };
 }
@@ -553,7 +554,8 @@ export function courseModeOf(courseId: string, db = getDb()): CompletionMode {
 }
 
 export function gradebookSettingsOf(courseId: string, db = getDb()) {
-  return { ...(db.gradebookSettings[courseId] ?? { target: "100.00", pass_mark: null }), layout: "course" as const };
+  const s = db.gradebookSettings[courseId];
+  return { target: s?.target ?? "100.00", pass_mark: s?.pass_mark ?? null, layout: s?.layout ?? ("course" as const) };
 }
 
 function topModuleOf(item: DbItem, db = getDb()): string {
@@ -581,10 +583,22 @@ export function courseOutcome(courseId: string, items: DbItem[], score: (id: str
 
 export function gradebookLayout(course: DbCourse, items: DbItem[], db = getDb()) {
   const settings = gradebookSettingsOf(course.id, db);
+  const possible = fromCents(items.filter((i) => !i.assignment!.is_bonus).reduce((a, i) => a + toCents(i.assignment!.max_points), 0));
+  if (settings.layout === "custom") {
+    const groups = db.gradebookGroups[course.id] ?? [];
+    const placements = db.gradebookPlacements[course.id] ?? {};
+    const validKeys = new Set(groups.map((g) => g.key));
+    const unsorted = items.filter((i) => {
+      const k = placements[i.id];
+      return !k || !validKeys.has(k);
+    }).length;
+    const empty_groups = groups.filter((g) => !items.some((i) => placements[i.id] === g.key)).map((g) => g.key);
+    const setup = { unsorted, empty_groups, possible, target: settings.target, reaches_target: toCents(possible) >= toCents(settings.target) };
+    return { settings, groups, possible, setup };
+  }
   const mods = new Map(db.modules.map((m) => [m.id, m]));
   const keys = [...new Set(items.map((i) => topModuleOf(i, db)))];
   const groups = keys.map((k) => ({ key: k, title: mods.get(k)?.title ?? "", cap: null, best_k: null, counts: true, bonus: false }));
-  const possible = fromCents(items.filter((i) => !i.assignment!.is_bonus).reduce((a, i) => a + toCents(i.assignment!.max_points), 0));
   const setup = { unsorted: 0, empty_groups: [] as string[], possible, target: settings.target, reaches_target: toCents(possible) >= toCents(settings.target) };
   return { settings, groups, possible, setup };
 }

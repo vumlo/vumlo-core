@@ -1,9 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { errorText } from "@/lib/api/client";
 import { useT } from "@/lib/i18n";
 import { useUpdateItem, type ItemPatch } from "@/lib/api/hooks/content";
-import { useItemMeta } from "@/lib/api/hooks/courses";
+import { useContentTree, useItemMeta } from "@/lib/api/hooks/courses";
+import { useGradebookStructure, usePlaceAssignments } from "@/lib/api/hooks/gradebook";
+import { useInstitution } from "@/lib/api/hooks/institution";
+import { useCourseAccess } from "@/components/course/useCourseAccess";
+import { findItem } from "@/lib/course";
 import { acceptProblem, fileConfigOf, parseAccept, splitAccept, validMaxFiles } from "@/lib/fileAssignment";
 import { isoToLocal, localToIso } from "@/lib/format";
 import type { Item } from "@/lib/api/types";
@@ -17,6 +22,12 @@ export function AssignmentSettings({ item, courseId, pointsLocked, hideCompletio
   const a = item.assignment!;
   const meta = useItemMeta(courseId);
   const update = useUpdateItem(courseId);
+  const institution = useInstitution();
+  const { can } = useCourseAccess(courseId);
+  const canPlace = institution.data?.grading_scale === "hundred" && can.view_grades && can.grade;
+  const structure = useGradebookStructure(courseId, canPlace);
+  const place = usePlaceAssignments(courseId);
+  const tree = useContentTree(courseId);
   const noSubmission = item.type === "no_submission";
   const isFile = item.type === "file";
   const [points, setPoints] = useState(a.max_points);
@@ -38,11 +49,16 @@ export function AssignmentSettings({ item, courseId, pointsLocked, hideCompletio
   const classOn = meta.data?.items[item.id]?.class_on;
   const [classDay, setClassDay] = useState<string | null>(null);
   const [completionPolicy, setCompletionPolicy] = useCompletionPolicy(item);
+  const [groupOverride, setGroupOverride] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const err = (f: string) => update.error?.errors.find((x) => x.field === f)?.message;
+  const serverGroup = structure.data?.columns.find((c) => c.assignment_id === item.id)?.group ?? "";
+  const countsIn = groupOverride ?? serverGroup;
+  const topModuleTitle = tree.data ? findItem(tree.data, item.id)?.top.title : undefined;
 
   async function save() {
     setSaved(false);
+    place.reset();
     const patch: ItemPatch = { ...(pointsLocked ? {} : { max_points: points }) };
     if (!noSubmission) {
       if (hasDue && due) Object.assign(patch, { due_at: localToIso(due), on_deadline: onDeadline, accept_late: late, late_until: late && lateUntil ? localToIso(lateUntil) : null });
@@ -55,6 +71,11 @@ export function AssignmentSettings({ item, courseId, pointsLocked, hideCompletio
     const updated = await update.run(item.id, patch);
     if (updated) {
       if (!hideCompletion) setCompletionPolicy(updated.completion_policy);
+      if (canPlace && structure.data?.settings.layout === "custom" && countsIn !== serverGroup) {
+        const placed = await place.run([item.id], countsIn === "" ? null : countsIn);
+        if (!placed) return;
+        setGroupOverride(null);
+      }
       setSaved(true);
     }
   }
@@ -144,9 +165,26 @@ export function AssignmentSettings({ item, courseId, pointsLocked, hideCompletio
           error={update.error}
         />
       )}
+      {canPlace && structure.data && (
+        structure.data.settings.layout === "custom" ? (
+          <div className="field">
+            <label htmlFor="as-counts-in">{t("as.countsIn")}</label>
+            <select id="as-counts-in" className="select" value={countsIn} onChange={(e) => { setGroupOverride(e.target.value); setSaved(false); place.reset(); }}>
+              <option value="">{t("as.notSorted")}</option>
+              {structure.data.groups.map((g) => <option key={g.key} value={g.key}>{g.title}</option>)}
+            </select>
+          </div>
+        ) : (
+          <div className="field">
+            <span className="label">{t("as.countsIn")}</span>
+            <p className="hint">{t("as.countsInCourseLayout", { module: topModuleTitle ?? "—" })}</p>
+          </div>
+        )
+      )}
       {update.error && !update.error.errors.length && (hideCompletion || !isCompletionPolicyError(update.error, completionPolicy.kind)) && <p role="alert" className="alert alert-danger">{update.error.detail ?? update.error.title}</p>}
+      {place.error && <p role="alert" className="alert alert-danger">{errorText(place.error)}</p>}
       <div className="row" style={{ gap: 12 }}>
-        <button type="button" className="btn btn-primary" onClick={save} disabled={update.pending || (isFile && (maxBad || !!acceptBad))}>{t("as.save")}</button>
+        <button type="button" className="btn btn-primary" onClick={save} disabled={update.pending || place.pending || (isFile && (maxBad || !!acceptBad))}>{t("as.save")}</button>
         <span role="status" className="muted" style={{ fontSize: 14 }}>{saved ? t("cs.saved") : ""}</span>
       </div>
     </div>

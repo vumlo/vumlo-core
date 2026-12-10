@@ -29,6 +29,7 @@ const FILTERS: readonly { value: ProgressFilterStatus; label: MessageKey }[] = [
 function itemTypeLabel(type: string, t: ReturnType<typeof useT>): string {
   if (type === "lecture") return t("row.lecture");
   if (type === "shared_file") return t("row.file");
+  if (type === "link") return t("row.link");
   return typeLabel(type);
 }
 

@@ -10,6 +10,7 @@ import { AssignmentEditor } from "./AssignmentEditor";
 import { FileItemEditor } from "./FileItemEditor";
 import { FormBuilder } from "./FormBuilder";
 import { LectureEditor } from "./LectureEditor";
+import { LinkItemEditor } from "./LinkItemEditor";
 import { QuizBuilder } from "./QuizBuilder";
 import { UnavailablePage } from "@/components/item/UnavailablePage";
 import { itemHref } from "@/lib/routes";
@@ -30,6 +31,7 @@ export function ItemEditor({ courseId, itemId }: { courseId: string; itemId: str
   if (it.unavailable) return <UnavailablePage item={it} courseId={courseId} />;
   if (it.type === "lecture") return <LectureEditor key={it.id} item={it} courseId={courseId} />;
   if (it.type === "shared_file") return <FileItemEditor key={it.id} item={it} courseId={courseId} />;
+  if (it.type === "link") return <LinkItemEditor key={it.id} item={it} courseId={courseId} />;
   switch (it.type) {
     case "quiz": return <QuizBuilder key={it.id} item={it} courseId={courseId} />;
     case "form": return <FormBuilder key={it.id} item={it} courseId={courseId} />;

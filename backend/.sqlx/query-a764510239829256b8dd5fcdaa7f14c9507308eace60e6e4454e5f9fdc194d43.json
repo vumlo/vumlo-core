@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO events.audit_log (id, actor_id, source, action, resource_type, resource_id, at, meta)\n                 VALUES ($1, NULL, 'cli', 'test.action', 'course', $2, $3, '{}')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a764510239829256b8dd5fcdaa7f14c9507308eace60e6e4454e5f9fdc194d43"
+}

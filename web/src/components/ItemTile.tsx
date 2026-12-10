@@ -1,6 +1,6 @@
 import { Icon } from "./Icon";
 
-export type ItemKind = "lecture" | "assignment" | "file";
+export type ItemKind = "lecture" | "assignment" | "file" | "link";
 
 /** The square tile that marks an item as a lecture, an assignment or a file. Used everywhere items show. */
 export function ItemTile({ kind, small = false }: { kind: ItemKind; small?: boolean }) {

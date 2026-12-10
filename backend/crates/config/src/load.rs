@@ -328,10 +328,22 @@ fn validate(settings: &mut Settings) -> Vec<String> {
             1,
             3650,
         ),
+        (
+            "retention.outbox_days",
+            settings.retention.outbox_days,
+            1,
+            365,
+        ),
     ] {
         if !(low..=high).contains(&value) {
             errors.push(format!("{name} must be between {low} and {high}"));
         }
+    }
+    let audit_days = settings.retention.audit_log_days;
+    if audit_days != 0 && !(30..=3650).contains(&audit_days) {
+        errors.push(
+            "retention.audit_log_days must be 0 (keep forever) or between 30 and 3650".to_owned(),
+        );
     }
     errors.extend(files_problems(&settings.files));
     if let Some(mail) = &settings.mail {
