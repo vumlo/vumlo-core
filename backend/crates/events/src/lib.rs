@@ -15,5 +15,5 @@ pub mod testing {
 }
 pub use service::{
     EventsError, MAX_ATTEMPTS, audit, audit_cli, audit_implicit, audit_plugin, backoff, emit,
-    process_once, run_worker,
+    process_once, prune_audit_log, prune_outbox, run_worker,
 };

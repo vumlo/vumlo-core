@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use chrono::{DateTime, TimeDelta, Utc};
 use common::ApiError;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -188,6 +189,32 @@ pub async fn run_worker(pool: PgPool, handlers: Handlers) {
         }
         tokio::time::sleep(POLL).await;
     }
+}
+
+/// Deletes up to `limit` processed outbox rows older than `retention_days` (never pending rows or
+/// dead letters).
+pub async fn prune_outbox(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+    retention_days: u32,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let cutoff = now - TimeDelta::days(i64::from(retention_days));
+    repo::prune_processed_outbox(conn, cutoff, limit).await
+}
+
+/// Deletes up to `limit` audit log rows older than `retention_days`. `0` keeps the log forever.
+pub async fn prune_audit_log(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+    retention_days: u32,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    if retention_days == 0 {
+        return Ok(0);
+    }
+    let cutoff = now - TimeDelta::days(i64::from(retention_days));
+    repo::prune_audit_log(conn, cutoff, limit).await
 }
 
 #[cfg(test)]

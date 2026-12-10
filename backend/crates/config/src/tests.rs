@@ -1210,3 +1210,35 @@ fn the_plugin_api_allowance_and_the_call_log_have_defaults_and_bounds() {
         assert!(e.contains(key), "{line}: {e}");
     }
 }
+
+#[test]
+fn retention_settings_defaults_and_bounds() {
+    let defaults = build(VALID, &[]).unwrap().retention;
+    assert_eq!((defaults.outbox_days, defaults.audit_log_days), (14, 365));
+
+    let custom = build(
+        &format!("{VALID}\n[retention]\noutbox_days = 7\naudit_log_days = 90\n"),
+        &[],
+    )
+    .unwrap()
+    .retention;
+    assert_eq!((custom.outbox_days, custom.audit_log_days), (7, 90));
+
+    let forever = build(&format!("{VALID}\n[retention]\naudit_log_days = 0\n"), &[])
+        .unwrap()
+        .retention;
+    assert_eq!(forever.audit_log_days, 0);
+
+    for (line, key) in [
+        ("outbox_days = 0", "retention.outbox_days"),
+        ("outbox_days = 366", "retention.outbox_days"),
+        ("audit_log_days = 1", "retention.audit_log_days"),
+        ("audit_log_days = 29", "retention.audit_log_days"),
+        ("audit_log_days = 3651", "retention.audit_log_days"),
+    ] {
+        let e = build(&format!("{VALID}\n[retention]\n{line}\n"), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(key), "{line}: {e}");
+    }
+}

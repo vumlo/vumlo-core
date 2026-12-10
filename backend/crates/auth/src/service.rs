@@ -1412,5 +1412,26 @@ pub async fn revoke_session(
     }
 }
 
+/// Counts of expired auth rows removed by one cleanup batch (ADR-0007).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PruneReport {
+    pub sessions: u64,
+    pub email_tokens: u64,
+}
+
+/// Deletes up to `limit` expired sessions and up to `limit` expired or already-used email tokens.
+pub async fn prune_expired(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<PruneReport, sqlx::Error> {
+    let sessions = repo::prune_expired_sessions(conn, now, limit).await?;
+    let email_tokens = repo::prune_email_tokens(conn, now, limit).await?;
+    Ok(PruneReport {
+        sessions,
+        email_tokens,
+    })
+}
+
 #[cfg(test)]
 mod tests;

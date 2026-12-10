@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth.sessions (id, user_id, token_hash, kind, audience, expires_at)\n                 VALUES ($1, $2, $3, 'web', 'app', $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fc53ec7ff35e61c5e6c5b023960f1990880d91dbcb852de84ef8306a9c9ad7f"
+}

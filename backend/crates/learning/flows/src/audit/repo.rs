@@ -9,9 +9,6 @@ type Meta = sqlx::types::Json<serde_json::Map<String, serde_json::Value>>;
 
 /// Audit rows newest first, with the actor's name and what the target is called now. The kind is
 /// derived from the action here and nowhere else (ADR-0053).
-///
-/// ponytail: the filter by time scans `audit_log` without an index on `at`; add one when a long
-/// period of a busy installation becomes slow.
 pub async fn list_audit(
     conn: &mut PgConnection,
     filter: &AuditFilter,

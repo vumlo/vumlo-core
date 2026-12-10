@@ -75,6 +75,10 @@ pub struct Settings {
     #[serde(default)]
     #[schemars(extend("x-visibility" = "private"))]
     pub plugins: PluginsSettings,
+    /// Retention of processed outbox rows and the audit log (ADR-0007).
+    #[serde(default)]
+    #[schemars(extend("x-visibility" = "private"))]
+    pub retention: RetentionSettings,
     /// Optional add-on modules: `name = true` or a `[modules.name]` table (ADR-0054).
     #[serde(default)]
     #[schemars(extend("x-visibility" = "private"))]
@@ -708,4 +712,34 @@ impl Default for EditorSettings {
 #[serde(deny_unknown_fields)]
 pub struct ProfileSettings {
     pub features: Vec<String>,
+}
+
+/// The `[retention]` section (ADR-0007): how long processed outbox rows and the audit log stay
+/// before the hourly cleanup removes them.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RetentionSettings {
+    /// Days processed outbox rows are kept (ADR-0007), 1 to 365.
+    #[serde(default = "default_outbox_days")]
+    pub outbox_days: u32,
+    /// Days audit log rows are kept (ADR-0007): 0 keeps them forever, or 30 to 3650.
+    #[serde(default = "default_audit_log_days")]
+    pub audit_log_days: u32,
+}
+
+fn default_outbox_days() -> u32 {
+    14
+}
+
+fn default_audit_log_days() -> u32 {
+    365
+}
+
+impl Default for RetentionSettings {
+    fn default() -> Self {
+        Self {
+            outbox_days: default_outbox_days(),
+            audit_log_days: default_audit_log_days(),
+        }
+    }
 }

@@ -527,3 +527,91 @@ async fn audit_implicit_writes_for_a_grantee_who_is_a_student_of_the_course() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn prune_outbox_keeps_pending_dead_and_recent_processed_rows() {
+    db_test(async |pool| {
+        let now = Utc::now();
+        let old = now - chrono::TimeDelta::days(15);
+        let recent = now - chrono::TimeDelta::days(13);
+
+        let old_processed = emit_grade(&pool).await;
+        let recent_processed = emit_grade(&pool).await;
+        let pending = emit_grade(&pool).await;
+        let dead = emit_grade(&pool).await;
+
+        sqlx::query!(
+            "UPDATE events.outbox SET processed_at = $2 WHERE id = $1",
+            old_processed,
+            old
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "UPDATE events.outbox SET processed_at = $2 WHERE id = $1",
+            recent_processed,
+            recent
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "UPDATE events.outbox SET failed_at = $2, last_error = 'dead' WHERE id = $1",
+            dead,
+            old
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let _ = pending;
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(prune_outbox(&mut conn, now, 14, 100).await.unwrap(), 1);
+
+        let mut remaining = sqlx::query_scalar!("SELECT id FROM events.outbox ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let mut expected = vec![recent_processed, pending, dead];
+        remaining.sort();
+        expected.sort();
+        assert_eq!(remaining, expected);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn prune_audit_log_respects_retention_days_and_zero_keeps_forever() {
+    db_test(async |pool| {
+        let now = Utc::now();
+        let old_at = now - chrono::TimeDelta::days(40);
+        let recent_at = now - chrono::TimeDelta::days(10);
+
+        let old_id = Uuid::now_v7();
+        let recent_id = Uuid::now_v7();
+        for (id, at) in [(old_id, old_at), (recent_id, recent_at)] {
+            sqlx::query!(
+                "INSERT INTO events.audit_log (id, actor_id, source, action, resource_type, resource_id, at, meta)
+                 VALUES ($1, NULL, 'cli', 'test.action', 'course', $2, $3, '{}')",
+                id,
+                Uuid::now_v7(),
+                at
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(prune_audit_log(&mut conn, now, 0, 100).await.unwrap(), 0);
+        assert_eq!(prune_audit_log(&mut conn, now, 30, 100).await.unwrap(), 1);
+
+        let kept = sqlx::query_scalar!("SELECT id FROM events.audit_log")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, vec![recent_id]);
+    })
+    .await;
+}
