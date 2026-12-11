@@ -1,6 +1,6 @@
 # Roles as data: design
 
-Status: proposed, not built. ADR-0101 (to be added to `docs/decisions/planned.md` once this design is approved).
+Status: approved by the owner (2026-12-11), not built. ADR-0101 (`docs/decisions/planned.md`).
 Origin: the brainstorm of roadmap item 7 (2026-12-11), which found that what an institution needs is not more install
 questions but administration that more than one kind of person can do safely, and that this rests on roles.
 Delivery: one spec, stacked PRs (section 12). Stage В is built now; stage Б is planned and the data model is ready for it.
@@ -348,7 +348,8 @@ What changes on purpose (each in PR 2, after PR 1 has proved that today's rules 
 3. **PR 3, API and web.** `kind` and `roles` in the API, `can` in `/me`, the web app without role names, the console
    pages.
 4. **PR 4, modules and plugins.** Module abilities, the Buddy's switch instead of `roles`, the plugin contract
-   `api = "3"`; in `vumlo-plugins`, the SDK and every plugin, as one PR there.
+   `api = "3"`; in `vumlo-plugins`, the Python SDK and every plugin, as one PR there (updated, not rewritten). Delivered
+   together with the design "a plugin contract for any language" (section 16).
 
 Docs in the PRs: the ADR line, `ARCHITECTURE.md`, CLAUDE.md sections 4 and 5 (the layer `roles`; "no role checks"
 becomes "no role names outside `roles` and `access`"), `docs/decisions` (section 14).
@@ -374,6 +375,8 @@ is equal"), planned.md ("configurable roles" moves to this ADR).
 ## 15. Settled by the owner (2026-12-11)
 
 1. **The plugin contract** moves to abilities (`api = "3"`), with the SDK and all 13 plugins; no role names stay in it.
+   Plugins stay separate HTTP services that may be written in any language and run beside the core; the Python SDK
+   is one helper, not the way in. Nothing is rewritten in another language.
 2. **The API** is replaced where the design needs it: before 1.0 the rule is a working system that can grow without
    breaking, not additive-only changes. CLAUDE.md section 9 is amended in the same branch as this design.
 3. **`ai_agent.roles`** is removed; the Buddy is a switch on the roles, and it exists only with the module.
@@ -382,10 +385,14 @@ is equal"), planned.md ("configurable roles" moves to this ADR).
 
 1. **Agents**: personal access tokens (planned.md), an MCP server as an optional module, the `agent` audience and what
    an institution lets agents reach per role; Claude Code on the host keeps using `vumlo-cli`.
-2. **Groups in units** (reopens the ADR-0094 non-goal, agreed).
-3. **Lists of people**: a list of emails creates accounts before the first sign-in; the first Google sign-in links to
+2. **A plugin contract for any language**, delivered with PR 4: a contract document for plugin authors, a JSON Schema
+   of the manifest generated from the core (as `vumlo-cli config schema` is), signing test vectors, and a check of a
+   running plugin in any language (for example `vumlo-cli plugin check <url>`) built on the core's own code, so it
+   cannot drift. Today the contract is written only in the ADRs, the core's Rust and inside the Python SDK.
+3. **Groups in units** (reopens the ADR-0094 non-goal, agreed).
+4. **Lists of people**: a list of emails creates accounts before the first sign-in; the first Google sign-in links to
    them (exists); an upload never disables anyone.
-4. Then the support tools the brainstorm found missing: viewing a course as a student, undoing a deletion,
+5. Then the support tools the brainstorm found missing: viewing a course as a student, undoing a deletion,
    announcements for the whole institution, actions on many courses at once.
 
 ## 17. Left to the builder
