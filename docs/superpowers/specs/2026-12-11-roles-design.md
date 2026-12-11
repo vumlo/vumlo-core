@@ -246,7 +246,8 @@ today:
   `full_admin` is on no course (`course_role_allowed`).
 - The explain query and the preview of section 9 are flows in `learning`: they read the three assignment views.
 
-Migrations (append-only, one for each slice of PR 1b, section 12), together: `kind` from `role` (`student` →
+Migrations (append-only: one conversion migration for each slice of PR 1b, section 12, and the first slice also has
+the one that creates the catalog and seeds the built-in roles), together: `kind` from `role` (`student` →
 `student`, otherwise `staff`); `admin` → the role `full_admin`; `teacher` → the institution role `teacher`; course and
 unit rows → the built-in role ids; the unit switches as stored now (not the defaults) → the abilities of `manager` and
 `viewer`. Then the old columns and `org.unit_role_abilities` go.

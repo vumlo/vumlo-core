@@ -16,7 +16,8 @@
 //! - `activity` (the contract of an activity type and the built-in types written against it)
 //!   lists no crate of ours below or above it but `api-types` and `vumlo-config` (ADR-0097,
 //!   ADR-0098).
-//! - `Actor::role` is read only by `access`; `auth::apply_user_update` is called only by `learning`.
+//! - `Actor::kind` and `Actor::abilities` are read only by `access`; `auth::apply_user_update` is
+//!   called only by `learning`.
 //! - The `testing` feature of a crate is switched on only from `[dev-dependencies]`.
 
 use std::collections::BTreeSet;
@@ -705,7 +706,7 @@ fn a_module_never_names_the_schema_of_a_module_above_it() {
 }
 
 #[test]
-fn the_role_of_an_actor_is_read_only_by_access() {
+fn the_kind_and_abilities_of_an_actor_are_read_only_by_access() {
     let mut found = Vec::new();
     for file in source_files()
         .into_iter()
@@ -713,14 +714,15 @@ fn the_role_of_an_actor_is_read_only_by_access() {
     {
         let text = fs::read_to_string(&file).expect("a Rust file is UTF-8");
         for (number, line) in text.lines().enumerate().filter(|(_, l)| !is_comment(l)) {
-            if line.contains(".role()") || line.contains("Actor::role") {
+            if line.contains("Actor::kind") || line.contains("Actor::abilities") {
                 found.push(format!("{}:{}: {}", shown(&file), number + 1, line.trim()));
             }
         }
     }
     assert!(
         found.is_empty(),
-        "roles are read only by access; ask access::authorize (AGENTS section 5):\n{}",
+        "the kind and abilities of an actor are read only by access; ask access::authorize \
+         (AGENTS section 5):\n{}",
         found.join("\n")
     );
 }
