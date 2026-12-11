@@ -374,9 +374,8 @@ fn unit_abilities(actor: &Actor, held: Option<UnitGrant>) -> AbilitySet {
         _ => AbilitySet::EMPTY,
     };
     match actor.audience() {
-        Audience::Console => own.union(
-            institution_abilities(actor).filter(|ability| stored::UNIT_CARRIED.has(ability)),
-        ),
+        Audience::Console => own
+            .union(institution_abilities(actor).filter(|ability| unit::UNIT_CARRIED.has(ability))),
         Audience::App => own,
     }
 }
