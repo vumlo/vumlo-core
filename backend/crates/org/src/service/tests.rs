@@ -173,9 +173,10 @@ async fn tree(pool: PgPool) -> Tree {
         .unwrap();
     let s = create_unit(&mut tx, &admin, name("S"), None).await.unwrap();
     sqlx::query!(
-        "INSERT INTO org.unit_roles (unit_id, user_id, role) VALUES ($1, $2, 'manager')",
+        "INSERT INTO org.unit_roles (unit_id, user_id, role_id) VALUES ($1, $2, $3)",
         a.id,
-        pat_id
+        pat_id,
+        roles::ids::UNIT_MANAGER
     )
     .execute(&mut *tx)
     .await
@@ -593,14 +594,17 @@ impl Tree {
 
     async fn roles_of(&self, user_id: Uuid) -> Vec<(Uuid, String)> {
         sqlx::query!(
-            "SELECT unit_id, role FROM org.unit_roles WHERE user_id = $1 ORDER BY unit_id",
+            "SELECT unit_id, role_id FROM org.unit_roles WHERE user_id = $1 ORDER BY unit_id",
             user_id
         )
         .fetch_all(&self.pool)
         .await
         .unwrap()
         .into_iter()
-        .map(|row| (row.unit_id, row.role))
+        .map(|row| {
+            let role = roles::ids::unit_role_of(row.role_id).expect("a built-in unit role");
+            (row.unit_id, role.as_str().to_owned())
+        })
         .collect()
     }
 }
@@ -840,13 +844,12 @@ async fn only_an_admin_sets_role_abilities() {
             unit_role_abilities(&mut conn, &t.pat).await,
             Err(OrgError::Forbidden(_))
         ));
-        let viewer = sqlx::query_scalar!(
-            "SELECT count(*) AS \"n!\" FROM org.unit_role_abilities WHERE role = 'viewer'"
-        )
-        .fetch_one(&t.pool)
-        .await
-        .unwrap();
-        assert_eq!(viewer, 1);
+        let viewer = role_abilities(&mut conn).await.unwrap()[1].1.clone();
+        assert_eq!(
+            viewer,
+            [UnitAbility::ViewGrades],
+            "the refused call wrote nothing"
+        );
         assert_eq!(t.audited("unit.abilities.set").await, 0);
 
         let mut tx = t.pool.begin().await.unwrap();
@@ -936,12 +939,111 @@ async fn an_unauthorized_grant_does_not_wait_for_the_person() {
     .await;
 }
 
+/// An ability nobody registered (a module's, or one a newer release stored) neither fails the
+/// request nor grants anything. It replaces the rule that it is a decode error: that rule guarded a
+/// misspelt core name, which the seed test of `roles` now guards.
 #[test]
-fn an_unknown_ability_in_the_database_is_an_error_not_a_smaller_grant() {
-    let abilities = vec!["view_grades".to_owned(), "fly".to_owned()];
-    let outcome = grant_of(Uuid::now_v7(), &abilities);
-    assert!(
-        matches!(outcome, Err(OrgError::Db(sqlx::Error::Decode(_)))),
-        "{outcome:?}"
+fn an_unregistered_ability_in_the_database_is_ignored_not_an_error() {
+    let unit = Uuid::now_v7();
+    let abilities = ["units.view", "course.view", "grades.view", "fly"].map(str::to_owned);
+    assert_eq!(
+        grant_of(unit, &abilities),
+        UnitGrant::new(unit, [UnitAbility::ViewGrades])
     );
+}
+
+/// `progress.manage` comes from two switches. One of them on gives it, and not the other switch.
+#[tokio::test]
+async fn setting_one_switch_does_not_set_the_other_that_shares_an_ability() {
+    db_test(async |pool| {
+        let t = tree(pool).await;
+        let mut conn = t.pool.begin().await.unwrap();
+        set_unit_role_abilities(
+            &mut conn,
+            &t.admin,
+            UnitRole::Manager,
+            vec![UnitAbility::EditContent],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            unit_role_abilities(&mut conn, &t.admin).await.unwrap()[0],
+            (UnitRole::Manager, vec![UnitAbility::EditContent])
+        );
+
+        let grant = unit_grant(&mut conn, &t.pat, t.a)
+            .await
+            .unwrap()
+            .expect("Pat manages A");
+        let course = access::CourseAccess {
+            role: None,
+            is_owner: false,
+            status: access::CourseStatus::Published,
+            unit_grant: Some(grant),
+        };
+        assert!(access::authorize(&t.pat, Action::EditContent(course)).is_ok());
+        assert!(access::authorize(&t.pat, Action::ManageProgress(course)).is_ok());
+        assert!(access::authorize(&t.pat, Action::PublishCourse(course)).is_err());
+    })
+    .await;
+}
+
+/// The baseline is stored with the role, so a role whose switches are all off still lets its
+/// holder see the unit.
+#[tokio::test]
+async fn a_role_set_with_no_switch_still_views() {
+    db_test(async |pool| {
+        let t = tree(pool).await;
+        let (quinn, quinn_actor) = person(&t, "quinn@x.edu", Role::Teacher).await;
+        let mut conn = t.pool.begin().await.unwrap();
+        set_unit_role(&mut conn, &t.admin, t.b, quinn, UnitRole::Viewer)
+            .await
+            .unwrap();
+        set_unit_role_abilities(&mut conn, &t.admin, UnitRole::Viewer, vec![])
+            .await
+            .unwrap();
+
+        let grant = unit_grant(&mut conn, &quinn_actor, t.b).await.unwrap();
+        assert!(grant.is_some());
+        assert!(access::authorize(&quinn_actor, Action::ViewUnit(grant)).is_ok());
+    })
+    .await;
+}
+
+/// Two administrators replace the abilities of one role at once: the second waits for the first,
+/// and the role ends up with the second's set whole, not a mix of both.
+#[tokio::test]
+async fn two_replaces_of_one_role_do_not_interleave() {
+    db_test(async |pool| {
+        let mut first = pool.begin().await.unwrap();
+        roles::lock_abilities(&mut first).await.unwrap();
+        roles::replace_core_abilities(
+            &mut first,
+            roles::ids::UNIT_VIEWER,
+            access::AbilitySet::of(&[access::Ability::GradesView]),
+        )
+        .await
+        .unwrap();
+        let second = tokio::spawn({
+            let pool = pool.clone();
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                apply_role_abilities(&mut tx, UnitRole::Viewer, vec![UnitAbility::EditContent])
+                    .await?;
+                tx.commit().await.map_err(OrgError::from)
+            }
+        });
+        wait_until_blocked(&pool, &second).await;
+        first.commit().await.unwrap();
+        second.await.unwrap().unwrap();
+
+        let mut conn = pool.acquire().await.unwrap();
+        assert_eq!(
+            roles::abilities_of(&mut conn, roles::ids::UNIT_VIEWER)
+                .await
+                .unwrap(),
+            UnitAbility::role_set([UnitAbility::EditContent])
+        );
+    })
+    .await;
 }

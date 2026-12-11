@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO roles.role_abilities (role_id, ability) VALUES ($1, 'content.edit')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "95368d581f73b31e7ad9834e93ca9b5e3235e3095a3ff4ae253850e85369a88d"
+}

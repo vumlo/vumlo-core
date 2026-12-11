@@ -118,21 +118,17 @@ fn access_of(
     }
 }
 
-/// The grant the abilities read from `org.unit_grants` make on `unit_id`. A text that is no ability
-/// is a decode error ([`UnitGrant::from_names`]).
-fn unit_grant_of(unit_id: Uuid, abilities: Vec<String>) -> Result<UnitGrant, TeachingError> {
-    UnitGrant::from_names(unit_id, &abilities)
-        .map_err(|message| sqlx::Error::Decode(message.into()).into())
+/// The grant the abilities read from `org.unit_grants` make on `unit_id`. A name nobody registered
+/// grants nothing and is no error ([`UnitGrant::from_abilities`]).
+fn unit_grant_of(unit_id: Uuid, abilities: Vec<String>) -> UnitGrant {
+    UnitGrant::from_abilities(unit_id, &abilities)
 }
 
 /// The actor's grant on the unit the course sits in, from the abilities a query returned.
-fn course_unit_grant(
-    course: &Course,
-    abilities: Option<Vec<String>>,
-) -> Result<Option<UnitGrant>, TeachingError> {
+fn course_unit_grant(course: &Course, abilities: Option<Vec<String>>) -> Option<UnitGrant> {
     match (course.unit_id, abilities) {
-        (Some(unit_id), Some(abilities)) => unit_grant_of(unit_id, abilities).map(Some),
-        _ => Ok(None),
+        (Some(unit_id), Some(abilities)) => Some(unit_grant_of(unit_id, abilities)),
+        _ => None,
     }
 }
 
@@ -170,7 +166,7 @@ async fn load(
             .ok_or(TeachingError::CourseNotFound)?;
         (row.course, row.role, row.unit_abilities)
     };
-    let unit_grant = course_unit_grant(&course, abilities)?;
+    let unit_grant = course_unit_grant(&course, abilities);
     let access = access_of(actor, &course, role, unit_grant);
     access::authorize(actor, Action::ViewCourse(access))
         .map_err(|_| TeachingError::CourseNotFound)?;
@@ -364,7 +360,7 @@ pub async fn list_my_courses(
         repo::list_courses_of(conn, actor.user_id(), page.after, i64::from(page.limit) + 1).await?;
     let mut visible = Vec::with_capacity(rows.len());
     for row in rows {
-        let unit_grant = course_unit_grant(&row.course, row.unit_abilities)?;
+        let unit_grant = course_unit_grant(&row.course, row.unit_abilities);
         let access = access_of(actor, &row.course, row.role, unit_grant);
         if access::authorize(actor, Action::ViewCourse(access)).is_ok() {
             visible.push(row.course);

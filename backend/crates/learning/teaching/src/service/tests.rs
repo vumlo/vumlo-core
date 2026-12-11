@@ -834,13 +834,18 @@ async fn a_manager_revoked_while_waiting_does_not_move_the_course() {
     .await;
 }
 
-#[tokio::test]
-async fn an_unknown_ability_in_the_database_is_an_error_not_a_smaller_grant() {
-    let abilities = vec!["view_grades".to_owned(), "fly".to_owned()];
-    let outcome = unit_grant_of(Uuid::now_v7(), abilities);
-    assert!(
-        matches!(outcome, Err(TeachingError::Db(sqlx::Error::Decode(_)))),
-        "{outcome:?}"
+/// An ability nobody registered neither fails the request nor grants anything: it replaces the rule
+/// that it is a decode error. (A layer above `roles` writes no row of its schema, so the stored
+/// side of this is pinned in `roles` and `org`; this is the decode `load` goes through.)
+#[test]
+fn an_unregistered_ability_in_the_database_is_ignored_not_an_error() {
+    let unit = Uuid::now_v7();
+    let abilities = ["units.view", "course.view", "grades.view", "fly"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(
+        unit_grant_of(unit, abilities),
+        UnitGrant::new(unit, [access::UnitAbility::ViewGrades])
     );
 }
 

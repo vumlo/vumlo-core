@@ -1,6 +1,6 @@
 use access::{
     Ability, AbilitySet, COURSE_ASSISTANT, COURSE_STUDENT, COURSE_TEACHER, CourseRole, FULL_ADMIN,
-    UnitRole,
+    UnitAbility, UnitRole,
 };
 use test_support::db_test;
 use uuid::Uuid;
@@ -82,13 +82,21 @@ async fn the_seeded_abilities_equal_the_constants_of_access() {
         for (id, set) in expected {
             assert_eq!(abilities_of(&mut conn, id).await.unwrap(), set, "{id}");
         }
-        // The unit roles get theirs from what an installation stored (migration 0064).
-        for id in [ids::UNIT_MANAGER, ids::UNIT_VIEWER] {
-            assert_eq!(
-                abilities_of(&mut conn, id).await.unwrap(),
-                AbilitySet::EMPTY
-            );
-        }
+        // The unit roles hold what an installation had stored (migration 0064): on a new one, the
+        // switches that were on by default (migration 0055), and the baseline of every unit role.
+        assert_eq!(
+            abilities_of(&mut conn, ids::UNIT_VIEWER).await.unwrap(),
+            UnitAbility::role_set([UnitAbility::ViewGrades])
+        );
+        assert_eq!(
+            abilities_of(&mut conn, ids::UNIT_MANAGER).await.unwrap(),
+            UnitAbility::role_set([
+                UnitAbility::ViewGrades,
+                UnitAbility::ManageRoster,
+                UnitAbility::ManageCourses,
+                UnitAbility::ManageUnits,
+            ])
+        );
     })
     .await;
 }
@@ -122,22 +130,24 @@ async fn an_unregistered_stored_ability_is_ignored_and_survives_a_replace() {
         .execute(&mut *conn)
         .await
         .unwrap();
+        // The role holds its converted core abilities, and `mod.thing` adds nothing to them.
+        let before = UnitAbility::role_set([UnitAbility::ViewGrades]);
         assert_eq!(
             abilities_of(&mut conn, ids::UNIT_VIEWER).await.unwrap(),
-            AbilitySet::EMPTY
+            before
         );
 
         replace_core_abilities(
             &mut conn,
             ids::UNIT_VIEWER,
-            AbilitySet::of(&[Ability::GradesView]),
+            AbilitySet::of(&[Ability::ContentEdit]),
         )
         .await
         .unwrap();
 
         assert_eq!(
             abilities_of(&mut conn, ids::UNIT_VIEWER).await.unwrap(),
-            AbilitySet::of(&[Ability::GradesView])
+            AbilitySet::of(&[Ability::ContentEdit])
         );
         let stored = sqlx::query_scalar!(
             r#"SELECT ability AS "ability!" FROM roles.role_abilities_of
@@ -147,7 +157,7 @@ async fn an_unregistered_stored_ability_is_ignored_and_survives_a_replace() {
         .fetch_all(&mut *conn)
         .await
         .unwrap();
-        assert_eq!(stored, ["grades.view", "mod.thing"]);
+        assert_eq!(stored, ["content.edit", "mod.thing"]);
     })
     .await;
 }

@@ -130,17 +130,6 @@ impl UnitGrant {
         }
     }
 
-    /// The grant made of switch names as `org` stores them today. A name that is no switch is an
-    /// error, never a smaller grant: dropping it would silently take a right away (or, were the
-    /// rule ever inverted, give one). Goes when the unit roles move to the catalog.
-    pub fn from_names(unit_id: Uuid, names: &[String]) -> Result<Self, String> {
-        let switches = names
-            .iter()
-            .map(|name| name.parse::<UnitAbility>())
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self::new(unit_id, switches))
-    }
-
     /// Every switch: an admin's view of a unit.
     pub fn full(unit_id: Uuid) -> Self {
         Self::new(unit_id, UnitAbility::ALL)

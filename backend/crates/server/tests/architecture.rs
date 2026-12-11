@@ -210,6 +210,8 @@ const VIEW_READS: &[(&str, &str)] = &[
     ("teaching", "org.group_members"),
     ("teaching", "org.subgroup_members"),
     ("teaching", "auth.users"),
+    // The grants of a unit role are the abilities of its role in the catalog (ADR-0101, 0064).
+    ("org", "roles.role_abilities_of"),
 ];
 
 fn crates_dir() -> PathBuf {

@@ -2016,24 +2016,6 @@ fn an_admin_holds_every_ability_on_every_unit_and_a_student_none() {
     );
 }
 
-#[test]
-fn a_grant_from_names_refuses_a_name_that_is_no_ability() {
-    let unit = Uuid::now_v7();
-    let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-    assert_eq!(
-        UnitGrant::from_names(unit, &names(&["grade", "view_grades"])),
-        Ok(UnitGrant::new(
-            unit,
-            [UnitAbility::Grade, UnitAbility::ViewGrades]
-        ))
-    );
-    assert_eq!(
-        UnitGrant::from_names(unit, &[]),
-        Ok(UnitGrant::new(unit, []))
-    );
-    assert!(UnitGrant::from_names(unit, &names(&["grade", "fly"])).is_err());
-}
-
 /// `ALL` is a list the compiler does not keep in step with the enum: a new variant breaks the
 /// match below, and once it is numbered there this test fails until `ALL` holds it too.
 #[test]
