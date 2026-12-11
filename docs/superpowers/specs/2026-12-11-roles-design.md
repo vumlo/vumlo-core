@@ -246,9 +246,22 @@ today:
   `full_admin` is on no course (`course_role_allowed`).
 - The explain query and the preview of section 9 are flows in `learning`: they read the three assignment views.
 
-Migration (one, append-only): `kind` from `role` (`student` → `student`, otherwise `staff`); `admin` → the role
-`full_admin`; `teacher` → the institution role `teacher`; course and unit rows → the built-in role ids; unit switches
-→ the abilities of `manager` and `viewer`. Then the old columns and `org.unit_role_abilities` go.
+Migrations (append-only, one for each slice of PR 1b, section 12), together: `kind` from `role` (`student` →
+`student`, otherwise `staff`); `admin` → the role `full_admin`; `teacher` → the institution role `teacher`; course and
+unit rows → the built-in role ids; the unit switches as stored now (not the defaults) → the abilities of `manager` and
+`viewer`. Then the old columns and `org.unit_role_abilities` go.
+
+**Built-in roles have fixed ids.** Every built-in role (all levels) is seeded with a fixed UUID that is also a constant in
+the crate `roles`, so no code looks a role up by `(level, key)`: a membership write names its role by constant, and a
+test checks the seeded ids and ability sets against the constants of `access`.
+
+**Two declared views.** `roles.role_abilities_of` (one row per ability, for resolving abilities) and `roles.role_list
+(id, level, key, class)` (one row per role, for the layers that need a role's class without multiplying rows).
+
+**`Role` after `stored`.** `common::Role` stays as the value the API shows until PR 3. `access::role_of(kind,
+abilities)` derives it (`admin` when the person may define roles, else by kind); it is the definition of that field, and
+PR 3 deletes it with the field. `Actor::for_tests` and `for_tests_in` keep taking a `Role` in tests, through a mapping
+that lives in `test_support.rs`.
 
 ## 8. Built-in roles in В
 
@@ -347,10 +360,18 @@ What changes on purpose (each in PR 2, after PR 1a and 1b have proved that today
    abilities in one module, `access::stored`. Before any change, a golden test records today's answers of `authorize`,
    `course_can`, `implicit_access` and the other public rules for every profile (institution role, audience, course
    role, ownership, course status, unit abilities); the new code must reproduce it exactly.
-2. **PR 1b, the catalog in the database.** The crate `roles`, the migration (live data exists: it converts rows, and a
-   test runs it over rows of the old shape), resolution in the three owners from the catalog, the class of a course
-   role in `effective_members` and its readers, `access::stored` deleted. The API keeps `role`, computed from kind and
-   `full_admin`, until PR 3 removes it in the same stack.
+2. **PR 1b, the catalog in the database, in three stacked slices.** Live data exists (UCU), so each slice has its own
+   migration that converts rows and its own test that runs the migration over rows of the old shape; the golden table
+   stays green after each. The API keeps `role`, computed from kind and `full_admin`, until PR 3 removes it in the
+   same stack.
+   - **1b-1, the catalog and the unit roles.** The crate `roles` (schema, built-in roles with fixed ids, the two
+     declared views), `org.unit_roles` onto the catalog, `org.unit_role_abilities` gone, `org.unit_grants` from the
+     catalog.
+   - **1b-2, the course roles.** `teaching.memberships` onto the catalog, `class` in `effective_members`, and the
+     queries that mean "students" or "teachers" onto the class (a query that means one specific role, such as the
+     assistants, keeps naming that role).
+   - **1b-3, the institution roles.** `kind` and `auth.user_roles`, the `Actor` built from the catalog,
+     `access::stored` deleted.
 2. **PR 2, administration roles.** `support`, `enrolment_office`, `plugins_admin`; several roles per person; the
    console gate by ability; the split of `ManageUsers`; rules 4 to 8; admins on courses.
 3. **PR 3, API and web.** `kind` and `roles` in the API, `can` in `/me`, the web app without role names, the console
