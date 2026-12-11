@@ -6,7 +6,7 @@
 
 FROM node:24-slim AS build
 WORKDIR /src
-COPY web/package.json web/package-lock.json web/.npmrc ./web/
+COPY web/package.json web/package-lock.json ./web/
 RUN cd web && npm ci
 # The configuration the web build reads (ADR-0054) is inside web/ already: src/generated and public/brand.
 COPY web ./web
