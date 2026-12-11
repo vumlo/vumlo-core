@@ -384,8 +384,13 @@ fn render_rules(out: &mut String) {
     for role in ROLES {
         let mut line = format!("{} course_role_allowed:", role.as_str());
         for course in COURSE_ROLES {
-            write!(line, " {}={}", course.as_str(), flag(course_role_allowed(role, course)))
-                .unwrap();
+            write!(
+                line,
+                " {}={}",
+                course.as_str(),
+                flag(course_role_allowed(role, course))
+            )
+            .unwrap();
         }
         write!(
             line,
@@ -429,7 +434,10 @@ fn render_plugin_routes(out: &mut String) {
                 );
                 for roles in ROUTE_ROLES {
                     for course_roles in ROUTE_COURSE_ROLES {
-                        let route = PluginRoute { roles, course_roles };
+                        let route = PluginRoute {
+                            roles,
+                            course_roles,
+                        };
                         for course in [None, Some(course)] {
                             line.push(match authorize_plugin_route(&actor, route, course) {
                                 Ok(()) => 'O',

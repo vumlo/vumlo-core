@@ -3,14 +3,22 @@
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+mod ability;
 mod actor;
+mod builtin;
 mod extract;
 mod plugin;
+pub mod stored;
 #[cfg(feature = "testing")]
 mod test_support;
 mod unit;
 
+pub use ability::{Ability, AbilitySet, Level};
 pub use actor::{Actor, Audience, PendingActor};
+pub use builtin::{
+    COURSE_ASSISTANT, COURSE_OWNER, COURSE_STUDENT, COURSE_TEACHER, FULL_ADMIN, STUDENT_ALLOWED,
+    UNIT_BASELINE,
+};
 pub use extract::{ActorSource, Authenticated};
 pub use plugin::{
     AuthenticatedPlugin, CourseScope, PluginCaller, PluginRoute, PluginSource, PluginUser, Scope,
