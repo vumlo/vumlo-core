@@ -341,14 +341,15 @@ What changes on purpose (each in PR 2, after PR 1a and 1b have proved that today
 ## 12. Delivery (stacked PRs)
 
 1. **PR 1a, `access` decides by abilities; nothing else changes.** No migration, no SQL. `Kind`, `Ability`,
-   `AbilitySet`, `CourseClass`, the locked sets as constants, `authorize` and every public rule of `access` on
-   abilities. The callers still read today's `role` columns and turn them into abilities through one `legacy` module of
-   `access`. Before any change, a golden test records today's answers of `authorize`, `course_can`,
-   `implicit_access` and the other public rules for every profile (institution role, audience, course role, ownership,
-   course status, unit abilities); the new code must reproduce it exactly.
+   `AbilitySet`, the locked sets as constants, `authorize` and every public rule of `access` on abilities. Course
+   roles are locked until stage Б, so they stay the enum `CourseRole`, with `CourseRole::abilities()`, and
+   `CourseAccess` and `Action` keep their shape. Today's stored institution roles and unit switches are read as
+   abilities in one module, `access::stored`. Before any change, a golden test records today's answers of `authorize`,
+   `course_can`, `implicit_access` and the other public rules for every profile (institution role, audience, course
+   role, ownership, course status, unit abilities); the new code must reproduce it exactly.
 2. **PR 1b, the catalog in the database.** The crate `roles`, the migration (live data exists: it converts rows, and a
-   test runs it over rows of the old shape), resolution in the three owners from the catalog, the class in
-   `effective_members` and its readers, most of `legacy` deleted. The API keeps `role`, computed from kind and
+   test runs it over rows of the old shape), resolution in the three owners from the catalog, the class of a course
+   role in `effective_members` and its readers, `access::stored` deleted. The API keeps `role`, computed from kind and
    `full_admin`, until PR 3 removes it in the same stack.
 2. **PR 2, administration roles.** `support`, `enrolment_office`, `plugins_admin`; several roles per person; the
    console gate by ability; the split of `ManageUsers`; rules 4 to 8; admins on courses.
