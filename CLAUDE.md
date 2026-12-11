@@ -28,7 +28,7 @@ Each layer is a crate, and a crate depends only on the ones below it. Cargo enfo
       -> mail       outgoing mail: the queue, the worker, opt-outs, the transport; cannot read auth (ADR-0084)
       -> files      stored bytes and their description: the files table and the storage backend (ADR-0069)
       -> events     audit writes, the outbox and its worker
-      -> access     Actor and authorize
+      -> access     Actor, abilities and authorize
       -> common     Role, ApiError, pagination, text_enum!
 
 `db` (migrations, the installation record, the CLI's audit row) is a crate beside the chain.
@@ -80,7 +80,7 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
 - SQL lives only in `repo.rs`. HTTP types (`axum`, DTOs) never appear in `service.rs` or `repo.rs`.
   Exception: the block document types of ADR-0025 and ADR-0027 live in `api-types` and `content` uses them directly.
 - A large file becomes a folder (`routes/courses.rs`, `routes/groups.rs`); the module's public surface does not change.
-- `Actor::new` and `Actor::role` are private to `access`; a test builds an actor with `Actor::for_tests` (feature `testing`).
+- `Actor::new`, `Actor::kind` and `Actor::abilities` are private to `access`; a test builds an actor with `Actor::for_tests` (feature `testing`).
   A crate enables `testing` of another only under `[dev-dependencies]`.
 
 ### Transactions
@@ -102,7 +102,8 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
   The resource a check needs travels inside the `Action` variant: when the action needs the resource, load it first,
   then authorize, and report a denied view as "not found".
   A handler may also call it early, before costly work such as hashing, but the service still authorizes first.
-- No role checks anywhere except `access`. Deny by default.
+- No role names anywhere except `access` (its `stored` module until PR 1b of ADR-0101): a rule asks for an
+  ability. Deny by default.
 - Every action by an `admin`, or through a unit grant (ADR-0094), inside a course that changes data writes to `events.audit_log` in the same transaction (`events::audit_implicit`); reads are not audited.
 
 ## 6. Visibility invariants (each one must have a test)
