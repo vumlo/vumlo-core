@@ -5,11 +5,25 @@ use super::*;
 /// An actor of the console: the rules below are tested as the administrator of the console sees
 /// them. The app's administrator is [`app_actor`] and has its own tests at the end.
 fn actor(role: Role) -> Actor {
-    Actor::new(Uuid::now_v7(), role, Uuid::now_v7(), Audience::Console)
+    let (kind, abilities) = stored::institution(role);
+    Actor::new(
+        Uuid::now_v7(),
+        kind,
+        abilities,
+        Uuid::now_v7(),
+        Audience::Console,
+    )
 }
 
 fn app_actor(role: Role) -> Actor {
-    Actor::new(Uuid::now_v7(), role, Uuid::now_v7(), Audience::App)
+    let (kind, abilities) = stored::institution(role);
+    Actor::new(
+        Uuid::now_v7(),
+        kind,
+        abilities,
+        Uuid::now_v7(),
+        Audience::App,
+    )
 }
 
 #[test]
@@ -1965,11 +1979,11 @@ fn a_unit_grant_keeps_its_abilities_in_order() {
         ],
     );
     assert_eq!(
-        grant.abilities(),
+        grant.switches(),
         vec![UnitAbility::ViewGrades, UnitAbility::ManageUnits]
     );
-    assert_eq!(UnitGrant::full(unit).abilities(), UnitAbility::ALL.to_vec());
-    assert!(!grant.has(UnitAbility::Grade));
+    assert_eq!(UnitGrant::full(unit).switches(), UnitAbility::ALL.to_vec());
+    assert!(!grant.switches().contains(&UnitAbility::Grade));
     for ability in UnitAbility::ALL {
         assert_eq!(ability.as_str().parse::<UnitAbility>(), Ok(ability));
     }
@@ -2148,6 +2162,116 @@ fn an_admin_with_an_explicit_unit_grant_acts_through_it_in_the_app() {
     assert_eq!(authorize(&admin, Action::ManageUnits(Some(grant))), Ok(()));
     assert_eq!(
         authorize(&admin, Action::ManageUnitCourses(Some(grant))),
+        Err(AccessError::Denied)
+    );
+}
+
+#[test]
+fn a_student_gets_nothing_from_a_teacher_role_an_owner_flag_or_a_unit_grant() {
+    let id = Uuid::now_v7();
+    let held = CourseAccess {
+        role: Some(Teacher),
+        is_owner: true,
+        status: Published,
+        unit_grant: Some(UnitGrant::full(id)),
+    };
+    for who in [actor(Role::Student), app_actor(Role::Student)] {
+        for action in [
+            Action::ViewGradebook(held),
+            Action::EditContent(held),
+            Action::DeleteCourse(held),
+            Action::SubmitWork(held),
+        ] {
+            assert_eq!(
+                authorize(&who, action),
+                Err(AccessError::Denied),
+                "{action:?}"
+            );
+        }
+        let draft = CourseAccess {
+            status: Draft,
+            ..held
+        };
+        assert_eq!(
+            authorize(&who, Action::ViewCourse(draft)),
+            Err(AccessError::Denied)
+        );
+    }
+}
+
+#[test]
+fn an_admin_runs_courses_in_both_sessions_and_administration_only_in_the_console() {
+    let elsewhere = non_member();
+    for (who, console) in [(app_actor(Role::Admin), false), (actor(Role::Admin), true)] {
+        assert_eq!(authorize(&who, Action::EditContent(elsewhere)), Ok(()));
+        assert_eq!(authorize(&who, Action::ViewAllCourses), Ok(()));
+        let administration = [
+            authorize(&who, Action::ManageUsers),
+            authorize(&who, Action::ViewUnit(None)),
+        ];
+        let expected = if console {
+            Ok(())
+        } else {
+            Err(AccessError::Denied)
+        };
+        assert_eq!(administration, [expected, expected]);
+    }
+}
+
+#[test]
+fn a_writer_without_the_right_is_denied_before_the_archive_is_mentioned() {
+    let on_it = member(Assistant);
+    let archived_for_member = CourseAccess {
+        status: Archived,
+        ..on_it
+    };
+    let archived_for_stranger = CourseAccess {
+        status: Archived,
+        ..non_member()
+    };
+    assert_eq!(
+        authorize(
+            &actor(Role::Teacher),
+            Action::EditContent(archived_for_member)
+        ),
+        Err(AccessError::Archived)
+    );
+    assert_eq!(
+        authorize(
+            &actor(Role::Student),
+            Action::EditContent(archived_for_stranger)
+        ),
+        Err(AccessError::Denied)
+    );
+}
+
+#[test]
+fn the_switches_read_back_from_every_combination() {
+    let id = Uuid::now_v7();
+    for bits in 0..1u8 << UnitAbility::ALL.len() {
+        let chosen: Vec<_> = UnitAbility::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| bits & (1 << index) != 0)
+            .map(|(_, ability)| ability)
+            .collect();
+        assert_eq!(UnitGrant::new(id, chosen.clone()).switches(), chosen);
+    }
+}
+
+#[test]
+fn a_unit_role_with_no_switch_views_the_unit_and_its_courses_and_nothing_more() {
+    let id = Uuid::now_v7();
+    let grant = UnitGrant::new(id, []);
+    let teacher = actor(Role::Teacher);
+    assert_eq!(authorize(&teacher, Action::ViewUnit(Some(grant))), Ok(()));
+    let on_draft = CourseAccess {
+        status: Draft,
+        ..unit_access(grant, Draft)
+    };
+    assert_eq!(authorize(&teacher, Action::ViewCourse(on_draft)), Ok(()));
+    assert_eq!(
+        authorize(&teacher, Action::EditContent(on_draft)),
         Err(AccessError::Denied)
     );
 }

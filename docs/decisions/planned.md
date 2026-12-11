@@ -15,4 +15,4 @@ and "Open questions" parts of `ARCHITECTURE.md` and has no ADR yet; each one nee
 - CLI login (device flow) and personal access tokens: the sessions exist in the data, no endpoints.
 - Server command `import-users`; the config key `editor.html`.
 - Group ownership, so a teacher can see group members without linking the group.
-- Multi-tenancy, configurable roles, LTI 1.3, WASM plugins, realtime updates (listed as not in v1).
+- Multi-tenancy, LTI 1.3, WASM plugins, realtime updates (listed as not in v1). Configurable roles: ADR-0101.
