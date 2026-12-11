@@ -108,7 +108,7 @@ Run: `UPDATE_GOLDEN=1 CARGO_BUILD_JOBS=2 cargo test -p server --test access_gold
 Expected: PASS twice.
 
 Read `access.txt` against the six spot checks below. Each must hold, or the renderer is wrong:
-- `admin/app/none/-/published/unit:none`: every course action is `O`.
+- `admin/app/none/-/published/unit:none`: every staff action, `ViewCourse` and `ViewContent` are `O`; the six learner actions (`ViewOwnGrades`, `SubmitWork`, `MarkDone`, `ViewOwnSubmission`, `ViewOwnProgress`, `ViewOwnFinalGrades`) are `D`, because an admin is on no roster.
 - The `[institution]` admin/app line: the console actions are `D`.
 - `student/app/teacher/-/published/unit:none`: every column is `D`, the learner ones too.
 - `teacher/app/assistant/-/archived/unit:none`: `EditContent` is `A`, `PublishCourse` is `D`.
@@ -320,7 +320,10 @@ The other public rules, each to match the golden table:
 - `authorize_plugin_route` reads the role through `stored::role_of`, and the course role through `visible_role`.
 - `plugin_user` returns `stored::role_of`.
 
-In the existing tests, `grant.abilities()` becomes `grant.switches()`, and `grant.has(x)` becomes `grant.switches().contains(&x)`. No assertion changes.
+In the existing tests (`access/src/tests.rs`), make three kinds of edit. No assertion changes.
+- The two helpers `actor(role)` and `app_actor(role)` call `Actor::new` directly. They build through `stored::institution(role)` instead.
+- `grant.abilities()` becomes `grant.switches()`.
+- `grant.has(x)` becomes `grant.switches().contains(&x)`.
 
 - [ ] **Step 4: Run the crate's tests and the unchanged golden table**
 
