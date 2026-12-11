@@ -145,7 +145,9 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
 
 ## 9. API
 
-- Everything under `/api/v1`; changes are additive only.
+- Everything under `/api/v1`. Until 1.0 the API changes when a design needs it, so that 1.0 is a system that can grow
+  without breaking: the web app, the admin console, the desktop app and the plugin SDK change in the same delivery.
+  From 1.0, changes are additive only.
 - DTOs live in `backend/crates/api-types`, are validated with `garde`, and are annotated for `utoipa`.
 - Every error response, including framework-generated ones (405/408/413, extractor rejections), is RFC 9457
   Problem Details from the one `IntoResponse` impl. Validation failures are `422` with `errors: [{field, message}]` (ADR-0018).

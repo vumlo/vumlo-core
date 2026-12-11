@@ -16,9 +16,18 @@ them rather than one. In each of them several kinds of people run the system:
   staff who help people sign in, an enrolment office that keeps terms and groups, someone who runs the plugins.
 - **people who run part of the institution**: a dean or a head of department, through units (ADR-0094).
 - **teachers, assistants, students** in courses.
-- **AI acting for one of them** ("Claude, change this"). The Buddy already acts as the user's `Actor` and adds no
-  role check of its own (`ARCHITECTURE.md`, the Buddy); any other agent must do the same. AI never gets a door the
-  person does not have.
+- **agents acting for one of them.** Two different things:
+  - the **Buddy** (module `ai_agent`, ADR-0070) is first of all a learning assistant for students and teachers. It is
+    an optional module: an institution may not have it at all;
+  - **an agent of the person's own choice** (Claude Code, Claude, GPT, Gemini, ...) reached through MCP, or Claude Code
+    on the host through `vumlo-cli`. For administrators this is the main way to change things without walking through
+    a thousand switches ("Claude, give the enrolment office of the Faculty of Law the right to ..."). Students and
+    teachers may also bring their own agent instead of the Buddy, if the institution allows it.
+
+  Either way an agent acts as the person: it meets the same `authorize` (the Buddy already does: it adds no role check
+  of its own, `ARCHITECTURE.md`) and never gets a door the person does not have. What an agent may reach is the
+  institution's setting (section 7, audiences). The MCP server and personal tokens are the next design ("agents"); this
+  one gives them the rules to stand on.
 
 Today an administrator is one all-powerful role, every admin is equal (ADR-0095), and the only roles an institution can
 shape are the unit roles `manager` and `viewer`. Roles are fixed in code in several places (section 3), so a new role
@@ -34,7 +43,14 @@ The owner's decisions (the brainstorm of 2026-12-11):
 4. Approach 2 of section 4: one catalog of roles and abilities; assignments stay with the layer that owns the context.
 5. Not too many bans is as important as not letting anyone break things: allow, with a preview, a journal and a way
    back; refuse only what cannot be fixed from the console.
-6. Nobody uses Vumlo yet: break and rebuild freely where it makes the architecture clean (the standing rule).
+6. Nobody uses Vumlo yet: break and rebuild freely where it makes the architecture clean (the standing rule). Until 1.0
+   this covers the API too: the goal before 1.0 is a system that works and can grow without breaking later, and
+   CLAUDE.md section 9 is amended to say so.
+7. Plugins move to abilities: routes declare abilities and the identity carries kind, class and abilities
+   (`api = "3"`), with the SDK and every plugin in the same delivery.
+8. The `ai_agent` key `roles` goes; whether someone may use the Buddy is a switch of the module on the roles.
+9. What comes with a module (its abilities, its switches, its settings) exists only while the module is there. An
+   institution without AI sees no AI switch, and nothing fails because of one.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -45,6 +61,8 @@ Goals
 - Three levels: institution, unit, course. A role held at a level covers everything below it.
 - New institution roles in В: support, enrolment office, plugins administrator, next to the full administrator.
 - A person may hold several institution roles.
+- A session's audience may narrow what a person's abilities reach (the console rule of today, generalised), so the
+  agents design can let an institution decide how far an agent goes.
 - The guarantees of today hold unchanged: a student is never staff of a course, never holds unit or administration
   powers, never sees draft grades or answer keys (CLAUDE.md section 6, ADR-0037).
 
@@ -52,7 +70,8 @@ Non-goals (В)
 - Creating, copying or deleting roles (that is Б, section 11).
 - Course roles beyond teacher, assistant and student (Б).
 - Guardians (planned.md), multi-tenancy.
-- Groups in units and lists of people. They are the next two designs and build on this one.
+- The MCP server, personal access tokens and the agent audience: the agents design, next after this one.
+- Groups in units and lists of people. They are later designs and build on this one.
 - Permissions for plugins as callers (scopes, ADR-0066). They are machine permissions, not roles of people, and stay
   as they are.
 
@@ -210,10 +229,16 @@ today:
   abilities for the course's unit.
 - `access` combines: course role ∪ unit abilities ∪ institution abilities, then masks by the kind cap
   (the generalisation of `for_actor`), then applies the console rule and the release rules. It reads no database.
-- **The console rule.** Administration counts only in a console session: the institution abilities marked console,
-  and unit abilities when they come from an institution role. This is today's split (ADR-0095): an admin runs units
-  only in the console, but works in any course from the app (audited). Unit abilities from a unit role count in the
-  app, as now.
+- **Audiences.** A session has an audience, and an audience may narrow the abilities that count in it. `access` owns
+  the rule; the session carries the audience, as today. В has two:
+  - `console`: everything the person holds;
+  - `app`: everything but administration, which is the institution abilities marked console, and unit abilities when
+    they come from an institution role. This is today's split (ADR-0095): an admin runs units only in the console, but
+    works in any course from the app (audited). Unit abilities from a unit role count in the app, as now.
+
+  The agents design adds `agent` (a personal token, MCP): what counts in it is the institution's setting per role, so
+  that, for example, a student's own agent can read and explain but not submit, as the Buddy's "coach, never author"
+  rule does today. No code for it is written here.
 - **Who may be on a course.** From PR 2: anyone whose kind passes the role's caps. In PR 1, as today, a holder of
   `full_admin` is on no course (`course_role_allowed`).
 - The explain query and the preview of section 9 are flows in `learning`: they read the three assignment views.
@@ -277,15 +302,26 @@ What changes on purpose (each in PR 2, after PR 1 has proved that today's rules 
   default_roles: &[built-in key] }`. `Action::Module` asks for the ability. At start, an ability seen for the first
   time is written onto its default built-in roles, once (the catalog keeps the names it has seen); after that the
   admin decides.
+- **What comes with a module goes with it.** A module's abilities exist only while the module is compiled in and on:
+  the roles page, the explain answer and `can` show only those; `authorize` never meets one of a module that is off,
+  because its routes are not mounted. The rows of a module that was taken away stay in `roles.role_abilities` and are
+  ignored, so nothing fails, and turning the module back on brings the admin's choices back. The same holds for a
+  plugin's abilities when the plugin is disabled or removed (removal deletes its rows, as it deletes its other data).
 - **Plugins** declare abilities on their routes instead of `roles` and `course_roles`, and the signed identity a plugin
   receives carries the kind, the course class and the abilities the route asked about. This is a new plugin contract
-  (`api = "3"`) with the SDK and the 13 plugins of `vumlo-plugins` (open question 1).
-- **AI.** Nothing new: an agent acts as the person and meets the same `authorize`. The `ai_agent` key `roles` becomes
-  the module's abilities on the roles (open question 3).
+  (`api = "3"`); the SDK and the 13 plugins of `vumlo-plugins` move to it in the same delivery. A plugin's own abilities
+  are named under its id (`<plugin>.<name>`) and come with its manifest.
+- **The Buddy.** The key `roles` of `[modules.ai_agent]` goes. Who may use the Buddy is the module's ability
+  (`ai_agent.use`) on the roles, switched in the console; its defaults are today's default of the key. The module's
+  other settings stay where they are.
+- **Agents.** Nothing new here beyond audiences (section 7): an agent acts as the person and meets the same
+  `authorize`. The explain query (rule 7) and the previews are what make an agent safe to ask: it can say what a
+  change would do before it is made.
 - **Web.** No role names: `/me` answers the person's kind and what they may do at the institution level (as `can`), the
   course screens keep reading `course_can`, the units page reads the unit's `can`. The ~30 comparisons go.
-- **API.** `User.role` and `UpdateUserRequest.role` become `kind` and `roles`; course DTOs carry the role's key and
-  class instead of `CourseRole` (open question 2).
+- **API.** `User.role` and `UpdateUserRequest.role` are replaced by `kind` and `roles`; course DTOs carry the role's key
+  and class instead of `CourseRole`. Replaced, not added beside: before 1.0 the API changes when the design needs it,
+  with the web app, the admin console and the desktop app in the same change (CLAUDE.md section 9, amended).
 - **Console.** The roles page grows from today's unit-role switches: every editable role with its abilities, risk
   tags, the preview and the way back. The people page assigns institution roles. The units page in the app assigns
   unit roles, within rule 4.
@@ -311,7 +347,8 @@ What changes on purpose (each in PR 2, after PR 1 has proved that today's rules 
    console gate by ability; the split of `ManageUsers`; rules 4 to 8; admins on courses.
 3. **PR 3, API and web.** `kind` and `roles` in the API, `can` in `/me`, the web app without role names, the console
    pages.
-4. **PR 4, modules and plugins.** Module abilities, `ai_agent`, the plugin contract with the SDK and the plugins.
+4. **PR 4, modules and plugins.** Module abilities, the Buddy's switch instead of `roles`, the plugin contract
+   `api = "3"`; in `vumlo-plugins`, the SDK and every plugin, as one PR there.
 
 Docs in the PRs: the ADR line, `ARCHITECTURE.md`, CLAUDE.md sections 4 and 5 (the layer `roles`; "no role checks"
 becomes "no role names outside `roles` and `access`"), `docs/decisions` (section 14).
@@ -334,17 +371,24 @@ ADR-0004 (institution and course roles), ADR-0017 ("an admin promotes teachers" 
 (the side effects follow `kind`), ADR-0094 (its non-goal "roles other than manager and viewer"), ADR-0095 ("every admin
 is equal"), planned.md ("configurable roles" moves to this ADR).
 
-## 15. Open questions for the owner
+## 15. Settled by the owner (2026-12-11)
 
-1. **The plugin contract.** Routes declare abilities and the identity carries kind, class and abilities (`api = "3"`),
-   which changes the SDK and all 13 plugins; or plugins keep role names derived from kind and class, which keeps them
-   working but leaves role names in a public contract.
-2. **The API rule.** CLAUDE.md section 9 says API changes are additive only; `role` in `User` would be replaced, not
-   added to. Replace it (nobody uses the API yet), or add `kind` and `roles` beside `role` and keep it?
-3. **`ai_agent.roles`.** Remove the key in favour of the module's abilities on roles (the admin decides in the
-   console), or keep it as the install-time default?
+1. **The plugin contract** moves to abilities (`api = "3"`), with the SDK and all 13 plugins; no role names stay in it.
+2. **The API** is replaced where the design needs it: before 1.0 the rule is a working system that can grow without
+   breaking, not additive-only changes. CLAUDE.md section 9 is amended in the same branch as this design.
+3. **`ai_agent.roles`** is removed; the Buddy is a switch on the roles, and it exists only with the module.
 
-## 16. Left to the builder
+## 16. Next designs, in order
+
+1. **Agents**: personal access tokens (planned.md), an MCP server as an optional module, the `agent` audience and what
+   an institution lets agents reach per role; Claude Code on the host keeps using `vumlo-cli`.
+2. **Groups in units** (reopens the ADR-0094 non-goal, agreed).
+3. **Lists of people**: a list of emails creates accounts before the first sign-in; the first Google sign-in links to
+   them (exists); an upload never disables anyone.
+4. Then the support tools the brainstorm found missing: viewing a course as a student, undoing a deletion,
+   announcements for the whole institution, actions on many courses at once.
+
+## 17. Left to the builder
 
 Exact ability names and their grouping (by the golden-table rule of section 6); the bitset width; the names of tables
 and endpoints; the console layout of the roles page; the shape of the explain answer; the CLI command names; the
