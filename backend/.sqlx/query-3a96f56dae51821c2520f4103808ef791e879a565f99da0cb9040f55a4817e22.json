@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO roles.roles (id, level, key, locked) VALUES ($1, 'institution', 'teacher', false)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a96f56dae51821c2520f4103808ef791e879a565f99da0cb9040f55a4817e22"
+}

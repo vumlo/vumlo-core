@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO roles.role_abilities (role_id, ability) VALUES ($1, 'mod.thing')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7995dff1b5a9fdf832652a365a62ea10a902fc7bb191718239f756dcd7164989"
+}

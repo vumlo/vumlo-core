@@ -67,23 +67,31 @@ const UNITS: &[Unit] = &[
         schema: Some("mail"),
         layer: 4,
     },
+    // The role catalog (ADR-0101): roles and their abilities, below `auth` so that the people and the
+    // sessions can hold its roles.
+    Unit {
+        name: "roles",
+        dir: "roles/src",
+        schema: Some("roles"),
+        layer: 5,
+    },
     Unit {
         name: "auth",
         dir: "auth/src",
         schema: Some("auth"),
-        layer: 5,
+        layer: 6,
     },
     Unit {
         name: "org",
         dir: "org/src",
         schema: Some("org"),
-        layer: 6,
+        layer: 7,
     },
     Unit {
         name: "teaching",
         dir: "learning/teaching/src",
         schema: Some("teaching"),
-        layer: 7,
+        layer: 8,
     },
     // The contract of an activity type, the document model its signature names and the built-in
     // types (ADR-0097, ADR-0098). No schema; it sits beside the chain, so it shares the number of
@@ -92,44 +100,44 @@ const UNITS: &[Unit] = &[
         name: "activity",
         dir: "learning/activity/src",
         schema: None,
-        layer: 7,
+        layer: 8,
     },
     Unit {
         name: "content",
         dir: "learning/content/src",
         schema: Some("content"),
-        layer: 8,
+        layer: 9,
     },
     Unit {
         name: "assessment",
         dir: "learning/assessment/src",
         schema: Some("assessment"),
-        layer: 9,
+        layer: 10,
     },
     Unit {
         name: "gradebook",
         dir: "learning/gradebook/src",
         schema: Some("gradebook"),
-        layer: 10,
+        layer: 11,
     },
     Unit {
         name: "progress",
         dir: "learning/progress/src",
         schema: Some("progress"),
-        layer: 11,
+        layer: 12,
     },
     Unit {
         name: "final_grades",
         dir: "learning/final_grades/src",
         schema: Some("final_grades"),
-        layer: 11,
+        layer: 12,
     },
     // The flows above those five (a person with their courses, the audit report, ...): no schema.
     Unit {
         name: "learning",
         dir: "learning/flows/src",
         schema: None,
-        layer: 12,
+        layer: 13,
     },
     // The plugins (ADR-0066) sit on `learning` and write only the schema `plugins`. They read the
     // submissions of `assessment` through its public functions, never its tables.
@@ -137,14 +145,14 @@ const UNITS: &[Unit] = &[
         name: "plugins",
         dir: "plugins/src",
         schema: Some("plugins"),
-        layer: 13,
+        layer: 14,
     },
     // The composition root and the middleware that has a table of its own.
     Unit {
         name: "server",
         dir: "server/src",
         schema: Some("idempotency"),
-        layer: 14,
+        layer: 15,
     },
 ];
 
@@ -175,6 +183,9 @@ const DECLARED_VIEWS: &[&str] = &[
     // Units and unit roles (ADR-0094, migration 0055).
     "org.unit_subtree",
     "org.unit_grants",
+    // The role catalog (ADR-0101, migration 0063).
+    "roles.role_abilities_of",
+    "roles.role_list",
 ];
 
 /// The five crates below `learning`, lowest first.
@@ -465,7 +476,7 @@ fn progress_and_final_grades_never_depend_on_each_other_or_above() {
     }
     assert!(
         found.is_empty(),
-        "layer-11 siblings `progress` and `final_grades` must not depend on each other, \
+        "layer-12 siblings `progress` and `final_grades` must not depend on each other, \
          `learning`, or higher crates (ADR-0100):\n{}",
         found.join("\n")
     );
@@ -824,11 +835,16 @@ fn a_view_reads_another_schema_only_where_an_adr_declared_it() {
                 continue;
             };
             views += 1;
-            for read in qualified_names(&words[at + 2..].join(" ")) {
-                let own = read
-                    .split_once('.')
-                    .is_some_and(|(schema, _)| schema == view_schema);
-                if !own && !VIEW_READS.contains(&(view_schema, read.as_str())) {
+            let body = &words[at + 2..];
+            for read in qualified_names(&body.join(" ")) {
+                let schema = read.split_once('.').map_or("", |(schema, _)| schema);
+                // A table alias spelled like a schema is no read: `FROM org.unit_roles roles`
+                // (migration 0055, long before the schema `roles`).
+                let alias = body
+                    .windows(2)
+                    .any(|pair| pair[0].contains('.') && pair[1] == schema);
+                let own = schema == view_schema;
+                if !own && !alias && !VIEW_READS.contains(&(view_schema, read.as_str())) {
                     let shown = file.file_name().unwrap_or_default().to_string_lossy();
                     found.push(format!("{shown}: view {name} reads {read}"));
                 }

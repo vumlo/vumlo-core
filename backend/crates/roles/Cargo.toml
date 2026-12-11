@@ -1,0 +1,19 @@
+[package]
+name = "roles"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The role catalog (ADR-0101): roles on three levels, the abilities each holds and the ids of the built-in ones."
+
+[dependencies]
+access.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+test-support.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
