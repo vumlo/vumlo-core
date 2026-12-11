@@ -40,7 +40,7 @@ jobs:
           ci='^\.github/workflows/ci\.yml$'
           {
             hit "$ci|^(backend|brand|deploy)/|^web(-admin)?/package\.json$|^desktop/(package\.json|Cargo\.toml)$|^rust-toolchain" && echo backend=true || echo backend=false
-            hit "$ci|^(web|web-admin|backend|brand)/|^deploy/(vumlo\.example\.toml|env\.example)$" && echo web=true || echo web=false
+            hit "$ci|^(web|web-admin|backend|brand)/|^deploy/(vumlo\.example\.toml|env\.example|Dockerfile\.(web|console))$" && echo web=true || echo web=false
             hit "$ci|^(desktop|web|backend|brand)/|^deploy/(vumlo\.example\.toml|env\.example)$" && echo desktop=true || echo desktop=false
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
@@ -145,6 +145,11 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      # The image of the release archive (release.yml builds it from the archive, which is too late to find a file the
+      # Dockerfile still copies after a pull request deleted it).
+      - name: The web image builds
+        working-directory: .
+        run: docker build -q -f deploy/Dockerfile.web .
 
   # The admin console (ADR-0095): a static app of its own that reads the shared parts of web/src and the same branding.
   console:
@@ -176,6 +181,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
+      - name: The console image builds
+        working-directory: .
+        run: docker build -q -f deploy/Dockerfile.console .
 
   # The desktop app (ADR-0056): the Rust crate's own checks, the unit tests of the installer's configuration, and
   # the whole path from vumlo.toml to a program, without the installer (that is for the institution's own workflow,
