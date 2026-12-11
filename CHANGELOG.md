@@ -27,6 +27,8 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
   before "Autumn 2026" and the page opened on a term that had ended; it now orders them by the term's last day.
 - **The admin console was set in the browser's default serif font.** The shared styles name `--font-onest` and
   `--font-mono`, which only the student app's `next/font` sets; the console now defines them as the system fonts.
+- **`deploy/Dockerfile.web` no longer copies `web/.npmrc`**, which the move to Oxlint deleted; the image did not build
+  from a fresh checkout.
 
 ### Changed
 
