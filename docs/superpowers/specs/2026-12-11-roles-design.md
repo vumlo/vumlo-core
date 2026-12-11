@@ -167,18 +167,19 @@ Anti-goals (a failure even if it works)
 bitset; the actor carries them as a small set of names (section 10).
 
 **How actions map to abilities.** Every `Action` needs exactly one ability, except the actions everyone signed in may
-take (`ManageOwnAccount`, `ViewTerms`, `ViewOwnCourses`, `ViewEditorProfiles`, `ViewOwnUnits`), which need none. In
-PR 1 two actions share an ability exactly when today's `authorize` answers them alike for every combination of
-institution role, course role, ownership, unit abilities and audience; PR 1's golden table (section 13) is the judge.
-The expected result, as a guide:
+take (`ManageOwnAccount`, `ViewTerms`, `ViewOwnCourses`, `ViewEditorProfiles`, `ViewOwnUnits`), which need none. Two
+actions may share an ability only when today's `authorize` answers them alike for every combination of institution
+role, course role, ownership, unit abilities and audience; actions that answer alike today may still get abilities
+of their own where a later role needs them apart (the console abilities below all answer "a console admin" today).
+PR 1a's golden table (section 13) is the judge. The names are fixed in PR 1a, because PR 1b stores them:
 
-| Scope | Abilities | Today's actions |
-|---|---|---|
-| institution, console | `people.manage` (split in PR 2 into `people.view`, `people.edit`, `people.manage`), `roles.assign`, `roles.define`, `reports.view`, `settings.view`, `app_downloads.manage`, `terms.manage`, `groups.view`, `groups.manage`, `plugins.view`, `plugins.manage`, `mail.view`, `mail.manage` | `ManageUsers`, `ManageUnitRoleAbilities`, `ViewAdminReports`, `ViewInstitutionSettings`, `ManageAppDownloads`, `ManageTerms`, `ViewGroups`, `ManageGroups`, `ViewPlugins`, `ManagePlugins`, `ViewMail`, `ManageMail` |
-| institution, app | `courses.create`, `courses.view_all` | `CreateCourse`, `ViewAllCourses` |
-| unit | `units.manage`, `unit_courses.manage` (viewing a unit needs any unit role) | `ManageUnits`, `ManageUnitCourses`, `ViewUnit` |
-| course, staff | `course.view`, `course.edit`, `course.publish` (publish, archive), `course.delete`, `course.transfer`, `content.view_all`, `content.edit`, `roster.view`, `roster.manage`, `roster.manage_staff`, `groups.link`, `submissions.view`, `grade`, `grades.publish`, `gradebook.view`, `gradebook.manage`, `progress.view`, `progress.manage`, `final_grades.view`, `final_grades.manage` | the course actions |
-| course, learner | `work.submit` (submit, mark done), `own_results.view` (own submission, grades, progress, final grades) | `SubmitWork`, `MarkDone`, `ViewOwn*` |
+| Scope | Abilities (and today's actions) |
+|---|---|
+| institution, console | `people.manage` (`ManageUsers`; split in PR 2), `settings.view`, `app_downloads.manage`, `reports.view`, `terms.manage`, `groups.view`, `groups.manage`, `plugins.view`, `plugins.manage`, `mail.view`, `mail.manage`, `roles.define` (`ManageUnitRoleAbilities`; full-admin only). `roles.assign` comes in PR 2 |
+| institution, app | `courses.view_all` (`ViewAllCourses`), `courses.create` (`CreateCourse`) |
+| unit | `units.view` (`ViewUnit`), `units.manage` (`ManageUnits`), `units.manage_courses` (`ManageUnitCourses`) |
+| course, staff | `course.view` (`ViewCourse`, `ManageContent`, the staff side of `ViewContent`), `course.edit`, `course.publish` (publish, archive), `course.delete` (delete, transfer), `course.link_groups` (`LinkGroups`, `ChangeGroupLinks`), `roster.manage` (`ManageRoster`, `ChangeRoster`, membership of learners), `roster.manage_staff` (membership of staff), `content.edit`, `grades.manage` (grade, publish, gradebook settings), `grades.view` (gradebook, submissions, progress, final grades), `final_grades.manage`, `progress.manage` |
+| course, learner | `course.learn` (`SubmitWork`, `MarkDone`, `ViewOwn*`, and the learner side of `ViewCourse` and `ViewContent`) |
 
 What stays a rule rather than an ability: a learner sees a course and its content only when they are published and
 released (ADR-0010); a former student's view of their old grades follows their history (`ViewFormer*`); the owner of a
@@ -196,8 +197,8 @@ institution ability is staff-only.
 (console login, CLI recovery, the last-admin guard, the default of a first sign-in), and `auth` is the lowest layer
 that has assignments. Tables:
 
-- `roles.roles (id uuid, level text, key text NULL UNIQUE, name text NULL, locked bool, class text NULL)`:
-  `CHECK (level IN (...))`, `CHECK ((level = 'course') = (class IS NOT NULL))`, `CHECK (key IS NOT NULL OR name IS NOT
+- `roles.roles (id uuid, level text, key text NULL, name text NULL, locked bool, class text NULL)`:
+  `UNIQUE (level, key)` (`teacher` is a key at the institution and at the course level), `CHECK (level IN (...))`, `CHECK ((level = 'course') = (class IS NOT NULL))`, `CHECK (key IS NOT NULL OR name IS NOT
   NULL)`, `UNIQUE (id, level)` for the foreign keys below. Built-in roles have a `key` and are named by translation;
   Б's roles have a `name`.
 - `roles.role_abilities (role_id, ability text)`: core and module abilities as text (no `CHECK` can list module
@@ -227,8 +228,10 @@ today:
 - `org.unit_grants` becomes the union of the abilities of the person's unit roles on the unit and its ancestors.
 - `teaching` fills `CourseAccess` with the course role (id, class, abilities), ownership, status and the unit
   abilities for the course's unit.
-- `access` combines: course role ∪ unit abilities ∪ institution abilities, then masks by the kind cap
-  (the generalisation of `for_actor`), then applies the console rule and the release rules. It reads no database.
+- `access` combines: course role ∪ unit abilities ∪ institution abilities, after applying the kind cap as today's
+  `for_actor` does: for a student, a course role holding any ability a student may not hold is ignored as a whole
+  (not reduced to its allowed part), ownership is ignored, unit abilities are ignored, and institution abilities a
+  student may not hold are ignored. Then it applies the console rule and the release rules. It reads no database.
 - **Audiences.** A session has an audience, and an audience may narrow the abilities that count in it. `access` owns
   the rule; the session carries the audience, as today. В has two:
   - `console`: everything the person holds;
@@ -239,7 +242,7 @@ today:
   The agents design adds `agent` (a personal token, MCP): what counts in it is the institution's setting per role, so
   that, for example, a student's own agent can read and explain but not submit, as the Buddy's "coach, never author"
   rule does today. No code for it is written here.
-- **Who may be on a course.** From PR 2: anyone whose kind passes the role's caps. In PR 1, as today, a holder of
+- **Who may be on a course.** From PR 2: anyone whose kind passes the role's caps. In PR 1a and 1b, as today, a holder of
   `full_admin` is on no course (`course_role_allowed`).
 - The explain query and the preview of section 9 are flows in `learning`: they read the three assignment views.
 
@@ -265,7 +268,7 @@ Migration (one, append-only): `kind` from `role` (`student` → `student`, other
 "Locked" covers core abilities only. Module and plugin abilities may be turned on and off on every role, locked ones
 included (a module ability cannot touch a core guarantee; this is how an admin turns the Buddy on for students).
 
-What changes on purpose (each in PR 2, after PR 1 has proved that today's rules are kept):
+What changes on purpose (each in PR 2, after PR 1a and 1b have proved that today's rules are kept):
 
 - A person may hold several institution roles; the console opens for anyone holding a console ability.
 - `ManageUsers` is split, so support can help people without changing kinds, statuses or roles.
@@ -337,12 +340,16 @@ What changes on purpose (each in PR 2, after PR 1 has proved that today's rules 
 
 ## 12. Delivery (stacked PRs)
 
-1. **PR 1, a refactor with no change of behaviour.** The crate `roles`, the migration, `Kind`, `Ability`,
-   `AbilitySet`, resolution in the three owners, `authorize` on abilities, the class in `effective_members` and its
-   readers. Before any change, a golden test records today's answer of `authorize` and `course_can` for every action
-   and every combination of kind, institution role, course role, ownership, unit abilities and audience; the built-in
-   roles must reproduce it exactly. The API keeps `role`, computed from kind and `full_admin`, until PR 3 removes it in
-   the same stack.
+1. **PR 1a, `access` decides by abilities; nothing else changes.** No migration, no SQL. `Kind`, `Ability`,
+   `AbilitySet`, `CourseClass`, the locked sets as constants, `authorize` and every public rule of `access` on
+   abilities. The callers still read today's `role` columns and turn them into abilities through one `legacy` module of
+   `access`. Before any change, a golden test records today's answers of `authorize`, `course_can`,
+   `implicit_access` and the other public rules for every profile (institution role, audience, course role, ownership,
+   course status, unit abilities); the new code must reproduce it exactly.
+2. **PR 1b, the catalog in the database.** The crate `roles`, the migration (live data exists: it converts rows, and a
+   test runs it over rows of the old shape), resolution in the three owners from the catalog, the class in
+   `effective_members` and its readers, most of `legacy` deleted. The API keeps `role`, computed from kind and
+   `full_admin`, until PR 3 removes it in the same stack.
 2. **PR 2, administration roles.** `support`, `enrolment_office`, `plugins_admin`; several roles per person; the
    console gate by ability; the split of `ManageUsers`; rules 4 to 8; admins on courses.
 3. **PR 3, API and web.** `kind` and `roles` in the API, `can` in `/me`, the web app without role names, the console
@@ -356,7 +363,9 @@ becomes "no role names outside `roles` and `access`"), `docs/decisions` (section
 
 ## 13. Tests
 
-- The golden table of PR 1 (the proof that nothing changed).
+- The golden table of PR 1a (the proof that nothing changed), kept green through PR 1b.
+- PR 1b: the conversion migration run over rows of the old shape; every declared view exists after migrating; the
+  seeded locked roles equal the constants of `access`, and every seeded ability name parses.
 - Every CLAUDE.md section 6 test passes unchanged.
 - Kind caps: an assignment over the cap is refused, and an over-cap ability that reached the resolver is masked.
 - Escalation: a dean cannot give a role wider than their own, nor anything to themselves; only `full_admin` defines.
