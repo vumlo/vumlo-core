@@ -10,6 +10,12 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
+### Upgrade notes
+
+- **Nothing to do by hand.** No migration, no new configuration; the one API change is an added field (`term_ends_on`).
+
 ### Added
 
 - **`term_ends_on` on a course of `GET /me/work`** (`YYYY-MM-DD`, `null` for a course without a term). A term's name says
@@ -540,7 +546,8 @@ There is nothing to upgrade from; follow [docs/install.md](docs/install.md).
 - Any optional module, and an end-user CLI (ADR-0055).
 - Published container images: the images are built on your server from the archive.
 
-[Unreleased]: https://github.com/Vumlo/vumlo-core/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Vumlo/vumlo-core/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Vumlo/vumlo-core/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Vumlo/vumlo-core/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Vumlo/vumlo-core/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/Vumlo/vumlo-core/compare/v0.7.0...v0.7.5
