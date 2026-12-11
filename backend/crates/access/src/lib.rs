@@ -27,7 +27,7 @@ pub use plugin::{
 };
 pub use unit::{UnitAbility, UnitGrant, UnitRole, unit_role_allowed};
 
-use common::{ApiError, Role, text_enum};
+use common::{ApiError, Kind, Role, text_enum};
 
 /// The user's role in the course. The owner is a `Teacher`
 /// whose course has `owner_id` set to them; that fact travels in [`CourseAccess::is_owner`].
@@ -59,43 +59,9 @@ pub struct CourseAccess {
 }
 
 impl CourseAccess {
-    /// What this access means for `actor`. An institution `student` is never a course teacher or
-    /// an owner (ADR-0004): such a role or ownership is ignored. The rules above stop it from
-    /// existing; this makes it harmless if it ever does (ADR-0037).
-    fn for_actor(self, actor: &Actor) -> Self {
-        if actor.role() != Role::Student {
-            return self;
-        }
-        Self {
-            role: self.role.filter(|role| *role != CourseRole::Teacher),
-            is_owner: false,
-            status: self.status,
-            unit_grant: None,
-        }
-    }
-
-    /// Does a unit grant hold `ability`? Viewing needs none: see [`CourseAccess::has_unit_grant`].
-    fn unit(self, ability: UnitAbility) -> bool {
-        self.unit_grant.is_some_and(|grant| grant.has(ability))
-    }
-
-    fn has_unit_grant(self) -> bool {
-        self.unit_grant.is_some()
-    }
-
-    /// Owner, teacher or assistant: may see every status and manage students.
-    fn is_staff(self) -> bool {
-        self.is_owner || matches!(self.role, Some(CourseRole::Teacher | CourseRole::Assistant))
-    }
-
     /// A student of the course: on the roster as a student, whatever their institution role.
     pub fn is_student(self) -> bool {
         self.role == Some(CourseRole::Student)
-    }
-
-    /// Owner or teacher: the root actions of ADR-0004 that assistants may not do.
-    fn is_owner_or_teacher(self) -> bool {
-        self.is_owner || self.role == Some(CourseRole::Teacher)
     }
 }
 
@@ -291,89 +257,6 @@ pub enum Action {
 }
 
 impl Action {
-    /// The same action with the course access read as it applies to `actor`.
-    fn for_actor(self, actor: &Actor) -> Self {
-        let mine = |access: CourseAccess| access.for_actor(actor);
-        // A grant a student somehow holds is ignored (ADR-0037, ADR-0094).
-        let unit = |grant: Option<UnitGrant>| grant.filter(|_| actor.role() != Role::Student);
-        match self {
-            Self::ViewUnit(grant) => Self::ViewUnit(unit(grant)),
-            Self::ManageUnitCourses(grant) => Self::ManageUnitCourses(unit(grant)),
-            Self::ManageUnits(grant) => Self::ManageUnits(unit(grant)),
-            Self::ArchiveCourse(access) => Self::ArchiveCourse(mine(access)),
-            Self::EditContent(access) => Self::EditContent(mine(access)),
-            Self::ChangeRoster(access) => Self::ChangeRoster(mine(access)),
-            Self::ChangeGroupLinks(access) => Self::ChangeGroupLinks(mine(access)),
-            Self::ViewCourse(access) => Self::ViewCourse(mine(access)),
-            Self::PublishCourse(access) => Self::PublishCourse(mine(access)),
-            Self::ManageMembership {
-                access,
-                role,
-                target_is_actor,
-            } => Self::ManageMembership {
-                access: mine(access),
-                role,
-                target_is_actor,
-            },
-            Self::DeleteCourse(access) => Self::DeleteCourse(mine(access)),
-            Self::TransferOwnership(access) => Self::TransferOwnership(mine(access)),
-            Self::ManageContent(access) => Self::ManageContent(mine(access)),
-            Self::ViewContent {
-                access,
-                module,
-                submodule,
-                item,
-                at,
-            } => Self::ViewContent {
-                access: mine(access),
-                module,
-                submodule,
-                item,
-                at,
-            },
-            Self::GradeAssignment(access) => Self::GradeAssignment(mine(access)),
-            Self::PublishGrades(access) => Self::PublishGrades(mine(access)),
-            Self::ViewGradebook(access) => Self::ViewGradebook(mine(access)),
-            Self::ManageGradebook(access) => Self::ManageGradebook(mine(access)),
-            Self::ViewOwnGrades(access) => Self::ViewOwnGrades(mine(access)),
-            Self::SubmitWork(access) => Self::SubmitWork(mine(access)),
-            Self::MarkDone(access) => Self::MarkDone(mine(access)),
-            Self::ViewOwnSubmission(access) => Self::ViewOwnSubmission(mine(access)),
-            Self::ViewSubmissions(access) => Self::ViewSubmissions(mine(access)),
-            Self::ManageRoster(access) => Self::ManageRoster(mine(access)),
-            Self::LinkGroups(access) => Self::LinkGroups(mine(access)),
-            Self::EditCourse(access) => Self::EditCourse(mine(access)),
-            Self::ViewOwnProgress(access) => Self::ViewOwnProgress(mine(access)),
-            Self::ViewProgress(access) => Self::ViewProgress(mine(access)),
-            Self::ManageProgress(access) => Self::ManageProgress(mine(access)),
-            Self::ViewFinalGrades(access) => Self::ViewFinalGrades(mine(access)),
-            Self::ManageFinalGrades(access) => Self::ManageFinalGrades(mine(access)),
-            Self::ViewOwnFinalGrades(access) => Self::ViewOwnFinalGrades(mine(access)),
-            Self::ManageOwnAccount
-            | Self::Module { .. }
-            | Self::ManageUsers
-            | Self::ViewInstitutionSettings
-            | Self::ManageAppDownloads
-            | Self::ViewAdminReports
-            | Self::ViewAllCourses
-            | Self::CreateCourse
-            | Self::ViewOwnCourses
-            | Self::ViewEditorProfiles
-            | Self::ViewFormerGrades { .. }
-            | Self::ViewFormerFinalGrades { .. }
-            | Self::ManageTerms
-            | Self::ViewTerms
-            | Self::ManageGroups
-            | Self::ViewGroups
-            | Self::ViewOwnUnits
-            | Self::ManageUnitRoleAbilities
-            | Self::ViewPlugins
-            | Self::ManagePlugins
-            | Self::ViewMail
-            | Self::ManageMail => self,
-        }
-    }
-
     /// The course an action writes to, for the actions that a closed (archived) course refuses
     /// (ADR-0048). `None` for reading, and for the root actions that still work on an archived
     /// course: restoring, deleting and handing it over.
@@ -447,22 +330,55 @@ impl CourseStatus {
 /// May `institution` role holders have `course` role (ADR-0004)? Admins hold no course role:
 /// they act as implicit owners.
 pub fn course_role_allowed(institution: Role, course: CourseRole) -> bool {
-    match institution {
-        Role::Admin => false,
-        Role::Teacher => true,
-        Role::Student => matches!(course, CourseRole::Assistant | CourseRole::Student),
-    }
+    let (kind, abilities) = stored::institution(institution);
+    !abilities.has(Ability::RolesDefine)
+        && (kind == Kind::Staff || course.abilities().is_subset(STUDENT_ALLOWED))
 }
 
 /// May a user with this institution role be a member of a group? Only students (ADR-0032).
 pub fn group_role_allowed(institution: Role) -> bool {
-    institution == Role::Student
+    stored::institution(institution).0 == Kind::Student
 }
 
 /// True when the actor acts in any course as its implicit owner, without a membership. Such
 /// actions are audited.
 pub fn implicit_course_owner(actor: &Actor) -> bool {
-    actor.role() == Role::Admin
+    actor.abilities().has(Ability::RolesDefine)
+}
+
+/// The abilities the actor holds at the institution in this session. A student holds none a
+/// student may not hold (ADR-0004, ADR-0037). Administration works only in a console session, and
+/// so do the abilities of units (ADR-0095); an administrator's app session still runs any course.
+fn institution_abilities(actor: &Actor) -> AbilitySet {
+    let held = match actor.kind() {
+        Kind::Staff => actor.abilities(),
+        Kind::Student => actor
+            .abilities()
+            .filter(|ability| STUDENT_ALLOWED.has(ability)),
+    };
+    match actor.audience() {
+        Audience::Console => held,
+        Audience::App => {
+            held.filter(|ability| !ability.console() && ability.level() != Level::Unit)
+        }
+    }
+}
+
+/// The abilities that count on a unit, given `held`, the union of the actor's unit roles there:
+/// those roles for staff (a grant a student somehow holds is ignored, ADR-0037, ADR-0094), and in
+/// the console also whatever a unit role could give that the institution role holds: an admin in
+/// the console holds every ability on every unit (ADR-0095).
+fn unit_abilities(actor: &Actor, held: Option<UnitGrant>) -> AbilitySet {
+    let own = match (actor.kind(), held) {
+        (Kind::Staff, Some(grant)) => grant.abilities,
+        _ => AbilitySet::EMPTY,
+    };
+    match actor.audience() {
+        Audience::Console => own.union(
+            institution_abilities(actor).filter(|ability| stored::UNIT_CARRIED.has(ability)),
+        ),
+        Audience::App => own,
+    }
 }
 
 /// The grant the actor holds on `unit_id`, given `held`, the union of their unit roles there: an
@@ -473,11 +389,35 @@ pub fn effective_unit_grant(
     unit_id: Uuid,
     held: Option<UnitGrant>,
 ) -> Option<UnitGrant> {
-    match (actor.role(), actor.audience()) {
-        (Role::Admin, Audience::Console) => Some(UnitGrant::full(unit_id)),
-        (Role::Student, _) => None,
-        (Role::Admin, Audience::App) | (Role::Teacher, _) => held,
+    let abilities = unit_abilities(actor, held);
+    (!abilities.is_empty()).then_some(UnitGrant { unit_id, abilities })
+}
+
+/// The course role as it counts for `actor`: a student's role that holds anything a student may
+/// not is ignored as a whole (ADR-0004, ADR-0037).
+fn visible_role(actor: &Actor, access: CourseAccess) -> Option<CourseRole> {
+    access
+        .role
+        .filter(|role| actor.kind() == Kind::Staff || role.abilities().is_subset(STUDENT_ALLOWED))
+}
+
+/// What the actor holds in a course: their role, ownership, the unit grant and the institution.
+/// Ownership and the unit grant are staff's only. `own_row` is set when the question is about the
+/// actor's own roster row, which a unit grant alone never reaches (ADR-0094).
+fn course_held(actor: &Actor, access: CourseAccess, own_row: bool) -> AbilitySet {
+    let staff = actor.kind() == Kind::Staff;
+    let mut held = visible_role(actor, access).map_or(AbilitySet::EMPTY, CourseRole::abilities);
+    if staff && access.is_owner {
+        held = held.union(COURSE_OWNER);
     }
+    if staff && !own_row {
+        held = held.union(
+            access
+                .unit_grant
+                .map_or(AbilitySet::EMPTY, |grant| grant.abilities),
+        );
+    }
+    held.union(institution_abilities(actor))
 }
 
 /// How an actor reached a course without being on it (ADR-0094).
@@ -492,11 +432,16 @@ text_enum!(Via { Admin => "admin", Unit => "unit" });
 /// teacher or assistant. Every change made this way is audited: the course does not show who made
 /// it. A grantee who is a student of the course acts through the grant, so they count as `Unit`.
 pub fn implicit_access(actor: &Actor, access: CourseAccess) -> Option<Via> {
-    if actor.role() == Role::Admin {
+    if institution_abilities(actor)
+        .iter()
+        .any(|ability| ability.level() == Level::Course)
+    {
         return Some(Via::Admin);
     }
-    let access = access.for_actor(actor);
-    (access.has_unit_grant() && !access.is_staff()).then_some(Via::Unit)
+    let on_staff = access.is_owner
+        || visible_role(actor, access)
+            .is_some_and(|role| role.abilities().has(Ability::CourseView));
+    (actor.kind() == Kind::Staff && access.unit_grant.is_some() && !on_staff).then_some(Via::Unit)
 }
 
 /// The course-level actions the actor may take, for the web app (ADR-0094).
@@ -555,99 +500,80 @@ impl From<AccessError> for ApiError {
 /// Allows or denies `action`. The match has no wildcard: a new action does not compile
 /// until someone decides who may do it.
 pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
-    let action = action.for_actor(actor);
-    let is_admin = actor.role() == Role::Admin;
-    // Administration (ADR-0095): configuration, people and the structure of units need an admin
-    // who signed in to the console. An admin's session in the app still reads and edits any
-    // course (`is_admin` below, audited), because that is course work, not administration. A new
-    // action chooses here: `console_admin` for administration, `is_admin` for work inside a course.
-    let console_admin = is_admin && actor.audience() == Audience::Console;
+    // Administration (ADR-0095) is an ability that counts only in a console session: configuration,
+    // people and the structure of units. An admin's session in the app still reads and edits any
+    // course, because that is course work, not administration, and `institution_abilities` keeps
+    // its course abilities there. A new action names the ability it needs.
+    let institution = institution_abilities(actor);
+    let in_course = |access: CourseAccess| course_held(actor, access, false);
+    let learner = |access: CourseAccess| {
+        in_course(access).has(Ability::CourseLearn) && access.status.is_open_to_students()
+    };
     let allowed = match action {
         Action::ManageOwnAccount => true,
-        Action::Module { roles, .. } => roles.contains(&actor.role()),
-        Action::ManageUsers
-        | Action::ViewInstitutionSettings
-        | Action::ManageAppDownloads
-        | Action::ViewAdminReports
-        | Action::ManageTerms
-        | Action::ManageGroups
-        | Action::ViewGroups
-        | Action::ViewPlugins
-        | Action::ManagePlugins
-        | Action::ViewMail
-        | Action::ManageMail => console_admin,
-        Action::ViewAllCourses => is_admin,
+        Action::Module { roles, .. } => {
+            roles.contains(&stored::role_of(actor.kind(), actor.abilities()))
+        }
+        Action::ManageUsers => institution.has(Ability::PeopleManage),
+        Action::ViewInstitutionSettings => institution.has(Ability::SettingsView),
+        Action::ManageAppDownloads => institution.has(Ability::AppDownloadsManage),
+        Action::ViewAdminReports => institution.has(Ability::ReportsView),
+        Action::ManageTerms => institution.has(Ability::TermsManage),
+        Action::ManageGroups => institution.has(Ability::GroupsManage),
+        Action::ViewGroups => institution.has(Ability::GroupsView),
+        Action::ViewPlugins => institution.has(Ability::PluginsView),
+        Action::ManagePlugins => institution.has(Ability::PluginsManage),
+        Action::ViewMail => institution.has(Ability::MailView),
+        Action::ManageMail => institution.has(Ability::MailManage),
+        Action::ManageUnitRoleAbilities => institution.has(Ability::RolesDefine),
+        Action::ViewAllCourses => institution.has(Ability::CoursesViewAll),
         Action::ViewTerms => true,
-        Action::CreateCourse => matches!(actor.role(), Role::Admin | Role::Teacher),
+        Action::CreateCourse => institution.has(Ability::CoursesCreate),
         Action::ViewOwnCourses => true,
         Action::ViewEditorProfiles => true,
         Action::ViewOwnUnits => true,
-        Action::ViewUnit(grant) => console_admin || grant.is_some(),
+        Action::ViewUnit(grant) => unit_abilities(actor, grant).has(Ability::UnitsView),
         Action::ManageUnitCourses(grant) => {
-            console_admin || grant.is_some_and(|grant| grant.has(UnitAbility::ManageCourses))
+            unit_abilities(actor, grant).has(Ability::UnitsManageCourses)
         }
-        Action::ManageUnits(grant) => {
-            console_admin || grant.is_some_and(|grant| grant.has(UnitAbility::ManageUnits))
-        }
-        Action::ManageUnitRoleAbilities => console_admin,
-        Action::ViewCourse(access) => {
-            is_admin
-                || access.is_staff()
-                || access.has_unit_grant()
-                || (access.role == Some(CourseRole::Student) && access.status.is_open_to_students())
-        }
+        Action::ManageUnits(grant) => unit_abilities(actor, grant).has(Ability::UnitsManage),
+        Action::ViewCourse(access) => in_course(access).has(Ability::CourseView) || learner(access),
         Action::PublishCourse(access) | Action::ArchiveCourse(access) => {
-            is_admin || access.is_owner_or_teacher() || access.unit(UnitAbility::ManageCourses)
+            in_course(access).has(Ability::CoursePublish)
         }
         Action::LinkGroups(access) | Action::ChangeGroupLinks(access) => {
-            is_admin || access.is_owner_or_teacher() || access.unit(UnitAbility::ManageRoster)
+            in_course(access).has(Ability::CourseLinkGroups)
         }
         Action::ManageMembership {
             access,
             role,
             target_is_actor,
         } => {
-            is_admin
-                || match role {
-                    CourseRole::Student => access.is_staff(),
-                    CourseRole::Teacher | CourseRole::Assistant => access.is_owner_or_teacher(),
-                }
-                // A permission that comes only from the grant never reaches the actor's own row.
-                || (!target_is_actor && access.unit(UnitAbility::ManageRoster))
+            let needed = match role {
+                CourseRole::Student => Ability::RosterManage,
+                CourseRole::Teacher | CourseRole::Assistant => Ability::RosterManageStaff,
+            };
+            // A permission that comes only from the grant never reaches the actor's own row.
+            course_held(actor, access, target_is_actor).has(needed)
         }
         Action::DeleteCourse(access) | Action::TransferOwnership(access) => {
-            is_admin || access.is_owner
+            in_course(access).has(Ability::CourseDelete)
         }
-        Action::ManageContent(access) => is_admin || access.is_staff() || access.has_unit_grant(),
-        Action::EditContent(access) => {
-            is_admin || access.is_staff() || access.unit(UnitAbility::EditContent)
-        }
+        Action::ManageContent(access) => in_course(access).has(Ability::CourseView),
+        Action::EditContent(access) => in_course(access).has(Ability::ContentEdit),
         Action::GradeAssignment(access)
         | Action::PublishGrades(access)
-        | Action::ManageGradebook(access) => {
-            is_admin || access.is_staff() || access.unit(UnitAbility::Grade)
-        }
+        | Action::ManageGradebook(access) => in_course(access).has(Ability::GradesManage),
         Action::ViewGradebook(access)
         | Action::ViewSubmissions(access)
         | Action::ViewProgress(access)
-        | Action::ViewFinalGrades(access) => {
-            is_admin || access.is_staff() || access.unit(UnitAbility::ViewGrades)
-        }
-        Action::ManageFinalGrades(access) => {
-            is_admin || access.is_owner_or_teacher() || access.unit(UnitAbility::Grade)
-        }
-        Action::ManageProgress(access) => {
-            is_admin
-                || access.is_staff()
-                || access.unit(UnitAbility::EditContent)
-                || access.unit(UnitAbility::ManageCourses)
-        }
+        | Action::ViewFinalGrades(access) => in_course(access).has(Ability::GradesView),
+        Action::ManageFinalGrades(access) => in_course(access).has(Ability::FinalGradesManage),
+        Action::ManageProgress(access) => in_course(access).has(Ability::ProgressManage),
         Action::ManageRoster(access) | Action::ChangeRoster(access) => {
-            is_admin || access.is_staff() || access.unit(UnitAbility::ManageRoster)
+            in_course(access).has(Ability::RosterManage)
         }
-        Action::EditCourse(access) => {
-            is_admin || access.is_staff() || access.unit(UnitAbility::ManageCourses)
-        }
+        Action::EditCourse(access) => in_course(access).has(Ability::CourseEdit),
         Action::ViewFormerGrades { has_rows } | Action::ViewFormerFinalGrades { has_rows } => {
             has_rows
         }
@@ -656,9 +582,7 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
         | Action::MarkDone(access)
         | Action::ViewOwnSubmission(access)
         | Action::ViewOwnProgress(access)
-        | Action::ViewOwnFinalGrades(access) => {
-            access.role == Some(CourseRole::Student) && access.status.is_open_to_students()
-        }
+        | Action::ViewOwnFinalGrades(access) => learner(access),
         Action::ViewContent {
             access,
             module,
@@ -666,11 +590,8 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
             item,
             at,
         } => {
-            is_admin
-                || access.is_staff()
-                || access.has_unit_grant()
-                || (access.role == Some(CourseRole::Student)
-                    && access.status.is_open_to_students()
+            in_course(access).has(Ability::CourseView)
+                || (learner(access)
                     && [Some(module), submodule, item]
                         .into_iter()
                         .flatten()

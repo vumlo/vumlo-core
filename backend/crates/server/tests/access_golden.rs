@@ -297,9 +297,9 @@ fn render_unit(out: &mut String) {
                 }
                 let list = match effective {
                     None => "-".to_owned(),
-                    Some(grant) if grant.abilities().is_empty() => "empty".to_owned(),
+                    Some(grant) if grant.switches().is_empty() => "empty".to_owned(),
                     Some(grant) => grant
-                        .abilities()
+                        .switches()
                         .into_iter()
                         .map(UnitAbility::as_str)
                         .collect::<Vec<_>>()

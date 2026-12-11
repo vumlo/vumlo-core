@@ -9,7 +9,13 @@ use axum::http::request::Parts;
 use common::{ApiError, Role};
 use uuid::Uuid;
 
-use super::{AccessError, Actor, Audience, PendingActor};
+use super::{AccessError, Actor, Audience, PendingActor, stored};
+
+/// The actor a resolved session stands for. Its kind and abilities are those of the stored role.
+fn actor_of(who: Authenticated) -> Actor {
+    let (kind, abilities) = stored::institution(who.role);
+    Actor::new(who.user_id, kind, abilities, who.session_id, who.audience)
+}
 
 /// A request's session, resolved by whoever holds the sessions.
 #[derive(Debug, Clone)]
@@ -42,12 +48,7 @@ impl<S: ActorSource> FromRequestParts<S> for Actor {
         if who.must_change_password {
             return Err(AccessError::PasswordChangeRequired.into());
         }
-        Ok(Actor::new(
-            who.user_id,
-            who.role,
-            who.session_id,
-            who.audience,
-        ))
+        Ok(actor_of(who))
     }
 }
 
@@ -58,11 +59,6 @@ impl<S: ActorSource> FromRequestParts<S> for PendingActor {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let who = state.authenticate(parts).await?;
-        Ok(Self(Actor::new(
-            who.user_id,
-            who.role,
-            who.session_id,
-            who.audience,
-        )))
+        Ok(Self(actor_of(who)))
     }
 }

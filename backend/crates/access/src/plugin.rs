@@ -9,7 +9,7 @@ use axum::http::request::Parts;
 use common::{ApiError, Role, text_enum};
 use uuid::Uuid;
 
-use crate::{AccessError, Actor, CourseAccess, CourseRole};
+use crate::{AccessError, Actor, CourseAccess, CourseRole, stored, visible_role};
 
 /// What an administrator may grant a plugin. A scope is the whole of what one kind of call may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -213,7 +213,7 @@ pub struct PluginUser {
 pub fn plugin_user(actor: &Actor) -> PluginUser {
     PluginUser {
         id: actor.user_id(),
-        role: actor.role(),
+        role: stored::role_of(actor.kind(), actor.abilities()),
     }
 }
 
@@ -236,16 +236,14 @@ pub fn authorize_plugin_route(
     route: PluginRoute<'_>,
     course: Option<CourseAccess>,
 ) -> Result<(), AccessError> {
-    let role = actor.role();
+    let role = stored::role_of(actor.kind(), actor.abilities());
     if !route.roles.contains(&role) {
         return Err(AccessError::Denied);
     }
     if route.course_roles.is_empty() || role == Role::Admin {
         return Ok(());
     }
-    let held = course
-        .map(|access| access.for_actor(actor))
-        .and_then(|access| access.role);
+    let held = course.and_then(|access| visible_role(actor, access));
     match held {
         Some(held) if route.course_roles.contains(&held) => Ok(()),
         _ => Err(AccessError::Denied),

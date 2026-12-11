@@ -1,6 +1,8 @@
 use uuid::Uuid;
 
-use common::{Role, text_enum};
+use common::{Kind, text_enum};
+
+use crate::AbilitySet;
 
 /// Which door a session came through (ADR-0095). A session never changes audience. Administration
 /// needs the console; everything else works from either.
@@ -19,16 +21,24 @@ text_enum!(Audience { App => "app", Console => "console" });
 #[derive(Debug, Clone)]
 pub struct Actor {
     user_id: Uuid,
-    role: Role,
+    kind: Kind,
+    abilities: AbilitySet,
     session_id: Uuid,
     audience: Audience,
 }
 
 impl Actor {
-    pub(crate) fn new(user_id: Uuid, role: Role, session_id: Uuid, audience: Audience) -> Self {
+    pub(crate) fn new(
+        user_id: Uuid,
+        kind: Kind,
+        abilities: AbilitySet,
+        session_id: Uuid,
+        audience: Audience,
+    ) -> Self {
         Self {
             user_id,
-            role,
+            kind,
+            abilities,
             session_id,
             audience,
         }
@@ -48,9 +58,14 @@ impl Actor {
         self.audience
     }
 
-    /// Roles are read only by `policy`; everything else asks `access::authorize`.
-    pub(crate) fn role(&self) -> Role {
-        self.role
+    /// The kind and the institution abilities are read only by `access`; everything else asks
+    /// `access::authorize`.
+    pub(crate) fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub(crate) fn abilities(&self) -> AbilitySet {
+        self.abilities
     }
 }
 
