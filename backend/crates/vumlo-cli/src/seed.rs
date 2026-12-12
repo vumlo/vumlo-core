@@ -8,7 +8,7 @@
 
 use anyhow::{Context, bail};
 use auth::{Email, PersonName, TemporaryPassword};
-use common::Role;
+use common::Kind;
 use serde_json::{Value, json};
 use sqlx::types::Decimal;
 use uuid::Uuid;
@@ -23,14 +23,17 @@ struct Person {
     email: &'static str,
     name: &'static str,
     surname: &'static str,
-    role: Role,
+    kind: Kind,
+    /// The institution roles the person holds, by catalog id.
+    roles: &'static [Uuid],
 }
 
 const TEACHER: Person = Person {
     email: "maria.kovalenko@demo.vumlo.example",
     name: "Maria",
     surname: "Kovalenko",
-    role: Role::Teacher,
+    kind: Kind::Staff,
+    roles: &[roles::ids::INSTITUTION_TEACHER],
 };
 
 const STUDENTS: [(Person, &str, &str); 3] = [
@@ -39,7 +42,8 @@ const STUDENTS: [(Person, &str, &str); 3] = [
             email: "olena.shevchenko@demo.vumlo.example",
             name: "Olena",
             surname: "Shevchenko",
-            role: Role::Student,
+            kind: Kind::Student,
+            roles: &[],
         },
         "10",
         "Full marks. Well done.",
@@ -49,7 +53,8 @@ const STUDENTS: [(Person, &str, &str); 3] = [
             email: "taras.bondar@demo.vumlo.example",
             name: "Taras",
             surname: "Bondar",
-            role: Role::Student,
+            kind: Kind::Student,
+            roles: &[],
         },
         "7",
         "Good. Look again at question 2.",
@@ -59,7 +64,8 @@ const STUDENTS: [(Person, &str, &str); 3] = [
             email: "iryna.melnyk@demo.vumlo.example",
             name: "Iryna",
             surname: "Melnyk",
-            role: Role::Student,
+            kind: Kind::Student,
+            roles: &[],
         },
         "4",
         "Come and see me before the next lesson.",
@@ -163,7 +169,6 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
         let email = Email::parse(person.email).context("a demo email")?;
         let name = PersonName::name(person.name).context("a demo name")?;
         let surname = PersonName::surname(person.surname).context("a demo surname")?;
-        let (kind, role_id) = roles::ids::of_role(person.role);
         sqlx::query!(
             "INSERT INTO auth.users (id, email, name, surname, kind, must_change_password, email_verified_at)
              VALUES ($1, $2, $3, $4, $5, true, now())",
@@ -171,7 +176,7 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
             email.as_str(),
             name.as_str(),
             surname.as_str(),
-            kind.as_str()
+            person.kind.as_str()
         )
         .execute(&mut *tx)
         .await
@@ -179,7 +184,7 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
         sqlx::query!(
             "INSERT INTO auth.user_roles (user_id, role_id) SELECT $1, unnest($2::uuid[])",
             id,
-            role_id.as_slice()
+            person.roles
         )
         .execute(&mut *tx)
         .await?;
@@ -341,7 +346,7 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
     for (person, password) in &people {
         println!(
             "  {:<8} {:<40} {}",
-            person.role.as_str(),
+            person.kind.as_str(),
             person.email,
             password.expose()
         );

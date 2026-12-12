@@ -2,9 +2,9 @@ mod account;
 
 use std::fmt;
 
-use access::{AbilitySet, Audience, role_of};
+use access::{AbilitySet, Audience};
 use chrono::{DateTime, Duration, Utc};
-use common::{Kind, Role, text_enum};
+use common::{Kind, text_enum};
 // The value types of an account are shared with `vumlo-cli`, which creates accounts too.
 pub(crate) use account::random_base64url;
 pub use account::{
@@ -94,6 +94,8 @@ pub struct User {
     pub name: String,
     pub surname: String,
     pub kind: Kind,
+    /// The institution roles the person holds, by catalog id, sorted.
+    pub roles: Vec<Uuid>,
     /// What the person's institution roles give them, as the catalog says now.
     pub abilities: AbilitySet,
     pub status: UserStatus,
@@ -102,20 +104,21 @@ pub struct User {
 }
 
 impl User {
-    /// The institution role the API shows (ADR-0101, until PR 3): derived, not stored.
-    pub fn role(&self) -> Role {
-        role_of(self.kind, self.abilities)
+    /// Does the person hold this institution role?
+    pub fn holds(&self, role_id: Uuid) -> bool {
+        self.roles.contains(&role_id)
     }
 }
 
-/// People by institution role, and how many are disabled (ADR-0053).
+/// People by kind and by institution role, and how many are disabled (ADR-0053).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleCounts {
+pub struct PeopleCounts {
     pub all: i64,
     pub student: i64,
-    pub teacher: i64,
-    pub admin: i64,
+    pub staff: i64,
     pub disabled: i64,
+    /// For each role that someone holds, how many do; a person with two roles is counted in both.
+    pub by_role: Vec<(Uuid, i64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +134,9 @@ pub struct SessionInfo {
 /// Which users `list_users` returns. Empty means all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserFilter {
-    pub role: Option<Role>,
+    pub kind: Option<Kind>,
+    /// Only people who hold this institution role.
+    pub role_id: Option<Uuid>,
     pub status: Option<UserStatus>,
     /// Case-insensitive substring of the email.
     pub email_contains: Option<String>,
@@ -142,7 +147,9 @@ pub struct UserFilter {
 pub struct UserUpdate {
     pub name: Option<PersonName>,
     pub surname: Option<PersonName>,
-    pub role: Option<Role>,
+    pub kind: Option<Kind>,
+    /// Replaces the institution roles held; `None` leaves them.
+    pub roles: Option<Vec<Uuid>>,
     pub status: Option<UserStatus>,
 }
 

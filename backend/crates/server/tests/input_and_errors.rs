@@ -5,7 +5,7 @@ mod common;
 
 use std::time::Duration;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Env, db_test, essay, id_of, wait_until_blocked};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;

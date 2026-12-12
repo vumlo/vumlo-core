@@ -7,9 +7,13 @@ description = "The role catalog (ADR-0101): roles on three levels, the abilities
 
 [dependencies]
 access.workspace = true
+api-types.workspace = true
+axum.workspace = true
 common.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

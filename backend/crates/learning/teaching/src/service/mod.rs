@@ -38,7 +38,7 @@ use access::{
     course_role_allowed, implicit_course_owner,
 };
 use auth::{self, AuthError, UserStatus};
-use common::{Page, PageParams};
+use common::{Kind, Page, PageParams};
 use events::{self, AuditEntry, Event, EventsError};
 use org::{self, GroupOption, OrgError};
 
@@ -240,7 +240,7 @@ async fn insert_owned_course(
     let creator = auth::find_user_shared(conn, actor.user_id())
         .await?
         .ok_or(TeachingError::UserNotFound)?;
-    if creator.status == UserStatus::Disabled || creator.role() == common::Role::Student {
+    if creator.status == UserStatus::Disabled || creator.kind == Kind::Student {
         return Err(TeachingError::Forbidden(AccessError::Denied));
     }
     let course = repo::insert_copy(
@@ -534,7 +534,7 @@ pub async fn put_member(
     if user.status == UserStatus::Disabled {
         return Err(TeachingError::UserDisabled);
     }
-    if !course_role_allowed(user.role(), role) {
+    if !course_role_allowed(user.kind, user.abilities, role) {
         return Err(TeachingError::RoleNotAllowed);
     }
     repo::upsert_membership(conn, course_id, user_id, role).await?;
@@ -639,12 +639,10 @@ pub async fn transfer_ownership(
     let user = auth::find_user_shared(conn, new_owner_id)
         .await?
         .ok_or(TeachingError::UserNotFound)?;
-    if user.status == UserStatus::Disabled
-        || !matches!(user.role(), common::Role::Teacher | common::Role::Admin)
-    {
+    if user.status == UserStatus::Disabled || user.kind != Kind::Staff {
         return Err(TeachingError::OwnerNotAllowed);
     }
-    if user.role() == common::Role::Teacher {
+    if course_role_allowed(user.kind, user.abilities, CourseRole::Teacher) {
         repo::upsert_membership(conn, course_id, new_owner_id, CourseRole::Teacher).await?;
         repo::delete_exclusion(conn, course_id, new_owner_id).await?;
         enrollment_changed(conn, course_id, [new_owner_id]).await?;

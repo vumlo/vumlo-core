@@ -6,7 +6,7 @@ mod common;
 
 use std::time::Duration;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Env, db_test, wait_until_blocked};
 use serde_json::json;
 

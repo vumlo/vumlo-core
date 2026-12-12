@@ -2,7 +2,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Http, Resp, db_test, id_of, seed_and_login};
 use serde_json::{Value, json};
 use sqlx::PgPool;

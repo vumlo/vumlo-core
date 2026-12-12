@@ -19,8 +19,8 @@ pub use model::{
     UserFilter, UserStatus, UserUpdate, hash,
 };
 pub use routes::{
-    CONSOLE_COOKIE_NAME, COOKIE_NAME, SetupError, api_role, api_status, api_user,
-    authenticate_request, domain_role, domain_status, router,
+    CONSOLE_COOKIE_NAME, COOKIE_NAME, SetupError, api_person_kind, api_status, api_user,
+    authenticate_request, domain_person_kind, domain_status, router,
 };
 pub use service::{
     AppliedUserUpdate, AuthError, HashGate, LoginThrottle, PruneReport, admin_for_cli,
@@ -30,4 +30,4 @@ pub use service::{
 };
 pub use state::AuthState;
 #[cfg(feature = "testing")]
-pub use test_support::create_user_unaudited_for_tests;
+pub use test_support::{create_user_unaudited_for_tests, roles_for_tests};

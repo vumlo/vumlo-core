@@ -3,7 +3,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{ADMIN_ORIGIN, Env, ORIGIN, PASSWORD, db_test};
 use serde_json::json;
 use sqlx::PgPool;
@@ -62,7 +62,9 @@ async fn an_admin_signs_in_to_the_console_and_gets_the_console_cookie() {
         }
         assert!(!cookie.to_lowercase().contains("domain"), "{cookie}");
         assert_eq!(response.header("cache-control"), "no-store");
-        assert_eq!(response.json()["role"], "admin");
+        let person = response.json();
+        assert_eq!(person["kind"], "staff");
+        assert_eq!(person["roles"], serde_json::json!([roles::ids::FULL_ADMIN]));
         let row = sqlx::query!("SELECT kind, audience FROM auth.sessions")
             .fetch_one(&pool)
             .await

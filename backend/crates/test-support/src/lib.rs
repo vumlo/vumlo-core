@@ -132,8 +132,9 @@ async fn sweep(admin: &PgConnectOptions) {
 
 /// Inserts a user and returns the id, for the test of a layer below `auth` that needs a user to
 /// point at (the actor of an audit row). Raw SQL on purpose: such a layer cannot name `auth`. `role`
-/// is the institution role of the API: `admin` and `teacher` are staff holding the built-in role of
-/// that key (`full_admin` for `admin`), `student` is a student holding none.
+/// is a test shorthand, not a role of the API (which names none): `admin` and `teacher` are staff
+/// holding the built-in role of that key (`full_admin` for `admin`), `student` is a student holding
+/// none.
 pub async fn insert_user(pool: &PgPool, email: &str, role: &str) -> Uuid {
     let id = Uuid::now_v7();
     let (kind, key) = match role {

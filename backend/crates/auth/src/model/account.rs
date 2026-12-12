@@ -10,7 +10,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::Rng;
 
-use common::Role;
+use common::Kind;
+use uuid::Uuid;
 
 pub const PASSWORD_MAX_LEN: usize = 128;
 const EMAIL_MAX_LEN: usize = 254;
@@ -41,7 +42,9 @@ pub struct NewUser {
     pub email: Email,
     pub name: PersonName,
     pub surname: PersonName,
-    pub role: Role,
+    pub kind: Kind,
+    /// The institution roles the person holds from the start, by catalog id.
+    pub roles: Vec<Uuid>,
 }
 
 /// A trimmed, lowercased address with basic syntax checks. Delivery is proven by verification, not here.

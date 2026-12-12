@@ -1,8 +1,8 @@
 use super::*;
 use crate::tests::db_test;
 use access::Actor;
+use access::test_support::Role;
 use auth::{self, AuthError, Email, NewUser, PersonName};
-use common::Role;
 use teaching::{self, TeachingError};
 use test_support::wait_until_blocked;
 use uuid::Uuid;
@@ -16,7 +16,8 @@ async fn admin_actor(pool: &sqlx::PgPool, email: &str) -> Actor {
             email: Email::parse(email).unwrap(),
             name: PersonName::name("Admin").unwrap(),
             surname: PersonName::surname("Admin").unwrap(),
-            role: Role::Admin,
+            kind: Role::Admin.kind(),
+            roles: auth::roles_for_tests(Role::Admin),
         },
         hash,
     )
@@ -33,7 +34,8 @@ async fn admin_actor(pool: &sqlx::PgPool, email: &str) -> Actor {
 
 fn demote() -> UserUpdate {
     UserUpdate {
-        role: Some(Role::Teacher),
+        kind: Some(Role::Teacher.kind()),
+        roles: Some(auth::roles_for_tests(Role::Teacher)),
         ..UserUpdate::default()
     }
 }
@@ -74,14 +76,21 @@ async fn concurrent_demotions_cannot_remove_every_admin() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!((a_now.role(), b_now.role()), (Role::Admin, Role::Teacher));
+        assert_eq!(
+            (&a_now.roles, &b_now.roles),
+            (
+                &auth::roles_for_tests(Role::Admin),
+                &auth::roles_for_tests(Role::Teacher)
+            )
+        );
     })
     .await;
 }
 
 fn to_student() -> UserUpdate {
     UserUpdate {
-        role: Some(Role::Student),
+        kind: Some(Role::Student.kind()),
+        roles: Some(auth::roles_for_tests(Role::Student)),
         ..UserUpdate::default()
     }
 }
@@ -95,7 +104,8 @@ async fn teacher_actor(pool: &sqlx::PgPool, email: &str) -> Actor {
             email: Email::parse(email).unwrap(),
             name: PersonName::name("Teacher").unwrap(),
             surname: PersonName::surname("Teacher").unwrap(),
-            role: Role::Teacher,
+            kind: Role::Teacher.kind(),
+            roles: auth::roles_for_tests(Role::Teacher),
         },
         hash,
     )

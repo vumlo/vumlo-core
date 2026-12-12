@@ -418,7 +418,7 @@ async fn admin_create_makes_an_admin_who_can_log_in_and_audits_it() {
         );
         assert_eq!(
             audit_meta(&pool, "user.create").await,
-            json!({"role": "admin"})
+            json!({"kind": "staff", "roles": [roles::ids::FULL_ADMIN]})
         );
 
         // The real server accepts the password the CLI hashed.

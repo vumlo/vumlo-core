@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\", abilities AS \"abilities!\",\n                  status AS \"status!: UserStatus\",\n                  email_verified_at IS NOT NULL AS \"email_verified!\"\n           FROM auth.accounts WHERE email = $1",
+  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\", role_ids AS \"role_ids!\", abilities AS \"abilities!\",\n                  status AS \"status!: UserStatus\",\n                  must_change_password AS \"must_change_password!\", created_at AS \"created_at!\"\n           FROM auth.accounts WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "role_ids!",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "role_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "abilities!",
         "type_info": "TextArray",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "status!: UserStatus",
         "type_info": "Text",
         "origin": {
@@ -81,15 +92,31 @@
         }
       },
       {
-        "ordinal": 7,
-        "name": "email_verified!",
+        "ordinal": 8,
+        "name": "must_change_password!",
         "type_info": "Bool",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "must_change_password"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -100,8 +127,10 @@
       true,
       true,
       true,
-      null
+      true,
+      true,
+      true
     ]
   },
-  "hash": "0148f63684dc66db1ab7a6add4a3193a431c2067e7741234f91ddaee8d300018"
+  "hash": "ee6dd1ef628d3be0a01042f0094eceb78e131b311bafac05ae0ef2693ca67bb8"
 }

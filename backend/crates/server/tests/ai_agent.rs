@@ -8,7 +8,7 @@ mod common;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use ::common::Role;
+use ::access::test_support::Role;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -1663,7 +1663,7 @@ async fn a_password_reset_shows_the_temporary_password_once_to_the_admin_and_to_
         let reset = admin_proposes(&c, &admin, tool("reset_password", json!({"user_id": c.student.id}))).await;
         let proposal = &reset["proposals"][0];
         assert_eq!(proposal["facts"]["email"], "s@x.edu");
-        assert_eq!(proposal["facts"]["role"], "student");
+        assert_eq!(proposal["facts"]["kind"], "student");
         assert!(proposal["facts"].get("password").is_none() && proposal["facts"].get("temporary_password").is_none());
         assert_eq!(c.env.ok("GET", &c.student.token, "/me", None, 200).await["email"], "s@x.edu");
         assert_eq!(audited().await, 0, "the dry run leaves nothing, not even a signed-out student");

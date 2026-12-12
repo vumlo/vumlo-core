@@ -14,6 +14,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{LearningError, items};
+use access::test_support::Role;
 use access::{Actor, CourseRole};
 use activity::EffectiveProfiles;
 use activity::MaxPoints;
@@ -23,7 +24,7 @@ use assessment::{
     student_attempts,
 };
 use auth::{self, Email, NewUser, PersonName};
-use common::{PageParams, Role};
+use common::PageParams;
 use content::{
     Assignment, ContentTitle, ItemPatch, ItemRules, OnDeadline, SettingsPatch, SubmissionSettings,
 };
@@ -70,7 +71,8 @@ async fn fixture(pool: PgPool, settings: SubmissionSettings) -> Fixture {
                 email: Email::parse(email).unwrap(),
                 name: PersonName::name("Test").unwrap(),
                 surname: PersonName::surname("User").unwrap(),
-                role,
+                kind: role.kind(),
+                roles: auth::roles_for_tests(role),
             },
             hash.clone(),
         )

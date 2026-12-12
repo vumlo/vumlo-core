@@ -436,7 +436,7 @@ async fn install_configurable(pool: &PgPool, id: &str) -> Installed {
 async fn a_course(pool: &PgPool) -> Uuid {
     let owner =
         test_support::insert_user(pool, &format!("{}@x.edu", Uuid::now_v7()), "teacher").await;
-    let actor = Actor::for_tests(owner, common::Role::Teacher, Uuid::now_v7());
+    let actor = Actor::for_tests(owner, access::test_support::Role::Teacher, Uuid::now_v7());
     let mut conn = pool.acquire().await.unwrap();
     let title = teaching::CourseTitle::parse("Course").unwrap();
     teaching::create_course(&mut conn, &actor, title, None, None)

@@ -13,13 +13,13 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{LearningError, items};
+use access::test_support::Role;
 use access::{Actor, CourseRole};
 use activity::EffectiveProfiles;
 use activity::MaxPoints;
 use activity::types::text;
 use auth::{self, Email, NewUser, PersonName};
 use common::PageParams;
-use common::Role;
 use content::{
     self, Assignment, ContentError, ContentTitle, ItemPatch, ItemRules, SubmissionSettings,
 };
@@ -62,7 +62,8 @@ async fn fixture_worth(pool: PgPool, points: &str) -> Fixture {
                 email: Email::parse(email).unwrap(),
                 name: PersonName::name("Test").unwrap(),
                 surname: PersonName::surname("User").unwrap(),
-                role,
+                kind: role.kind(),
+                roles: auth::roles_for_tests(role),
             },
             hash.clone(),
         )

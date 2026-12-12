@@ -21,7 +21,7 @@ pub use announcements::{
 };
 pub use cards::card_courses;
 
-use access::{Ability, AbilitySet, CourseRole, CourseStatus, role_of};
+use access::{Ability, CourseRole, CourseStatus};
 use common::Kind;
 
 /// A course together with the asking user's membership in it, if any, and the abilities (as text)
@@ -719,7 +719,7 @@ pub async fn search_candidates(
 ) -> Result<Vec<Candidate>, sqlx::Error> {
     let rows = sqlx::query!(
         r#"SELECT u.id AS "user_id!", u.name AS "name!", u.surname AS "surname!", u.email AS "email!",
-                  u.kind AS "kind!: Kind", u.abilities AS "abilities!"
+                  u.kind AS "kind!: Kind"
            FROM auth.people u
            WHERE u.status = 'active' AND NOT $4 = ANY(u.abilities)
              AND NOT EXISTS (SELECT 1 FROM teaching.effective_members m
@@ -744,7 +744,7 @@ pub async fn search_candidates(
             name: row.name,
             surname: row.surname,
             email: row.email,
-            role: role_of(row.kind, AbilitySet::from_names(&row.abilities)),
+            kind: row.kind,
         })
         .collect())
 }

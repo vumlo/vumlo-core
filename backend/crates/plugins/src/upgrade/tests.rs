@@ -1,6 +1,6 @@
 use crate::tests::db_test;
 use access::CourseScope;
-use common::Role;
+use access::test_support::Role;
 use serde_json::json;
 use sqlx::PgPool;
 use vumlo_config::Secret;

@@ -1,5 +1,5 @@
 use api_types::{
-    CreateUserRequest, CreateUserResponse, ListUsersQuery, Page, ProblemDetails,
+    CreateUserRequest, CreateUserResponse, ListUsersQuery, Page, ProblemDetails, RoleCount,
     TemporaryPasswordResponse, User, UserSummary,
 };
 use axum::Json;
@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use uuid::Uuid;
 
-use super::{api_user, domain_role, domain_status, no_store};
+use super::{api_user, domain_person_kind, domain_status, no_store};
 use crate::AuthState;
 use crate::model::{Email, NewUser, PersonName, TemporaryPassword, UserFilter};
 use crate::service::{self, AuthError};
@@ -48,7 +48,8 @@ pub async fn list_users(
     require_admin(&actor)?;
     let page = PageParams::new(query.cursor.as_deref(), query.limit)?;
     let filter = UserFilter {
-        role: query.role.map(domain_role),
+        kind: query.kind.map(domain_person_kind),
+        role_id: query.role_id,
         status: query.status.map(domain_status),
         email_contains: query.email,
     };
@@ -76,10 +77,11 @@ pub async fn list_users(
             content_type = "application/problem+json"),
         (status = 403, description = "Not an admin", body = ProblemDetails,
             content_type = "application/problem+json"),
-        (status = 409, description = "The email is already in use", body = ProblemDetails,
+        (status = 409, description = "The email is already in use, or a role gives more than \
+            the kind of person may hold (a student holds no staff role)", body = ProblemDetails,
             content_type = "application/problem+json"),
-        (status = 422, description = "Invalid email or name", body = ProblemDetails,
-            content_type = "application/problem+json"),
+        (status = 422, description = "Invalid email or name, or a role that is not an institution \
+            role", body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn create_user(
@@ -92,7 +94,8 @@ pub async fn create_user(
         email: Email::parse(&request.email).map_err(AuthError::from)?,
         name: PersonName::name(&request.name).map_err(AuthError::from)?,
         surname: PersonName::surname(&request.surname).map_err(AuthError::from)?,
-        role: domain_role(request.role),
+        kind: domain_person_kind(request.kind),
+        roles: request.roles,
     };
     let temporary = TemporaryPassword::generate();
     let hash = service::hash_password_gated(&state.hashing, temporary.expose()).await?;
@@ -155,7 +158,7 @@ pub async fn reset_password(
         .into_response())
 }
 
-/// People by institution role (every status), and how many are disabled. Admin only.
+/// People by kind and by institution role (every status), and how many are disabled. Admin only.
 #[utoipa::path(
     get,
     path = "/admin/users/summary",
@@ -178,8 +181,12 @@ pub async fn user_summary(
     Ok(Json(UserSummary {
         all: counts.all,
         student: counts.student,
-        teacher: counts.teacher,
-        admin: counts.admin,
+        staff: counts.staff,
         disabled: counts.disabled,
+        by_role: counts
+            .by_role
+            .into_iter()
+            .map(|(role_id, count)| RoleCount { role_id, count })
+            .collect(),
     }))
 }

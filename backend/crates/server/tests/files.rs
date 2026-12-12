@@ -9,7 +9,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, Resp, db_test, id_of};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

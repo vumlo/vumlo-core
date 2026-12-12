@@ -2,8 +2,9 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Http, Resp, db_test, seed_and_login};
+use roles::ids::{FULL_ADMIN, INSTITUTION_TEACHER};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -121,7 +122,7 @@ async fn creating_a_user_is_audited_without_the_password_or_the_email() {
                 "/admin/users",
                 Some(
                     json!({"email": "new@x.edu", "name": "Ada", "surname": "Lovelace",
-                            "role": "teacher"}),
+                            "kind": "staff", "roles": [INSTITUTION_TEACHER]}),
                 ),
             )
             .await;
@@ -132,7 +133,13 @@ async fn creating_a_user_is_audited_without_the_password_or_the_email() {
 
         let rows = w.rows().await;
         assert_eq!(rows.len(), 1);
-        assert_row(&rows[0], &w, "user.create", id, json!({"role": "teacher"}));
+        assert_row(
+            &rows[0],
+            &w,
+            "user.create",
+            id,
+            json!({"kind": "staff", "roles": [INSTITUTION_TEACHER]}),
+        );
         assert_clean(&rows, &[&temporary, "Ada", "Lovelace"]);
     })
     .await;
@@ -148,7 +155,8 @@ async fn renaming_changing_the_role_and_disabling_are_audited_one_row_each() {
         let response = w
             .patch(
                 target,
-                json!({"name": "Grace", "surname": "Hopper", "role": "teacher", "status": "disabled"}),
+                json!({"name": "Grace", "surname": "Hopper", "kind": "staff",
+                        "roles": [INSTITUTION_TEACHER], "status": "disabled"}),
             )
             .await;
         assert_eq!(response.status, 200);
@@ -166,7 +174,8 @@ async fn renaming_changing_the_role_and_disabling_are_audited_one_row_each() {
             &w,
             "user.role_change",
             target,
-            json!({"from": "student", "to": "teacher"}),
+            json!({"from": {"kind": "student", "roles": []},
+                   "to": {"kind": "staff", "roles": [INSTITUTION_TEACHER]}}),
         );
         assert_row(&rows[2], &w, "user.disable", target, json!({}));
 
@@ -178,7 +187,10 @@ async fn renaming_changing_the_role_and_disabling_are_audited_one_row_each() {
             w.patch(target, json!({"name": "Grace M."})).await.status,
             200
         );
-        assert_eq!(w.patch(target, json!({"role": "admin"})).await.status, 200);
+        assert_eq!(
+            w.patch(target, json!({"roles": [FULL_ADMIN]})).await.status,
+            200
+        );
         let rows = w.rows().await;
         assert_eq!(rows.len(), 6);
         assert_row(&rows[3], &w, "user.enable", target, json!({}));
@@ -194,7 +206,8 @@ async fn renaming_changing_the_role_and_disabling_are_audited_one_row_each() {
             &w,
             "user.role_change",
             target,
-            json!({"from": "teacher", "to": "admin"}),
+            json!({"from": {"kind": "staff", "roles": [INSTITUTION_TEACHER]},
+                   "to": {"kind": "staff", "roles": [FULL_ADMIN]}}),
         );
         assert_clean(&rows, &["Grace", "Hopper"]);
     })
@@ -240,7 +253,7 @@ async fn a_change_that_changes_nothing_is_not_audited() {
         let same = w
             .patch(
                 w.student.0,
-                json!({"name": name, "role": "student", "status": "active"}),
+                json!({"name": name, "kind": "student", "roles": [], "status": "active"}),
             )
             .await;
         assert_eq!(same.status, 200);
@@ -258,23 +271,26 @@ async fn a_refused_or_failed_write_is_not_audited() {
         let unknown = Uuid::now_v7();
 
         // The last active admin cannot be demoted or disabled.
-        w.patch(w.admin.0, json!({"role": "teacher"}))
+        w.patch(w.admin.0, json!({"roles": [INSTITUTION_TEACHER]}))
             .await
             .problem(409);
         w.patch(w.admin.0, json!({"status": "disabled"}))
             .await
             .problem(409);
         // Even together with a change that alone would be fine: nothing of it stays.
-        w.patch(w.admin.0, json!({"name": "Changed", "role": "teacher"}))
-            .await
-            .problem(409);
+        w.patch(
+            w.admin.0,
+            json!({"name": "Changed", "roles": [INSTITUTION_TEACHER]}),
+        )
+        .await
+        .problem(409);
         // An email in use, bad fields, an unknown user.
         let duplicate =
-            json!({"email": "teacher@x.edu", "name": "A", "surname": "B", "role": "student"});
+            json!({"email": "teacher@x.edu", "name": "A", "surname": "B", "kind": "student"});
         w.as_admin("POST", "/admin/users", Some(duplicate))
             .await
             .problem(409);
-        let bad = json!({"email": "not-an-email", "name": "A", "surname": "B", "role": "student"});
+        let bad = json!({"email": "not-an-email", "name": "A", "surname": "B", "kind": "student"});
         w.as_admin("POST", "/admin/users", Some(bad))
             .await
             .problem(422);
@@ -317,13 +333,13 @@ async fn a_non_admin_is_refused_and_nothing_is_audited() {
     db_test(async |pool| {
         let w = world(pool).await;
         let target = w.student.0;
-        let create = json!({"email": "new@x.edu", "name": "A", "surname": "B", "role": "student"});
+        let create = json!({"email": "new@x.edu", "name": "A", "surname": "B", "kind": "student"});
         let calls: Vec<(&str, String, Option<Value>)> = vec![
             ("POST", "/admin/users".into(), Some(create)),
             (
                 "PATCH",
                 format!("/admin/users/{target}"),
-                Some(json!({"role": "admin"})),
+                Some(json!({"kind": "staff", "roles": [FULL_ADMIN]})),
             ),
             (
                 "POST",

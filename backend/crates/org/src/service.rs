@@ -20,7 +20,7 @@ use access::{
     unit_role_allowed,
 };
 use auth::{self, AuthError};
-use common::{CANDIDATE_LIMIT, CANDIDATE_MIN_CHARS, Page, PageParams, like_pattern};
+use common::{CANDIDATE_LIMIT, CANDIDATE_MIN_CHARS, Kind, Page, PageParams, like_pattern};
 use events::{self, AuditEntry, Event, EventsError};
 use roles::RolesError;
 use vumlo_config::InstitutionMode;
@@ -454,18 +454,18 @@ async fn check_new_members(
         .filter(|id| !members.contains(id))
         .copied()
         .collect();
-    let roles: HashMap<Uuid, common::Role> = auth::find_users(conn, &others)
+    let kinds: HashMap<Uuid, Kind> = auth::find_users(conn, &others)
         .await?
         .into_iter()
-        .map(|user| (user.id, user.role()))
+        .map(|user| (user.id, user.kind))
         .collect();
     let refused: Vec<(usize, MemberProblem)> = user_ids
         .iter()
         .enumerate()
         .filter(|(_, id)| !members.contains(id))
-        .filter_map(|(position, id)| match roles.get(id) {
+        .filter_map(|(position, id)| match kinds.get(id) {
             None => Some((position, MemberProblem::NoSuchUser)),
-            Some(role) if !group_role_allowed(*role) => {
+            Some(kind) if !group_role_allowed(*kind) => {
                 Some((position, MemberProblem::NotAStudent))
             }
             Some(_) => None,
@@ -1092,10 +1092,10 @@ pub async fn set_unit_role(
     let user = auth::find_user_shared(conn, user_id)
         .await?
         .ok_or(OrgError::MemberNotFound)?;
-    // The lock holds the person's institution role. The caller's grant is not decided by the
+    // The lock holds the person's kind. The caller's grant is not decided by the
     // person's row: it comes from the tree and the caller's own roles, and waiting on the lock
     // changes neither, so it is not checked again.
-    if !unit_role_allowed(user.role()) {
+    if !unit_role_allowed(user.kind) {
         return Err(OrgError::RoleNotAllowed);
     }
     let changed = repo::upsert_unit_role(conn, unit_id, user_id, role)

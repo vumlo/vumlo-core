@@ -8,7 +8,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Http, db_test, seed_and_login, spawn_app, test_settings};
 use events::Event;
 use server::modules;
