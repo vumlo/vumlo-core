@@ -165,7 +165,7 @@ pub async fn is_active_student(
     sqlx::query_scalar!(
         r#"SELECT EXISTS (
                SELECT 1 FROM teaching.effective_members
-               WHERE course_id = $1 AND user_id = $2 AND role = 'student'
+               WHERE course_id = $1 AND user_id = $2 AND class = 'learner'
            ) AS "active!""#,
         course_id,
         student_id
@@ -181,7 +181,7 @@ pub async fn active_student_ids(
     sqlx::query_scalar!(
         r#"SELECT user_id AS "user_id!"
            FROM teaching.effective_members
-           WHERE course_id = $1 AND role = 'student'
+           WHERE course_id = $1 AND class = 'learner'
            ORDER BY user_id"#,
         course_id
     )
@@ -199,7 +199,7 @@ pub async fn active_student_ids_page(
         r#"SELECT user_id AS "user_id!"
            FROM teaching.effective_members
            WHERE course_id = $1
-             AND role = 'student'
+             AND class = 'learner'
              AND ($2::uuid IS NULL OR user_id > $2)
            ORDER BY user_id
            LIMIT $3"#,
@@ -230,7 +230,7 @@ pub async fn active_students_matching(
            FROM teaching.effective_members m
            JOIN auth.people u ON u.id = m.user_id
            WHERE m.course_id = $1
-             AND m.role = 'student'
+             AND m.class = 'learner'
              AND ($2::text IS NULL
                   OR u.name ILIKE $2 ESCAPE '\'
                   OR u.surname ILIKE $2 ESCAPE '\'

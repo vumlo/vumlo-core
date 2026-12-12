@@ -19,23 +19,25 @@ pub async fn card_courses(
                   c.owner_id, c.term_id, c.unit_id, c.created_at, c.code, c.description,
                   t.name AS "term_name?", t.ends_on AS "term_ends?",
                   o.name AS "owner_name!", o.surname AS "owner_surname!",
-                  m.role AS "member_role?: CourseRole",
+                  rl.key AS "member_role?: CourseRole",
                   (SELECT count(*) FROM teaching.effective_members x
-                   WHERE x.course_id = c.id AND x.role = 'student') AS "student_count!",
+                   WHERE x.course_id = c.id AND x.class = 'learner') AS "student_count!",
                   (SELECT count(*) FROM teaching.effective_members x
-                   WHERE x.course_id = c.id AND x.role = 'assistant') AS "assistant_count!"
+                   WHERE x.course_id = c.id AND x.role_id = $2) AS "assistant_count!"
            FROM (SELECT course_id AS id FROM teaching.effective_members WHERE user_id = $1
                  UNION
                  SELECT id FROM teaching.courses WHERE owner_id = $1) mine
            JOIN teaching.courses c ON c.id = mine.id
            LEFT JOIN teaching.effective_members m ON m.course_id = c.id AND m.user_id = $1
+           LEFT JOIN roles.role_list rl ON rl.id = m.role_id
            LEFT JOIN org.term_list t ON t.id = c.term_id
            JOIN auth.people o ON o.id = c.owner_id
            WHERE c.kind = 'regular'
              AND (c.status IN ('published', 'archived') OR c.owner_id = $1
-                  OR m.role IN ('teacher', 'assistant'))
+                  OR m.class = 'staff')
            ORDER BY c.title, c.id"#,
-        user_id
+        user_id,
+        roles::ids::COURSE_ASSISTANT
     )
     .fetch_all(conn)
     .await?;

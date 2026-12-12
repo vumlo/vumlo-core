@@ -197,17 +197,19 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
     .execute(&mut *tx)
     .await?;
     sqlx::query!(
-        "INSERT INTO teaching.memberships (course_id, user_id, role) VALUES ($1, $2, 'teacher')",
+        "INSERT INTO teaching.memberships (course_id, user_id, role_id) VALUES ($1, $2, $3)",
         course,
-        teacher
+        teacher,
+        roles::ids::COURSE_TEACHER
     )
     .execute(&mut *tx)
     .await?;
     for student in &ids[1..] {
         sqlx::query!(
-            "INSERT INTO teaching.memberships (course_id, user_id, role) VALUES ($1, $2, 'student')",
+            "INSERT INTO teaching.memberships (course_id, user_id, role_id) VALUES ($1, $2, $3)",
             course,
-            student
+            student,
+            roles::ids::COURSE_STUDENT
         )
         .execute(&mut *tx)
         .await?;

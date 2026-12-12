@@ -411,7 +411,7 @@ pub async fn active_students(
     sqlx::query_scalar!(
         r#"SELECT user_id AS "user_id!"
            FROM teaching.effective_members
-           WHERE course_id = $1 AND role = 'student'"#,
+           WHERE course_id = $1 AND class = 'learner'"#,
         course_id
     )
     .fetch_all(conn)
