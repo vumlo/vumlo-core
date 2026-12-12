@@ -1,9 +1,8 @@
 //! SQL only. Every function takes the connection it runs on and never begins a transaction. This
 //! crate reads and writes the schema `plugins` and nothing else.
 
-use access::{CourseRole, CourseScope, Scope};
+use access::{ContractRole, CourseRole, CourseScope, Scope};
 use chrono::{DateTime, Utc};
-use common::Role;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -74,7 +73,7 @@ pub(crate) fn routes_of(value: &serde_json::Value) -> Vec<RouteSpec> {
                 path: text(entry, "path")?,
                 roles: list(entry, "roles")
                     .iter()
-                    .filter_map(|r| r.parse::<Role>().ok())
+                    .filter_map(|r| r.parse::<ContractRole>().ok())
                     .collect(),
                 course_roles: list(entry, "course_roles")
                     .iter()

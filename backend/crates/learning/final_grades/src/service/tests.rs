@@ -6,10 +6,11 @@ use sqlx::types::Decimal;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use access::test_support::Role;
 use access::{AccessError, Actor, Audience, CourseRole};
 use activity::{EffectiveProfiles, MaxPoints, types::no_submission};
 use auth::{self, Email, NewUser, PersonName};
-use common::{PageParams, Role};
+use common::PageParams;
 use content::{
     Assignment, ContentTitle, ItemRules, NewItemInput, begin_create_item, copy_course_content,
     create_module, finish_create_item, publish_item, publish_module,
@@ -55,7 +56,8 @@ async fn user_actor(
             email: Email::parse(email).unwrap(),
             name: PersonName::name(name).unwrap(),
             surname: PersonName::surname(surname).unwrap(),
-            role,
+            kind: role.kind(),
+            roles: auth::roles_for_tests(role),
         },
         hash,
     )

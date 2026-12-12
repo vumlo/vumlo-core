@@ -11,10 +11,11 @@ import {
   activeStudents, activeStudentUsers, canOf, canView, checkDocument, computeCourseStandings, contentTree, copyFinalPeriods, courseById, courseModeOf, decimal, defaultCompletionPolicy, dueIn,
   evaluateCourseCompletionForStudent, evaluateItemCompletion, fileSettings, flatItems, forbidden, formOf, gradebookSettingsOf, gradeOf, hasCompletedRuleForItem,
   hasFinalGradesInCourse, hasUnpublishedChanges, initDefaultFinalPeriod, isCourseComplete, isPublished, isStaff, itemById, itemVisibleToStudent, matchesProgressStatus, memberOf, moduleOf, notFound, ownerOf, paged, problem,
-  publicUser, publishedCourseTotal, purgeCourseFinalGrades, quizOf, recheckCourseProgress, removeFinalModuleReferences, removeRuleReferences, requireNotArchived, requireStaff, requireStaffAny, requireUser, requireView,
+  meOf, publicUser, publishedCourseTotal, purgeCourseFinalGrades, quizOf, recheckCourseProgress, removeFinalModuleReferences, removeRuleReferences, requireNotArchived, requireStaff, requireStaffAny, requireUser, requireView,
   resolveCompletionPolicy, SESSION_KEY, sessionUser, studentConfig, submissionOf, termEnded, termName, unitForNewCourse, userById, validateAccessRule,
   visibleTrackedItems, workItem, workStatus,
 } from "../logic";
+import { CATALOG, holdsFullAdmin } from "../roles";
 import { PASSWORD } from "../seed";
 
 const A = "/api/v1";
@@ -196,7 +197,7 @@ function itemFor(item: DbItem, staff: boolean, userId?: string): Item {
 function cards(userId: string): CourseCard[] {
   const db = getDb();
   const user = userById(userId);
-  const mine = db.courses.filter((c) => c.kind === "regular" && memberOf(c.id, userId) && (user.role !== "student" || c.status !== "draft"));
+  const mine = db.courses.filter((c) => c.kind === "regular" && memberOf(c.id, userId) && (user.kind !== "student" || c.status !== "draft"));
   return mine.map((c): CourseCard => {
     const m = memberOf(c.id, userId)!;
     const staff = isStaff(user, c);
@@ -280,7 +281,12 @@ export const coreHandlers = [
     localStorage.removeItem(SESSION_KEY);
     return new HttpResponse(null, { status: 204 });
   }),
-  http.get(`${A}/me`, () => HttpResponse.json(publicUser(requireUser()))),
+  http.get(`${A}/me`, () => HttpResponse.json(meOf(requireUser()))),
+  http.get(`${A}/roles`, ({ request }) => {
+    requireUser();
+    const level = new URL(request.url).searchParams.get("level");
+    return HttpResponse.json({ items: CATALOG.filter((r) => !level || r.level === level) });
+  }),
   http.post(`${A}/me/password`, async ({ request }) => {
     const u = requireUser();
     const b = (await request.json()) as { current_password?: string; new_password?: string };
@@ -320,7 +326,7 @@ export const coreHandlers = [
   http.get(`${A}/me/courses`, ({ request }) => {
     const u = requireUser();
     const db = getDb();
-    const list = db.courses.filter((c) => memberOf(c.id, u.id) && (u.role !== "student" || c.status !== "draft")).map(publicCourse);
+    const list = db.courses.filter((c) => memberOf(c.id, u.id) && (u.kind !== "student" || c.status !== "draft")).map(publicCourse);
     return paged(list, request);
   }),
   http.get(`${A}/me/course-cards`, () => HttpResponse.json({ items: cards(requireUser().id) })),
@@ -336,7 +342,7 @@ export const coreHandlers = [
   }),
   http.post(`${A}/templates/:id/courses`, async ({ request, params }) => {
     const u = requireUser();
-    if (u.role === "student") throw forbidden();
+    if (u.kind === "student") throw forbidden();
     const tpl = courseById(String(params.id));
     const b = (await request.json()) as { title?: string; unit_id?: string | null };
     const unitId = unitForNewCourse(u, b.unit_id);
@@ -347,7 +353,7 @@ export const coreHandlers = [
   }),
   http.post(`${A}/courses`, async ({ request }) => {
     const u = requireUser();
-    if (u.role === "student") throw forbidden();
+    if (u.kind === "student") throw forbidden();
     const b = (await request.json()) as { title?: string; term_id?: string | null; unit_id?: string | null };
     const title = (b.title ?? "").trim();
     if (!title) throw problem(422, "Validation failed", undefined, [{ field: "title", message: "Give the course a title" }]);
@@ -427,10 +433,10 @@ export const coreHandlers = [
   }),
   http.put(`${A}/courses/:id/owner`, async ({ request, params }) => {
     const { course, user } = requireStaff(String(params.id), null);
-    if (course.owner_id !== user.id && user.role !== "admin") throw forbidden();
+    if (course.owner_id !== user.id && !holdsFullAdmin(user)) throw forbidden();
     const b = (await request.json()) as { user_id: string };
     const target = userById(b.user_id);
-    if (target.role === "student") throw problem(422, "Validation failed", undefined, [{ field: "user_id", message: "The owner must be a teacher or an admin" }]);
+    if (target.kind === "student") throw problem(422, "Validation failed", undefined, [{ field: "user_id", message: "The owner must be a teacher or an admin" }]);
     const db = getDb();
     for (const m of db.members.filter((x) => x.course_id === course.id)) m.is_owner = m.user_id === target.id;
     if (!memberOf(course.id, target.id)) db.members.push({ course_id: course.id, user_id: target.id, role: "teacher", is_owner: true, source: "direct", group_label: null, left_on: null });
@@ -639,7 +645,7 @@ export const coreHandlers = [
     const items = getDb().users
       .filter((u) => u.status === "active" && !memberOf(course.id, u.id) && (!q || `${u.name} ${u.surname} ${u.email}`.toLowerCase().includes(q)))
       .slice(0, 8)
-      .map((u) => ({ user_id: u.id, name: u.name, surname: u.surname, email: u.email, role: u.role }));
+      .map((u) => ({ user_id: u.id, name: u.name, surname: u.surname, email: u.email, kind: u.kind }));
     return HttpResponse.json({ items });
   }),
   http.get(`${A}/courses/:id/groups`, ({ request, params }) => {

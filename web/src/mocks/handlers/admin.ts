@@ -1,7 +1,8 @@
 import { http, HttpResponse } from "msw";
 import { MOCK_NOW } from "@/lib/clock";
-import type { AdminCourse, AppPlatform, GroupOverview, TermStat, UserFacts } from "@/lib/api/types";
+import type { AdminCourse, AppPlatform, GroupOverview, Kind, TermStat, UserFacts } from "@/lib/api/types";
 import { auditRow, getDb, uid } from "../db";
+import { CATALOG } from "../roles";
 import { activeStudents, fullName, notFound, paged, problem, publicUser, requireAdmin, requireUser, userById } from "../logic";
 
 const A = "/api/v1";
@@ -23,10 +24,12 @@ export const adminHandlers = [
     requireAdmin();
     const q = new URL(request.url).searchParams;
     let list = getDb().users.slice();
-    const role = q.get("role");
+    const kind = q.get("kind");
+    const roleId = q.get("role_id");
     const status = q.get("status");
     const email = q.get("email")?.toLowerCase();
-    if (role) list = list.filter((u) => u.role === role);
+    if (kind) list = list.filter((u) => u.kind === kind);
+    if (roleId) list = list.filter((u) => u.roles.includes(roleId));
     if (status) list = list.filter((u) => u.status === status);
     if (email) list = list.filter((u) => u.email.includes(email) || fullName(u).toLowerCase().includes(email));
     return paged(list.sort((a, b) => a.created_at.localeCompare(b.created_at)).map(publicUser), request);
@@ -34,9 +37,12 @@ export const adminHandlers = [
   http.get(`${A}/admin/users/summary`, () => {
     requireAdmin();
     const u = getDb().users;
+    const by_role = CATALOG.filter((r) => r.level === "institution")
+      .map((r) => ({ role_id: r.id, count: u.filter((x) => x.roles.includes(r.id)).length }))
+      .filter((r) => r.count > 0);
     return HttpResponse.json({
-      all: u.length, student: u.filter((x) => x.role === "student").length, teacher: u.filter((x) => x.role === "teacher").length,
-      admin: u.filter((x) => x.role === "admin").length, disabled: u.filter((x) => x.status === "disabled").length,
+      all: u.length, student: u.filter((x) => x.kind === "student").length, staff: u.filter((x) => x.kind === "staff").length,
+      disabled: u.filter((x) => x.status === "disabled").length, by_role,
     });
   }),
   http.get(`${A}/admin/users/:id/facts`, ({ params }) => {
@@ -46,7 +52,8 @@ export const adminHandlers = [
     const line = (c: { id: string; code: string; title: string }) => ({ course_id: c.id, code: c.code, title: c.title });
     const regular = (id: string) => db.courses.find((c) => c.id === id && c.kind === "regular");
     const facts: UserFacts = {
-      role: u.role,
+      kind: u.kind,
+      roles: u.roles,
       status: u.status,
       created_at: u.created_at,
       last_login_at: u.last_sign_in,
@@ -59,7 +66,7 @@ export const adminHandlers = [
   }),
   http.post(`${A}/admin/users`, async ({ request }) => {
     const admin = requireAdmin();
-    const b = (await request.json()) as { email?: string; name?: string; surname?: string; role?: "admin" | "teacher" | "student" };
+    const b = (await request.json()) as { email?: string; name?: string; surname?: string; kind?: Kind; roles?: string[] };
     const errors: { field: string; message: string }[] = [];
     if (!b.name?.trim()) errors.push({ field: "name", message: "Enter a first name" });
     if (!b.surname?.trim()) errors.push({ field: "surname", message: "Enter a surname" });
@@ -70,24 +77,29 @@ export const adminHandlers = [
     if (db.users.some((u) => u.email === email)) throw problem(409, "Conflict", "There is already an account with this email");
     const temporary_password = tempPassword();
     const user = {
-      id: uid(`user:new:${db.users.length}:${email}`), email, name: b.name!.trim(), surname: b.surname!.trim(), role: b.role ?? "student", status: "active" as const,
+      id: uid(`user:new:${db.users.length}:${email}`), email, name: b.name!.trim(), surname: b.surname!.trim(), kind: b.kind ?? ("student" as Kind), roles: (b.roles ?? []).slice().sort(), status: "active" as const,
       must_change_password: true, created_at: MOCK_NOW.toISOString(), password: temporary_password, last_sign_in: null,
     };
     db.users.push(user);
-    record(admin, "user.create", { type: "user", id: user.id, label: fullName(user) }, { role: user.role });
+    record(admin, "user.create", { type: "user", id: user.id, label: fullName(user) }, { kind: user.kind, roles: user.roles });
     return HttpResponse.json({ user: publicUser(user), temporary_password }, { status: 201, headers: { "Cache-Control": "no-store" } });
   }),
   http.patch(`${A}/admin/users/:id`, async ({ request, params }) => {
     const admin = requireAdmin();
     const u = userById(String(params.id));
-    const b = (await request.json()) as { name?: string; surname?: string; role?: "admin" | "teacher" | "student"; status?: "active" | "disabled" };
+    const b = (await request.json()) as { name?: string; surname?: string; kind?: Kind; roles?: string[]; status?: "active" | "disabled" };
     const db = getDb();
-    if (b.role && b.role !== u.role) {
-      if (u.role === "teacher" && b.role === "student" && db.courses.some((c) => c.owner_id === u.id && c.kind === "regular")) {
+    const kind = b.kind ?? u.kind;
+    const roles = (b.roles ?? u.roles).slice().sort();
+    if (kind !== u.kind || roles.join() !== u.roles.join()) {
+      // A student holds no institution role (the server refuses it with 409), and a person who owns courses cannot become one.
+      if (kind === "student" && roles.length > 0) throw problem(409, "Conflict", "That role gives more than this kind of person may hold");
+      if (u.kind === "staff" && kind === "student" && db.courses.some((c) => c.owner_id === u.id && c.kind === "regular")) {
         throw problem(409, "Conflict", "This teacher owns courses. Give them to another teacher first.");
       }
-      record(admin, "user.role_change", { type: "user", id: u.id, label: fullName(u) }, { from: u.role, to: b.role });
-      u.role = b.role;
+      record(admin, "user.role_change", { type: "user", id: u.id, label: fullName(u) }, { from: { kind: u.kind, roles: u.roles }, to: { kind, roles } });
+      u.kind = kind;
+      u.roles = roles;
     }
     if (b.status && b.status !== u.status) {
       record(admin, b.status === "disabled" ? "user.disable" : "user.enable", { type: "user", id: u.id, label: fullName(u) });

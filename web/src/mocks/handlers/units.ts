@@ -138,11 +138,11 @@ export const unitHandlers = [
     const held = getDb().unitRoles[String(params.id)] ?? {};
     const q = (new URL(request.url).searchParams.get("q") ?? "").trim().toLowerCase();
     const items = getDb().users
-      .filter((u) => u.status === "active" && (u.role === "teacher" || u.role === "admin") && !(u.id in held))
+      .filter((u) => u.status === "active" && u.kind === "staff" && !(u.id in held))
       .filter((u) => q.length > 0 && `${u.name} ${u.surname} ${u.email}`.toLowerCase().includes(q))
       .sort((a, b) => a.surname.localeCompare(b.surname))
       .slice(0, 20)
-      .map((u) => ({ user_id: u.id, name: u.name, surname: u.surname, email: u.email, role: u.role }));
+      .map((u) => ({ user_id: u.id, name: u.name, surname: u.surname, email: u.email, kind: u.kind }));
     return HttpResponse.json({ items });
   }),
   http.get(`${A}/admin/unit-roles`, () => {

@@ -5,7 +5,7 @@ use ::events;
 use ::org;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use common::Role;
+use common::Kind;
 use server::app::{self, AppState};
 use server::modules;
 use sqlx::PgPool;
@@ -56,9 +56,13 @@ enum Command {
         /// Last name.
         #[arg(long)]
         surname: String,
-        /// admin, teacher or student.
+        /// student or staff.
         #[arg(long)]
-        role: Role,
+        kind: Kind,
+        /// An institution role the person holds, by its key (`full_admin`, `teacher`); repeat the
+        /// option for several. A student holds none.
+        #[arg(long = "role")]
+        roles: Vec<String>,
     },
 }
 
@@ -169,15 +173,28 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             name,
             surname,
         } => {
-            create_account(&pool, &settings, &email, &name, &surname, Role::Admin).await?;
+            let roles = vec![roles::ids::FULL_ADMIN];
+            create_account(
+                &pool,
+                &settings,
+                &email,
+                &name,
+                &surname,
+                Kind::Staff,
+                roles,
+            )
+            .await?;
         }
         Command::CreateUser {
             email,
             name,
             surname,
-            role,
+            kind,
+            roles,
         } => {
-            create_account(&pool, &settings, &email, &name, &surname, role).await?;
+            prepare_database(&pool, &settings).await?;
+            let roles = role_ids_by_key(&pool, &roles).await?;
+            create_account(&pool, &settings, &email, &name, &surname, kind, roles).await?;
         }
     }
     Ok(())
@@ -215,6 +232,23 @@ async fn record_mode(pool: &PgPool, settings: &Settings) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The ids of the institution roles with these keys, as the catalog has them now.
+async fn role_ids_by_key(pool: &PgPool, keys: &[String]) -> anyhow::Result<Vec<uuid::Uuid>> {
+    let mut conn = pool.acquire().await.context("cannot connect")?;
+    let catalog = roles::list(&mut conn, Some(access::Level::Institution))
+        .await
+        .context("cannot read the role catalog")?;
+    keys.iter()
+        .map(|key| {
+            catalog
+                .iter()
+                .find(|role| role.key.as_deref() == Some(key.as_str()))
+                .map(|role| role.id)
+                .with_context(|| format!("no institution role has the key {key}"))
+        })
+        .collect()
+}
+
 /// Creates a user with a temporary password (ADR-0017) and prints the password. This is the
 /// only time it is visible; the user must change it at first login.
 async fn create_account(
@@ -223,14 +257,16 @@ async fn create_account(
     email: &str,
     name: &str,
     surname: &str,
-    role: Role,
+    kind: Kind,
+    roles: Vec<uuid::Uuid>,
 ) -> anyhow::Result<()> {
     prepare_database(pool, settings).await?;
     let new = NewUser {
         email: Email::parse(email).context("invalid email")?,
         name: PersonName::name(name).context("invalid name")?,
         surname: PersonName::surname(surname).context("invalid surname")?,
-        role,
+        kind,
+        roles,
     };
     let temporary = TemporaryPassword::generate();
     // Hash before the transaction opens (ADR-0016).
@@ -242,8 +278,8 @@ async fn create_account(
         .await
         .context("cannot create the user")?;
     tx.commit().await.context("cannot commit")?;
-    tracing::info!(user_id = %user.id, role = role.as_str(), "user created");
-    println!("Created {} {}", role.as_str(), user.id);
+    tracing::info!(user_id = %user.id, kind = kind.as_str(), "user created");
+    println!("Created {} {}", kind.as_str(), user.id);
     println!("Temporary password: {}", temporary.expose());
     println!("It is shown only once and must be changed at first login.");
     Ok(())

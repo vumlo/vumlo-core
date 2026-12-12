@@ -25,6 +25,7 @@ import type {
   WorkStatus,
 } from "@/lib/api/types";
 import type { UnitAbility } from "@/lib/api/hooks/units";
+import { holdsFullAdmin } from "./roles";
 import { getDb, NOW_ISO, uid, type Db, type DbCourse, type DbFinalGrade, type DbFinalPeriod, type DbGrade, type DbItem, type DbMember, type DbSubmission, type DbUnit, type DbUser } from "./db";
 
 export const SESSION_KEY = "vumlo.mock.session";
@@ -53,11 +54,22 @@ export function requireUser(): DbUser {
 
 export function requireAdmin(): DbUser {
   const u = requireUser();
-  if (u.role !== "admin") throw notFound();
+  if (!holdsFullAdmin(u)) throw notFound();
   return u;
 }
 
 export const publicUser = ({ password: _password, last_sign_in: _last, ...u }: DbUser) => u;
+
+/** The abilities an administrator holds in the app, and the ones that only the console adds (ADR-0095). */
+const ADMIN_IN_APP = ["courses.view_all", "courses.create"];
+const ADMIN_IN_CONSOLE = ["people.manage", "roles.define"];
+
+/** `GET /me`: the person and what counts for them in this session. */
+export function meOf(user: DbUser) {
+  const admin = holdsFullAdmin(user);
+  const can = admin ? [...ADMIN_IN_APP, ...(consoleMode ? ADMIN_IN_CONSOLE : [])] : user.kind === "staff" ? ["courses.create"] : [];
+  return { ...publicUser(user), can, console: admin };
+}
 
 export function userById(id: string): DbUser {
   const u = getDb().users.find((x) => x.id === id);
@@ -104,8 +116,8 @@ export function unitInside(id: string, ancestor: string): boolean {
 
 /** What the user's roles on a unit and the units above it let them do, or null when no role covers it. A student holds none. */
 export function grantOn(user: DbUser, unitId: string): Set<UnitAbility> | null {
-  if (user.role === "student") return null;
-  if (user.role === "admin" && consoleMode) return new Set(ALL_ABILITIES);
+  if (user.kind === "student") return null;
+  if (holdsFullAdmin(user) && consoleMode) return new Set(ALL_ABILITIES);
   const { unitRoles, unitAbilities } = getDb();
   let held: Set<UnitAbility> | null = null;
   for (let id: string | null = unitId; id; id = unitById(id).parent_id) {
@@ -116,7 +128,7 @@ export function grantOn(user: DbUser, unitId: string): Set<UnitAbility> | null {
 }
 
 /** Only an administrator in the console (ADR-0095) manages a top-level unit. */
-export const isConsoleAdmin = (user: DbUser) => consoleMode && user.role === "admin";
+export const isConsoleAdmin = (user: DbUser) => consoleMode && holdsFullAdmin(user);
 
 /** The unit a new course is created in: none, or one the user may put courses into (`manage_courses`), as the server checks it. */
 export function unitForNewCourse(user: DbUser, raw: unknown): string | null {
@@ -135,7 +147,7 @@ export function unitGrantOf(user: DbUser, courseId: string): Set<UnitAbility> {
 
 /** Owner, enrolled teacher or assistant, or an administrator. */
 function onStaff(user: DbUser, course: DbCourse): boolean {
-  if (user.role === "admin") return true;
+  if (holdsFullAdmin(user)) return true;
   const m = memberOf(course.id, user.id);
   return !!m && (m.role === "teacher" || m.role === "assistant") && !m.left_on;
 }
@@ -150,7 +162,7 @@ export function canOf(user: DbUser, course: DbCourse): CourseCan {
   const staff = onStaff(user, course);
   const g = unitGrantOf(user, course.id);
   const m = memberOf(course.id, user.id);
-  const assistant = user.role !== "admin" && !!m && m.role === "assistant" && !m.left_on;
+  const assistant = !holdsFullAdmin(user) && !!m && m.role === "assistant" && !m.left_on;
   const can = staff
     ? {
         view_grades: true,
@@ -1008,7 +1020,7 @@ export function requireManageFinalGrades(courseId: string, user = requireUser())
   if (!canView(user, course)) throw notFound();
   const m = memberOf(course.id, user.id);
   const grant = unitGrantOf(user, course.id);
-  const allowed = user.role === "admin" || (!!m && m.role === "teacher" && !m.left_on) || grant.has("grade");
+  const allowed = holdsFullAdmin(user) || (!!m && m.role === "teacher" && !m.left_on) || grant.has("grade");
   if (!allowed) throw forbidden();
   requireNotArchived(course);
   return { course, user };

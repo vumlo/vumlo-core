@@ -3,7 +3,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, Resp, db_test, essay};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -321,7 +321,7 @@ async fn an_admin_answer_with_a_temporary_password_is_not_kept() {
         let env = Env::new(pool).await;
         let admin = env.user("admin@x.edu", Role::Admin).await;
         let user =
-            json!({"email": "new@x.edu", "name": "New", "surname": "Person", "role": "student"});
+            json!({"email": "new@x.edu", "name": "New", "surname": "Person", "kind": "student"});
         let created = post_with_key(
             &env,
             &admin.token,

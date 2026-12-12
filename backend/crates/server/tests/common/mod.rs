@@ -3,8 +3,8 @@
 
 pub mod google;
 
+use ::access::test_support::Role;
 use ::auth::{self, Email, TemporaryPassword};
-use ::common::Role;
 use server::app::{self, AppState};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -365,7 +365,7 @@ pub async fn seed_pending_user(pool: &PgPool, email: &str, role: Role) -> String
     let hash = auth::hash_password(temporary.expose()).await.expect("hash");
     let email = Email::parse(email).expect("email");
     let id = uuid::Uuid::now_v7();
-    let (kind, role_id) = roles::ids::of_role(role);
+    let (kind, role_ids) = (role.kind(), auth::roles_for_tests(role));
     let mut tx = pool.begin().await.expect("begin");
     sqlx::query!(
         "INSERT INTO auth.users
@@ -381,7 +381,7 @@ pub async fn seed_pending_user(pool: &PgPool, email: &str, role: Role) -> String
     sqlx::query!(
         "INSERT INTO auth.user_roles (user_id, role_id) SELECT $1, unnest($2::uuid[])",
         id,
-        role_id.as_slice()
+        &role_ids[..]
     )
     .execute(&mut *tx)
     .await

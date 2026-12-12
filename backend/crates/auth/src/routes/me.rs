@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use api_types::{ChangePasswordRequest, Page, PageQuery, ProblemDetails, Session, User};
+use api_types::{ChangePasswordRequest, Me, Page, PageQuery, ProblemDetails, Session};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -13,7 +13,7 @@ use access::{Actor, PendingActor};
 use common::PageParams;
 use common::{ApiError, ValidJson, ValidQuery};
 
-/// The signed-in user.
+/// The signed-in user, and what counts for them in this session (`can`, `console`).
 ///
 /// Also available while a temporary password still has to be changed, so a client can tell
 /// why every other endpoint answers 403.
@@ -21,9 +21,9 @@ use common::{ApiError, ValidJson, ValidQuery};
     get,
     path = "/me",
     tag = "me",
-    security(("cookie" = []), ("bearer" = [])),
+    security(("cookie" = []), ("bearer" = []), ("console" = [])),
     responses(
-        (status = 200, description = "The current user", body = User),
+        (status = 200, description = "The current user", body = Me),
         (status = 401, description = "Not logged in", body = ProblemDetails,
             content_type = "application/problem+json"),
     )
@@ -31,10 +31,19 @@ use common::{ApiError, ValidJson, ValidQuery};
 pub async fn get_me(
     State(state): State<AuthState>,
     PendingActor(actor): PendingActor,
-) -> Result<Json<User>, ApiError> {
+) -> Result<Json<Me>, ApiError> {
     let mut conn = state.db.acquire().await.map_err(AuthError::from)?;
     let user = service::get_me(&mut conn, &actor).await?;
-    Ok(Json(api_user(user)))
+    let console = access::opens_console(user.kind, user.abilities);
+    let can = access::institution_can(&actor)
+        .iter()
+        .map(|ability| ability.as_str().to_owned())
+        .collect();
+    Ok(Json(Me {
+        user: api_user(user),
+        can,
+        console,
+    }))
 }
 
 /// Changes the password.

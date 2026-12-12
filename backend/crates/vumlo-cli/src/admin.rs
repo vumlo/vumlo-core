@@ -4,7 +4,7 @@ use std::io::{IsTerminal, Read};
 
 use anyhow::{Context, bail};
 use auth::{Email, ModelError, Password, PasswordPolicy, PersonName};
-use common::{Kind, Role};
+use common::Kind;
 use serde_json::json;
 use uuid::Uuid;
 use vumlo_config::Options;
@@ -32,19 +32,17 @@ pub async fn create(options: &Options, args: CreateAdmin) -> anyhow::Result<()> 
         .context("the database is not ready")?;
 
     let existing = sqlx::query!(
-        r#"SELECT id AS "id!", kind AS "kind!: Kind", abilities AS "abilities!",
-                  status AS "status!"
+        r#"SELECT id AS "id!", role_ids AS "role_ids!", status AS "status!"
            FROM auth.accounts WHERE email = $1"#,
         email.as_str()
     )
     .fetch_optional(&pool)
     .await?;
     if let Some(user) = existing {
-        let role = access::role_of(user.kind, access::AbilitySet::from_names(&user.abilities));
-        if role != Role::Admin {
+        if !user.role_ids.contains(&roles::ids::FULL_ADMIN) {
             bail!(
-                "a user with this email already exists with the role {}; nothing was changed",
-                role.as_str()
+                "a user with this email already exists and is not a full administrator; nothing \
+                 was changed"
             );
         }
         println!(
@@ -132,7 +130,8 @@ pub async fn create(options: &Options, args: CreateAdmin) -> anyhow::Result<()> 
     .execute(&mut *tx)
     .await?;
     // ADR-0034: ids, roles and field names only; no email, no name, no password.
-    db::insert_cli_audit(&mut tx, "user.create", "user", id, json!({"role": "admin"})).await?;
+    let audited = json!({"kind": Kind::Staff.as_str(), "roles": [roles::ids::FULL_ADMIN]});
+    db::insert_cli_audit(&mut tx, "user.create", "user", id, audited).await?;
     tx.commit().await.context("cannot commit")?;
 
     println!("created the admin {id}");

@@ -60,13 +60,15 @@ pub fn specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
             "find_people",
-            "Looks people up by part of their name, surname or email. Gives their ids, emails, roles \
-             and whether the account is active. Use it to find the ids a change needs.",
+            "Looks people up by part of their name, surname or email. Gives their ids, emails, kind \
+             (student or staff), institution roles and whether the account is active. Use it to find \
+             the ids a change needs.",
             json!({
                 "type": "object",
                 "properties": {
                     "query": text("Part of a name, surname or email"),
-                    "role": {"type": ["string", "null"], "description": "Only this role: student, teacher or admin"}
+                    "kind": {"type": ["string", "null"], "description": "Only this kind: student or staff"},
+                    "role": {"type": ["string", "null"], "description": "Only people who hold this institution role, by its key: full_admin or teacher"}
                 },
                 "required": ["query"]
             }),
@@ -223,7 +225,7 @@ impl Write {
                     .map_err(|e| explain(&ApiError::from(e)))?
                     .ok_or("no such person")?;
                 facts.insert("person", format!("{} {}", user.name, user.surname));
-                facts.insert("role", user.role().as_str().to_owned());
+                facts.insert("kind", user.kind.as_str().to_owned());
                 facts.insert("email", user.email);
             }
         }
@@ -275,6 +277,7 @@ fn person(user: &User) -> String {
 #[derive(Deserialize)]
 struct FindPeople {
     query: String,
+    kind: Option<String>,
     role: Option<String>,
 }
 
@@ -287,15 +290,35 @@ pub async fn find_people(
     actor: &Actor,
     arguments: &str,
 ) -> Result<Value, String> {
-    let FindPeople { query, role } = args(arguments)?;
+    let FindPeople { query, kind, role } = args(arguments)?;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Err("query is required".to_owned());
     }
-    let role = role
-        .map(|r| r.trim().to_lowercase())
-        .filter(|r| !r.is_empty());
-    let wanted = |user: &User| role.as_deref().is_none_or(|r| user.role().as_str() == r);
+    let clean = |text: Option<String>| {
+        text.map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty())
+    };
+    let (kind, role) = (clean(kind), clean(role));
+    // A role is named by its key; the catalog says which id each key is.
+    let keys: BTreeMap<Uuid, String> = roles::list(conn, Some(access::Level::Institution))
+        .await
+        .map_err(|e| unavailable("find_people", e))?
+        .into_iter()
+        .filter_map(|role| role.key.map(|key| (role.id, key)))
+        .collect();
+    let keys_of = |user: &User| -> Vec<String> {
+        user.roles
+            .iter()
+            .filter_map(|id| keys.get(id).cloned())
+            .collect()
+    };
+    let wanted = |user: &User| {
+        kind.as_deref().is_none_or(|k| user.kind.as_str() == k)
+            && role
+                .as_deref()
+                .is_none_or(|r| keys_of(user).iter().any(|key| key == r))
+    };
 
     let mut found: Vec<User> = Vec::new();
     let mut after = None;
@@ -342,7 +365,8 @@ pub async fn find_people(
             "name": u.name,
             "surname": u.surname,
             "email": u.email,
-            "role": u.role().as_str(),
+            "kind": u.kind.as_str(),
+            "roles": keys_of(u),
             "status": u.status.as_str(),
         })),
     }))

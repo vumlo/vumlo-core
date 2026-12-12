@@ -8,7 +8,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, db_test, id_of, test_settings};
 use serde_json::{Value, json};
 use server::modules;

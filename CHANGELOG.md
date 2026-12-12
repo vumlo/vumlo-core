@@ -10,6 +10,24 @@ must do, in order, besides getting the new release. See [RELEASING.md](RELEASING
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Run the migrations** (`vumlo-server migrate`): 0063 to 0067 move the roles onto a catalog (ADR-0101). What an
+  installation had stored is converted: an administrator becomes a staff member holding the full administrator, a
+  teacher one holding the teacher of the institution, a student a student with no role; old audit rows say
+  `{"kind": …, "roles": […]}` instead of a role name. Nobody may do more or less than before.
+- **API clients and scripts:** a person has `kind` (`student | staff`) and `roles` (ids of institution roles) instead of
+  `role`; `GET /me` also answers `can` and `console`; `GET /admin/users` filters by `kind` and `role_id`; creating or
+  changing a person sends `kind` and `roles`. `GET /roles?level=` lists the roles the ids name. Course roles and unit
+  roles keep their names in the API for now.
+- **`vumlo-server create-user`:** `--role admin|teacher|student` is now `--kind student|staff` and, for staff,
+  `--role <key>` (`teacher`, `full_admin`), repeated for several. `create-admin` is unchanged.
+
+### Changed
+
+- **People are described by what they are and what they may do.** The web app and the console decide by `kind`, `can`
+  and `console`, never by a role name; the console's people page edits a person's kind and roles together.
+
 ## [0.10.0] - 2026-12-10
 
 ### Upgrade notes

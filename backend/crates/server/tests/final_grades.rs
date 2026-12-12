@@ -3,7 +3,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, bare_db_test, db_test, id_of, spawn_app, test_settings};
 use serde_json::{Value, json};
 use sqlx::PgPool;

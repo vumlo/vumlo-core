@@ -2,7 +2,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::google::{CLIENT_ID, CLIENT_SECRET, FakeIssuer, Person, REDIRECT_URI};
 use common::{Http, ORIGIN, PASSWORD, Resp, db_test, seed_user, spawn_app, test_settings};
 use sqlx::PgPool;
@@ -120,7 +120,8 @@ async fn a_first_sign_in_creates_a_verified_student_and_opens_a_web_session() {
             (user["name"].as_str(), user["surname"].as_str()),
             (Some("Maya"), Some("Okafor"))
         );
-        assert_eq!(user["role"], "student");
+        assert_eq!(user["kind"], "student");
+        assert_eq!(user["roles"], serde_json::json!([]));
         assert_eq!(user["must_change_password"], false);
         let session = set_cookie(&response, "vumlo_session").expect("a session cookie");
         assert_eq!(
@@ -283,7 +284,13 @@ async fn an_existing_account_with_that_address_is_linked_and_keeps_its_password(
         let response = sign_in(&http, &issuer, Person::new("sub-8", "maya@lms.test")).await;
 
         assert_eq!(response.status, 200);
-        assert_eq!(response.json()["role"], "teacher", "the account keeps its role");
+        let person = response.json();
+        assert_eq!(person["kind"], "staff", "the account keeps its kind");
+        assert_eq!(
+            person["roles"],
+            serde_json::json!([roles::ids::INSTITUTION_TEACHER]),
+            "and its roles"
+        );
         let login = http
             .post("/auth/login")
             .json(&serde_json::json!({"email": "maya@lms.test", "password": PASSWORD, "client": "app"}))
@@ -455,7 +462,8 @@ async fn an_app_signs_in_with_google_through_a_handoff_that_only_it_can_redeem()
         assert_eq!(response.header("cache-control"), "no-store");
         let body = response.json();
         assert_eq!(body["user"]["email"], "maya@lms.test");
-        assert_eq!(body["user"]["role"], "student");
+        assert_eq!(body["user"]["kind"], "student");
+        assert_eq!(body["user"]["roles"], serde_json::json!([]));
         let token = body["token"].as_str().unwrap();
         assert_eq!(http.get("/me").bearer(token).send().await.status, 200);
 

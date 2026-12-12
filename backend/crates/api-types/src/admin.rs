@@ -8,16 +8,25 @@ use serde_json::{Map, Value};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{Role, UserStatus};
+use super::{Kind, UserStatus};
 
-/// People by institution role, and how many are disabled.
+/// How many people hold an institution role.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RoleCount {
+    pub role_id: Uuid,
+    pub count: i64,
+}
+
+/// People by kind and by institution role, and how many are disabled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UserSummary {
     pub all: i64,
     pub student: i64,
-    pub teacher: i64,
-    pub admin: i64,
+    pub staff: i64,
     pub disabled: i64,
+    /// For each institution role that someone holds, by role id; a person with two roles is counted
+    /// in both.
+    pub by_role: Vec<RoleCount>,
 }
 
 /// A course as a line of a list.
@@ -38,7 +47,9 @@ pub struct GroupName {
 /// What one person does in the institution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct UserFacts {
-    pub role: Role,
+    pub kind: Kind,
+    /// The institution roles the person holds, by id.
+    pub roles: Vec<Uuid>,
     pub status: UserStatus,
     pub created_at: DateTime<Utc>,
     /// `null` until the person signs in after the server learned to record it.

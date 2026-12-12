@@ -30,7 +30,7 @@ Each layer is a crate, and a crate depends only on the ones below it. Cargo enfo
       -> files      stored bytes and their description: the files table and the storage backend (ADR-0069)
       -> events     audit writes, the outbox and its worker
       -> access     Actor, abilities and authorize
-      -> common     Role, ApiError, pagination, text_enum!
+      -> common     Kind, ApiError, pagination, text_enum!
 
 `db` (migrations, the installation record, the CLI's audit row) is a crate beside the chain.
 `activity` (`backend/crates/learning/activity`) is another one: the contract of an activity type, in the tiers
@@ -82,7 +82,8 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
   Exception: the block document types of ADR-0025 and ADR-0027 live in `api-types` and `content` uses them directly.
 - A large file becomes a folder (`routes/courses.rs`, `routes/groups.rs`); the module's public surface does not change.
 - `Actor::new`, `Actor::kind` and `Actor::abilities` are private to `access`; a test builds an actor with `Actor::for_tests` (feature `testing`).
-  A crate enables `testing` of another only under `[dev-dependencies]`.
+  A crate enables `testing` of another only under `[dev-dependencies]`. A test names the person it needs with
+  `access::test_support::Role` (`Admin`, `Teacher`, `Student`: a kind and the built-in role), not a role of the API.
 
 ### Transactions
 
@@ -103,9 +104,11 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
   The resource a check needs travels inside the `Action` variant: when the action needs the resource, load it first,
   then authorize, and report a denied view as "not found".
   A handler may also call it early, before costly work such as hashing, but the service still authorizes first.
-- No role names anywhere except `access` and `roles` (ADR-0101): a rule asks for an ability. Until PR 3 the API still
-  shows `common::Role`, and it is derived, never stored: `access::role_of(kind, abilities)` and its inverse
-  `roles::ids::of_role`. Deny by default.
+- No role names anywhere except `access` and `roles` (ADR-0101): a rule asks for an ability. The API describes a person
+  by `kind`, the ids of their institution roles and, for the session, `can` and `console` of `GET /me`; the web app and
+  the console decide by those, never by a role name. The names that remain are the contract ones: `access::ContractRole`
+  for plugins (`api = "2"`) and module permissions until PR 4, derived by `access::contract_role`, and the course and
+  unit roles in the API until PR 2a-2 and 2a-3. Deny by default.
 - Every action by an `admin`, or through a unit grant (ADR-0094), inside a course that changes data writes to `events.audit_log` in the same transaction (`events::audit_implicit`); reads are not audited.
 
 ## 6. Visibility invariants (each one must have a test)

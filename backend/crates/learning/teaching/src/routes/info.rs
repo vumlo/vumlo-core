@@ -11,7 +11,6 @@ use crate::TeachingState;
 use crate::model;
 use crate::service::{self, TeachingError};
 use access::Actor;
-use common::Role;
 use common::{ApiError, ValidQuery};
 
 fn api_candidate(candidate: model::Candidate) -> Candidate {
@@ -20,11 +19,7 @@ fn api_candidate(candidate: model::Candidate) -> Candidate {
         name: candidate.name,
         surname: candidate.surname,
         email: candidate.email,
-        role: match candidate.role {
-            Role::Admin => api_types::Role::Admin,
-            Role::Teacher => api_types::Role::Teacher,
-            Role::Student => api_types::Role::Student,
-        },
+        kind: auth::api_person_kind(candidate.kind),
     }
 }
 

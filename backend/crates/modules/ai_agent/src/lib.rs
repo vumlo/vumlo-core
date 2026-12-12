@@ -15,7 +15,7 @@ mod tools;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use common::Role;
+use access::ContractRole;
 use module_api::{
     BoxFuture, Check, CheckStatus, Manifest, Module, ModuleState, OutboundClient, Permission,
     Registrar, scoped_migrator,
@@ -38,15 +38,15 @@ static MANIFEST: Manifest = Manifest {
     permissions: &[
         Permission {
             name: "chat.student",
-            roles: &[Role::Student],
+            roles: &[ContractRole::Student],
         },
         Permission {
             name: "chat.teacher",
-            roles: &[Role::Teacher],
+            roles: &[ContractRole::Teacher],
         },
         Permission {
             name: "chat.admin",
-            roles: &[Role::Admin],
+            roles: &[ContractRole::Admin],
         },
     ],
     settings: &[

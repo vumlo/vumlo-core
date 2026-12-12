@@ -20,6 +20,7 @@ mod items;
 mod mail;
 mod org;
 mod plugins;
+mod roles;
 mod rules;
 
 pub use admin::*;
@@ -35,6 +36,7 @@ pub use items::*;
 pub use mail::*;
 pub use org::*;
 pub use plugins::*;
+pub use roles::*;
 pub use rules::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -81,12 +83,13 @@ pub struct ProblemDetails {
     pub errors: Vec<FieldError>,
 }
 
+/// What a person is (ADR-0101): a student or a member of staff. It caps what roles they may hold; what
+/// they may do is their roles, and `Me.can` tells it for the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum Role {
-    Admin,
-    Teacher,
+pub enum Kind {
     Student,
+    Staff,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -120,10 +123,26 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub surname: String,
-    pub role: Role,
+    pub kind: Kind,
+    /// The ids of the institution roles the person holds, sorted; the catalog (`GET /roles`) names them.
+    pub roles: Vec<Uuid>,
     pub status: UserStatus,
     pub must_change_password: bool,
     pub created_at: DateTime<Utc>,
+}
+
+/// The signed-in person, and what counts for them in this session (ADR-0101).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Me {
+    #[serde(flatten)]
+    pub user: User,
+    /// The institution abilities that count in this session, by name (`courses.view_all`). An
+    /// administrator's app session holds the course abilities and none of the console's. A screen
+    /// decides by these, never by a role name.
+    pub can: Vec<String>,
+    /// May the person open the admin console (they hold at least one console ability)? True in an
+    /// app session too: it is what the console link asks.
+    pub console: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Validate, ToSchema)]
@@ -355,7 +374,11 @@ pub struct CreateUserRequest {
     #[garde(length(chars, min = 1, max = 100))]
     pub surname: String,
     #[garde(skip)]
-    pub role: Role,
+    pub kind: Kind,
+    /// The institution roles the person holds from the start, by id; none by default.
+    #[serde(default)]
+    #[garde(length(max = 16))]
+    pub roles: Vec<Uuid>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -392,8 +415,14 @@ pub struct UpdateUserRequest {
     pub name: Option<String>,
     #[garde(inner(length(chars, min = 1, max = 100)))]
     pub surname: Option<String>,
+    /// A change of kind that would leave a role the new kind may not hold is refused (`409`): send the
+    /// roles with it.
     #[garde(skip)]
-    pub role: Option<Role>,
+    pub kind: Option<Kind>,
+    /// Replaces the institution roles the person holds. Only institution roles: a course or unit role
+    /// is `422`.
+    #[garde(inner(length(max = 16)))]
+    pub roles: Option<Vec<Uuid>>,
     #[garde(skip)]
     pub status: Option<UserStatus>,
 }
@@ -413,7 +442,10 @@ pub struct PageQuery {
 #[into_params(parameter_in = Query)]
 pub struct ListUsersQuery {
     #[garde(skip)]
-    pub role: Option<Role>,
+    pub kind: Option<Kind>,
+    /// Only people who hold this institution role.
+    #[garde(skip)]
+    pub role_id: Option<Uuid>,
     #[garde(skip)]
     pub status: Option<UserStatus>,
     /// Case-insensitive substring of the email.

@@ -7,7 +7,8 @@ description = "Users, sessions, sign-in and the mail that goes with them (ADR-00
 
 [features]
 # Helpers for the tests of the crates above. A dependency enables it only under [dev-dependencies].
-testing = []
+# They name the test roles of `access`, so that feature goes with it.
+testing = ["access/testing"]
 
 [dependencies]
 access.workspace = true

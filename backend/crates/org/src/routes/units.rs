@@ -217,7 +217,7 @@ fn api_candidate(candidate: model::UnitCandidate) -> Candidate {
         name: candidate.name,
         surname: candidate.surname,
         email: candidate.email,
-        role: auth::api_role(candidate.role),
+        kind: auth::api_person_kind(candidate.kind),
     }
 }
 

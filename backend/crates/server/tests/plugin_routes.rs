@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use ::common::Role;
+use ::access::test_support::Role;
 use access::CourseScope;
 use axum::Router;
 use axum::body::Bytes;

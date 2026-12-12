@@ -58,7 +58,7 @@ function Failed({ item }: { item: OutboxItem }) {
  * The desktop app's connection and queue, above every signed-in screen (ADR-0060): offline with the time of the
  * copy it shows, what waits to be sent, and what the server refused. It also keeps the copy warm.
  */
-export function OfflineBar({ role }: { role: string }) {
+export function OfflineBar({ student }: { student: boolean }) {
   const t = useT();
   const router = useRouter();
   const { language } = useLanguage();
@@ -80,10 +80,10 @@ export function OfflineBar({ role }: { role: string }) {
   useEffect(() => {
     // At start, whenever the connection comes back, and then every half hour.
     if (!ready || !online) return;
-    void prefetch(role);
-    const timer = setInterval(() => void prefetch(role), PREFETCH_EVERY_MS);
+    void prefetch(student);
+    const timer = setInterval(() => void prefetch(student), PREFETCH_EVERY_MS);
     return () => clearInterval(timer);
-  }, [ready, online, role]);
+  }, [ready, online, student]);
 
   useEffect(() => {
     if (!open) return;

@@ -24,8 +24,7 @@ use super::google::GoogleError;
 use super::model::{SessionKind, User, UserStatus};
 use super::service::{AuthError, LoginThrottle, THROTTLE_CAPACITY};
 use crate::AuthState;
-use common::ApiError;
-use common::Role;
+use common::{ApiError, Kind};
 use roles::RolesError;
 use vumlo_config::Settings;
 
@@ -227,6 +226,9 @@ impl From<AuthError> for ApiError {
             AuthError::RoleOverKindCap => {
                 Self::Conflict("that role gives more than this kind of person may hold")
             }
+            AuthError::UnknownRole => {
+                Self::invalid_field("roles", "must be institution roles of the catalog")
+            }
             AuthError::UserNotFound | AuthError::SessionNotFound => Self::NotFound,
             AuthError::Hashing => Self::Internal,
             AuthError::Events(e) => e.into(),
@@ -265,19 +267,17 @@ pub(super) fn password_error(field: &str, reasons: Vec<String>) -> ApiError {
 /// it is not mixed up with the login throttle in the request extensions.
 pub(super) struct MailThrottle(pub(super) LoginThrottle);
 
-pub fn api_role(role: Role) -> api_types::Role {
-    match role {
-        Role::Admin => api_types::Role::Admin,
-        Role::Teacher => api_types::Role::Teacher,
-        Role::Student => api_types::Role::Student,
+pub fn api_person_kind(kind: Kind) -> api_types::Kind {
+    match kind {
+        Kind::Student => api_types::Kind::Student,
+        Kind::Staff => api_types::Kind::Staff,
     }
 }
 
-pub fn domain_role(role: api_types::Role) -> Role {
-    match role {
-        api_types::Role::Admin => Role::Admin,
-        api_types::Role::Teacher => Role::Teacher,
-        api_types::Role::Student => Role::Student,
+pub fn domain_person_kind(kind: api_types::Kind) -> Kind {
+    match kind {
+        api_types::Kind::Student => Kind::Student,
+        api_types::Kind::Staff => Kind::Staff,
     }
 }
 
@@ -305,13 +305,13 @@ pub(super) fn api_kind(kind: SessionKind) -> api_types::SessionKind {
 }
 
 pub fn api_user(user: User) -> api_types::User {
-    let role = api_role(user.role());
     api_types::User {
         id: user.id,
         email: user.email,
         name: user.name,
         surname: user.surname,
-        role,
+        kind: api_person_kind(user.kind),
+        roles: user.roles,
         status: api_status(user.status),
         must_change_password: user.must_change_password,
         created_at: user.created_at,

@@ -40,6 +40,7 @@ use mail::{MailError, MailState, Mailer};
 use org::{self, OrgState};
 use plugins::PluginsState;
 use progress::ProgressState;
+use roles::RolesState;
 use teaching::TeachingState;
 use vumlo_config::Settings;
 
@@ -61,6 +62,7 @@ pub struct AppState {
     pub config: Arc<Settings>,
     pub auth: AuthState,
     pub mail: MailState,
+    pub roles: RolesState,
     /// The transport and what the mail worker needs besides it; `None` without `[mail]`.
     pub mailer: Option<Arc<Mailer>>,
     pub mail_context: Option<mail::Context>,
@@ -80,6 +82,12 @@ pub struct AppState {
 impl FromRef<AppState> for MailState {
     fn from_ref(state: &AppState) -> Self {
         state.mail.clone()
+    }
+}
+
+impl FromRef<AppState> for RolesState {
+    fn from_ref(state: &AppState) -> Self {
+        state.roles.clone()
     }
 }
 
@@ -241,6 +249,7 @@ impl AppState {
                 google,
             },
             mail: mail_state,
+            roles: RolesState { db: db.clone() },
             mailer,
             mail_context,
             org: OrgState {
@@ -394,6 +403,7 @@ pub fn router(state: AppState) -> Result<Router, SetupError> {
                 .routes(routes!(health::meta))
                 .merge(identity)
                 .merge(mail::router())
+                .merge(roles::router())
                 .merge(teaching::router())
                 .merge(learning::courses::router())
                 .merge(learning::items::router())

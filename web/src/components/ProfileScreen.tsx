@@ -7,6 +7,8 @@ import { StrengthMeter } from "@/components/StrengthMeter";
 import { errorText } from "@/lib/api/client";
 import { useRevokeSessions, useSessions } from "@/lib/api/hooks/me";
 import { useInstitution } from "@/lib/api/hooks/institution";
+import { useRoles } from "@/lib/api/hooks/roles";
+import { personLabel } from "@/lib/roles";
 import { LANGUAGES, useLanguage, useT, type Language } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n/core";
 import { dayLong, initials, lastActive } from "@/lib/format";
@@ -22,7 +24,6 @@ const KIND: Record<string, { title: MessageKey; icon: IconName }> = {
   cli: { title: "profile.kind.cli", icon: "text" },
   pat: { title: "profile.kind.pat", icon: "lock" },
 };
-const ROLE = { student: "role.student", teacher: "role.teacher", admin: "role.admin" } as const;
 const THEMES = { system: "theme.system", light: "theme.lightOption", dark: "theme.darkOption" } as const satisfies Record<ThemePreference, MessageKey>;
 
 export function ProfileScreen() {
@@ -30,6 +31,7 @@ export function ProfileScreen() {
   const { language, setLanguage } = useLanguage();
   const me = useMe();
   const institution = useInstitution();
+  const roles = useRoles("institution");
   const sessions = useSessions();
   const revoke = useRevokeSessions();
   const change = useChangePassword();
@@ -88,13 +90,13 @@ export function ProfileScreen() {
               <span aria-hidden="true" className={s.big}>{initials(u.name, u.surname)}</span>
               <div>
                 <p style={{ fontSize: 17, fontWeight: 600 }}>{fullName(u)}</p>
-                <p className="muted" style={{ fontSize: 14 }}>{t("profile.roleAt", { role: t(ROLE[u.role]), institution: institution.data?.name ?? t("profile.yourInstitution") })}</p>
+                <p className="muted" style={{ fontSize: 14 }}>{t("profile.roleAt", { role: personLabel(u, roles.data), institution: institution.data?.name ?? t("profile.yourInstitution") })}</p>
               </div>
             </div>
             <dl className={s.dl}>
               <dt>{t("field.name")}</dt><dd>{fullName(u)}</dd>
               <dt>{t("field.email")}</dt><dd>{u.email}</dd>
-              <dt>{t("field.role")}</dt><dd>{t(ROLE[u.role])}</dd>
+              <dt>{t("field.role")}</dt><dd>{personLabel(u, roles.data)}</dd>
             </dl>
             <p className="alert alert-info" style={{ marginTop: 16 }}>
               <Icon name="info" size={18} style={{ flex: "none" }} />

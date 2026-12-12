@@ -13,7 +13,7 @@ import type {
   CreateUserResponse,
   Group,
   GroupOverview,
-  Role,
+  Kind,
   Subgroup,
   Term,
   TermStat,
@@ -23,11 +23,12 @@ import type {
 } from "../types";
 import { fetchAll } from "./util";
 
-export type UserFilter = { role?: Role; status?: "disabled"; email?: string };
+export type UserFilter = { kind?: Kind; role_id?: string; status?: "disabled"; email?: string };
 
 export function useAdminUsers(filter: UserFilter) {
   const q = new URLSearchParams();
-  if (filter.role) q.set("role", filter.role);
+  if (filter.kind) q.set("kind", filter.kind);
+  if (filter.role_id) q.set("role_id", filter.role_id);
   if (filter.status) q.set("status", filter.status);
   if (filter.email) q.set("email", filter.email);
   const qs = q.toString();
@@ -35,7 +36,7 @@ export function useAdminUsers(filter: UserFilter) {
   return useQuery<User[]>(key, () => fetchAll<User>(key));
 }
 
-/** People by role and the disabled, for the filter chips (ADR-0053). */
+/** People by kind and by role, and the disabled, for the filter chips (ADR-0053). */
 export function useAdminUserSummary() {
   return useQuery<UserSummary>("/admin/users/summary", () => api.get<UserSummary>("/admin/users/summary"));
 }
@@ -46,7 +47,7 @@ export function useAdminUserFacts(id: string | null) {
 }
 
 export function useCreateUser() {
-  return useMutation(async (body: { email: string; name: string; surname: string; role: Role }) => {
+  return useMutation(async (body: { email: string; name: string; surname: string; kind: Kind; roles: string[] }) => {
     const r = await api.post<CreateUserResponse>("/admin/users", body);
     invalidate("/admin/users");
     return r;
@@ -54,7 +55,7 @@ export function useCreateUser() {
 }
 
 export function useUpdateUser() {
-  return useMutation(async (id: string, patch: { name?: string; surname?: string; role?: Role; status?: "active" | "disabled" }) => {
+  return useMutation(async (id: string, patch: { name?: string; surname?: string; kind?: Kind; roles?: string[]; status?: "active" | "disabled" }) => {
     const u = await api.patch<User>(`/admin/users/${id}`, patch);
     invalidate("/admin/");
     return u;

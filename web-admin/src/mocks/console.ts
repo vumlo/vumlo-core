@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { MOCK_NOW } from "@/lib/clock";
 import { getDb } from "@/mocks/db";
+import { holdsFullAdmin } from "@/mocks/roles";
 import { problem, publicUser, SESSION_KEY } from "@/mocks/logic";
 
 const A = "/api/v1";
@@ -12,7 +13,7 @@ export const consoleHandlers = [
   http.post(`${A}/console/login`, async ({ request }) => {
     const body = (await request.json()) as { email?: string; password?: string };
     const u = getDb().users.find((x) => x.email === (body.email ?? "").trim().toLowerCase());
-    if (!u || u.status !== "active" || u.role !== "admin" || !u.password || u.password !== body.password) throw problem(401, "Unauthorized");
+    if (!u || u.status !== "active" || !holdsFullAdmin(u) || !u.password || u.password !== body.password) throw problem(401, "Unauthorized");
     localStorage.setItem(SESSION_KEY, u.id);
     u.last_sign_in = MOCK_NOW.toISOString();
     return HttpResponse.json(publicUser(u), { headers: { "Cache-Control": "no-store" } });

@@ -97,7 +97,11 @@ pub(crate) async fn create_item(
     items::create_item(conn, actor, rules, module_id, input).await
 }
 
-async fn user_actor_with_role(pool: &PgPool, email: &str, role: common::Role) -> Actor {
+async fn user_actor_with_role(
+    pool: &PgPool,
+    email: &str,
+    role: access::test_support::Role,
+) -> Actor {
     let hash = auth::hash_password("irrelevant").await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     let user = auth::create_user_unaudited_for_tests(
@@ -106,7 +110,8 @@ async fn user_actor_with_role(pool: &PgPool, email: &str, role: common::Role) ->
             email: auth::Email::parse(email).unwrap(),
             name: auth::PersonName::name("Test").unwrap(),
             surname: auth::PersonName::surname("User").unwrap(),
-            role,
+            kind: role.kind(),
+            roles: auth::roles_for_tests(role),
         },
         hash,
     )
@@ -124,7 +129,12 @@ async fn courses_create_initializes_default_period_only_in_university_mode() {
     use vumlo_config::InstitutionMode;
 
     db_test(async |pool| {
-        let owner = user_actor_with_role(&pool, "owner-create@x.edu", common::Role::Teacher).await;
+        let owner = user_actor_with_role(
+            &pool,
+            "owner-create@x.edu",
+            access::test_support::Role::Teacher,
+        )
+        .await;
 
         let mut tx = pool.begin().await.unwrap();
         let uni_course = courses::create(
@@ -191,9 +201,18 @@ async fn courses_delete_guards_final_grades_and_purges_empty_periods() {
     use vumlo_config::{GradingScale, InstitutionMode};
 
     db_test(async |pool| {
-        let owner = user_actor_with_role(&pool, "owner-del-fg@x.edu", common::Role::Teacher).await;
-        let student =
-            user_actor_with_role(&pool, "student-del-fg@x.edu", common::Role::Student).await;
+        let owner = user_actor_with_role(
+            &pool,
+            "owner-del-fg@x.edu",
+            access::test_support::Role::Teacher,
+        )
+        .await;
+        let student = user_actor_with_role(
+            &pool,
+            "student-del-fg@x.edu",
+            access::test_support::Role::Student,
+        )
+        .await;
 
         // 1. Course with a draft final grade -> 409 Conflict (`CourseHasFinalGrades`).
         let mut tx = pool.begin().await.unwrap();
@@ -310,10 +329,18 @@ async fn concurrent_save_draft_and_courses_delete_serialize_via_lock_course_peri
     use vumlo_config::{GradingScale, InstitutionMode};
 
     db_test(async |pool| {
-        let owner =
-            user_actor_with_role(&pool, "owner-conc-del-fg@x.edu", common::Role::Teacher).await;
-        let student =
-            user_actor_with_role(&pool, "student-conc-del-fg@x.edu", common::Role::Student).await;
+        let owner = user_actor_with_role(
+            &pool,
+            "owner-conc-del-fg@x.edu",
+            access::test_support::Role::Teacher,
+        )
+        .await;
+        let student = user_actor_with_role(
+            &pool,
+            "student-conc-del-fg@x.edu",
+            access::test_support::Role::Student,
+        )
+        .await;
 
         let mut tx = pool.begin().await.unwrap();
         let course = courses::create(
@@ -410,7 +437,12 @@ async fn courses_templates_copy_and_remap_periods_and_university_fallback() {
     use vumlo_config::InstitutionMode;
 
     db_test(async |pool| {
-        let owner = user_actor_with_role(&pool, "owner-tpl-fg@x.edu", common::Role::Teacher).await;
+        let owner = user_actor_with_role(
+            &pool,
+            "owner-tpl-fg@x.edu",
+            access::test_support::Role::Teacher,
+        )
+        .await;
 
         let mut tx = pool.begin().await.unwrap();
         let source = courses::create(
@@ -623,14 +655,42 @@ async fn courses_export_appends_published_final_grades_and_ignores_drafts() {
     use vumlo_config::{GradingScale, InstitutionMode};
 
     db_test(async |pool| {
-        let owner =
-            user_actor_with_role(&pool, "owner-export-fg@x.edu", common::Role::Teacher).await;
-        let outsider =
-            user_actor_with_role(&pool, "outsider-export-fg@x.edu", common::Role::Teacher).await;
-        let s1 = user_actor_with_role(&pool, "s1-export-fg@x.edu", common::Role::Student).await;
-        let s2 = user_actor_with_role(&pool, "s2-export-fg@x.edu", common::Role::Student).await;
-        let s3 = user_actor_with_role(&pool, "s3-export-fg@x.edu", common::Role::Student).await;
-        let s4 = user_actor_with_role(&pool, "s4-export-fg@x.edu", common::Role::Student).await;
+        let owner = user_actor_with_role(
+            &pool,
+            "owner-export-fg@x.edu",
+            access::test_support::Role::Teacher,
+        )
+        .await;
+        let outsider = user_actor_with_role(
+            &pool,
+            "outsider-export-fg@x.edu",
+            access::test_support::Role::Teacher,
+        )
+        .await;
+        let s1 = user_actor_with_role(
+            &pool,
+            "s1-export-fg@x.edu",
+            access::test_support::Role::Student,
+        )
+        .await;
+        let s2 = user_actor_with_role(
+            &pool,
+            "s2-export-fg@x.edu",
+            access::test_support::Role::Student,
+        )
+        .await;
+        let s3 = user_actor_with_role(
+            &pool,
+            "s3-export-fg@x.edu",
+            access::test_support::Role::Student,
+        )
+        .await;
+        let s4 = user_actor_with_role(
+            &pool,
+            "s4-export-fg@x.edu",
+            access::test_support::Role::Student,
+        )
+        .await;
 
         let mut tx = pool.begin().await.unwrap();
         let course = courses::create(

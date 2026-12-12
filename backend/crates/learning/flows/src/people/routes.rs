@@ -13,7 +13,8 @@ use crate::LearningState;
 use access::Actor;
 use access::{self, Action};
 use auth::{
-    AuthError, PersonName, UserUpdate, api_role, api_status, api_user, domain_role, domain_status,
+    AuthError, PersonName, UserUpdate, api_person_kind, api_status, api_user, domain_person_kind,
+    domain_status,
 };
 use common::{ApiError, ValidJson};
 
@@ -58,7 +59,8 @@ pub async fn user_facts(
         title: course.title,
     };
     Ok(Json(UserFacts {
-        role: api_role(facts.user.role()),
+        kind: api_person_kind(facts.user.kind),
+        roles: facts.user.roles,
         status: api_status(facts.user.status),
         created_at: facts.user.created_at,
         last_login_at: facts.last_login_at,
@@ -73,10 +75,11 @@ pub async fn user_facts(
     }))
 }
 
-/// Changes a user's name, role or status. Admin only.
+/// Changes a user's name, kind, institution roles or status. Admin only.
 ///
-/// Disabling a user deletes all their sessions. The last active admin can be neither demoted
-/// nor disabled.
+/// Disabling a user deletes all their sessions. The last active full administrator can neither
+/// lose that role nor be disabled. A student holds no role that would make them staff, so a change
+/// of kind comes with the roles that go with it.
 #[utoipa::path(
     patch,
     path = "/admin/users/{id}",
@@ -92,10 +95,11 @@ pub async fn user_facts(
             content_type = "application/problem+json"),
         (status = 404, description = "No such user", body = ProblemDetails,
             content_type = "application/problem+json"),
-        (status = 409, description = "Would remove the last active admin", body = ProblemDetails,
+        (status = 409, description = "Would remove the last active admin, or gives a person a \
+            role their kind may not hold", body = ProblemDetails,
             content_type = "application/problem+json"),
-        (status = 422, description = "Invalid name", body = ProblemDetails,
-            content_type = "application/problem+json"),
+        (status = 422, description = "Invalid name, or a role that is not an institution role",
+            body = ProblemDetails, content_type = "application/problem+json"),
     )
 )]
 pub async fn update_user(
@@ -118,7 +122,8 @@ pub async fn update_user(
             .map(PersonName::surname)
             .transpose()
             .map_err(AuthError::from)?,
-        role: request.role.map(domain_role),
+        kind: request.kind.map(domain_person_kind),
+        roles: request.roles,
         status: request.status.map(domain_status),
     };
     let mut tx = state.db.begin().await.map_err(LearningError::from)?;

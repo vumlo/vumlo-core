@@ -3,14 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { StudentGrades } from "@/components/StudentGrades";
-import { useMe } from "@/lib/session";
+import { isStudent, useMe } from "@/lib/session";
 
 export default function GradesPage() {
   const me = useMe();
   const router = useRouter();
-  const role = me.data?.role;
+  const known = !!me.data;
+  const student = !!me.data && isStudent(me.data);
   useEffect(() => {
-    if (role && role !== "student") router.replace("/grading");
-  }, [role, router]);
-  return role === "student" ? <StudentGrades /> : null;
+    if (known && !student) router.replace("/grading");
+  }, [known, student, router]);
+  return student ? <StudentGrades /> : null;
 }

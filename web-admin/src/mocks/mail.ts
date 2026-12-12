@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { getDb } from "@/mocks/db";
+import { holdsFullAdmin } from "@/mocks/roles";
 import { problem, requireAdmin } from "@/mocks/logic";
 
 const A = "/api/v1/admin/mail";
@@ -40,7 +41,7 @@ export const mailHandlers = [
     const q = new URL(request.url).searchParams;
     const state = q.get("state");
     if (state && !["pending", "sent", "dead", "cancelled"].includes(state)) throw problem(422, "Validation failed", undefined, [{ field: "state", message: "must be pending, sent, dead or cancelled" }]);
-    const teacher = getDb().users.find((u) => u.role === "teacher")?.id ?? "";
+    const teacher = getDb().users.find((u) => u.kind === "staff" && !holdsFullAdmin(u))?.id ?? "";
     const items = messages
       .filter((m) => (!state || m.state === state) && (!q.get("plugin_id") || m.plugin_id === q.get("plugin_id")) && (!q.get("kind") || m.kind === q.get("kind")))
       .map(({ erased: _erased, ...m }) => ({ ...m, user_id: teacher }));

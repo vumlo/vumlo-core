@@ -2,6 +2,7 @@ import { http, HttpResponse } from "msw";
 import { MOCK_NOW } from "@/lib/clock";
 import { getDb, uid, type DbUser } from "../db";
 import { accounts, DOMAIN } from "../identities";
+import { STUDENT } from "../roles";
 import { problem, publicUser, SESSION_KEY } from "../logic";
 
 const A = "/api/v1";
@@ -29,7 +30,7 @@ function openSession(u: DbUser) {
 function newStudent(name: string, surname: string, email: string, password: string): DbUser {
   const db = getDb();
   const u: DbUser = {
-    id: uid(`user:self:${db.users.length}:${email}`), email, name, surname, role: "student", status: "active", must_change_password: false,
+    id: uid(`user:self:${db.users.length}:${email}`), email, name, surname, ...STUDENT, status: "active", must_change_password: false,
     created_at: MOCK_NOW.toISOString(), password, last_sign_in: null,
   };
   db.users.push(u);

@@ -373,10 +373,13 @@ What changes on purpose (each in PR 2, after PR 1a and 1b have proved that today
      assistants, keeps naming that role).
    - **1b-3, the institution roles.** `kind` and `auth.user_roles`, the `Actor` built from the catalog,
      `access::stored` deleted.
-2. **PR 2, administration roles.** `support`, `enrolment_office`, `plugins_admin`; several roles per person; the
-   console gate by ability; the split of `ManageUsers`; rules 4 to 8; admins on courses.
-3. **PR 3, API and web.** `kind` and `roles` in the API, `can` in `/me`, the web app without role names, the console
-   pages.
+2. **PR 2 and PR 3, merged (amended 2026-12-12).** The owner chose a clean order: `Role` leaves the API and the
+   screens first, then the administration roles, in four whole slices (backend, API, web, console, desktop each):
+   2a `Role` goes, 2b administration roles, 2c assigning inside units and explain, 2d what a role holds. The design
+   is `docs/superpowers/specs/2026-12-12-roles-pr-2-administration-design.md`; it replaces the two items that stood
+   here (PR 2: administration roles, several roles per person, the console gate by ability, the split of
+   `ManageUsers`, rules 4 to 8, admins on courses; PR 3: `kind` and `roles` in the API, `can` in `/me`, the web app
+   without role names, the console pages).
 4. **PR 4, modules and plugins.** Module abilities, the Buddy's switch instead of `roles`, the plugin contract
    `api = "3"`; in `vumlo-plugins`, the Python SDK and every plugin, as one PR there (updated, not rewritten). Delivered
    together with the design "a plugin contract for any language" (section 16).

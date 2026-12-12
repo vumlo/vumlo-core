@@ -2,7 +2,7 @@
 
 import { useCourse, useMyCourses } from "@/lib/api/hooks/courses";
 import type { CourseCan } from "@/lib/api/types";
-import { useMe } from "@/lib/session";
+import { isStudent, seesEveryCourse, useMe } from "@/lib/session";
 
 const NOTHING: CourseCan = { view_grades: false, edit_content: false, grade: false, manage_roster: false, manage_course: false, manage_progress: false, manage_final_grades: false };
 
@@ -14,8 +14,8 @@ const NOTHING: CourseCan = { view_grades: false, edit_content: false, grade: fal
  * `manageRoot` is the owner, a teacher of the course, or an administrator: whoever the server lets restore,
  * delete or hand over the course. `can` has no field for those actions (an archived course reads as `false` for
  * every write, and restoring is not one of them), so the Settings tab of an ARCHIVED course opens through it
- * (`settings`) and its Restore, Delete and Transfer buttons follow it. The roster in `/me/courses` and the
- * person's role decide, as they did before `can` (ADR-0004: the server still enforces it).
+ * (`settings`) and its Restore, Delete and Transfer buttons follow it. The roster in `/me/courses` and what the
+ * person is and sees decide, as they did before `can` (ADR-0004: the server still enforces it).
  */
 export function useCourseAccess(courseId: string) {
   const course = useCourse(courseId);
@@ -24,7 +24,7 @@ export function useCourseAccess(courseId: string) {
   const can = course.data?.can ?? NOTHING;
   const user = me.data;
   const row = mine.data?.find((c) => c.id === courseId);
-  const manageRoot = !!user && (user.role === "admin" || (!!row && (row.owner_id === user.id || user.role === "teacher")));
+  const manageRoot = !!user && (seesEveryCourse(user) || (!!row && (row.owner_id === user.id || !isStudent(user))));
   const archived = course.data?.status === "archived";
   // Who else opens the settings of an archived course is known only once the person and their courses have loaded.
   const waiting = archived && !can.manage_course && (!me.data || !mine.data);

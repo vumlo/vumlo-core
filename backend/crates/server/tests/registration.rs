@@ -3,7 +3,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Http, Mailbox, PASSWORD, db_test, deliver, seed_and_login, seed_user, spawn_app};
 use sqlx::PgPool;
 
@@ -737,7 +737,7 @@ async fn an_account_made_by_an_admin_can_log_in_at_once() {
         let created = http
             .post("/admin/users")
             .bearer(&admin)
-            .json(&serde_json::json!({"email": "new@lms.test", "name": "N", "surname": "N", "role": "teacher"}))
+            .json(&serde_json::json!({"email": "new@lms.test", "name": "N", "surname": "N", "kind": "staff", "roles": [roles::ids::INSTITUTION_TEACHER]}))
             .send()
             .await;
         assert_eq!(created.status, 201);

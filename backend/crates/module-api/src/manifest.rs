@@ -1,6 +1,6 @@
 //! What a module says about itself before anything runs.
 
-use common::Role;
+use access::ContractRole;
 use vumlo_config::{ModuleSpec, SettingSpec};
 
 /// A permission a module declares: a name and the institution roles that hold it. A route checks it
@@ -8,7 +8,7 @@ use vumlo_config::{ModuleSpec, SettingSpec};
 #[derive(Debug, Clone, Copy)]
 pub struct Permission {
     pub name: &'static str,
-    pub roles: &'static [Role],
+    pub roles: &'static [ContractRole],
 }
 
 /// The static description of a module (ADR-0066). The settings are here, not in `register`,

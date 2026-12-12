@@ -1,6 +1,6 @@
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{
     Http, Resp, create_course, db_test, id_of, publish_course, put_member, seed_and_login,
 };

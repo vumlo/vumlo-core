@@ -140,7 +140,7 @@ pub struct Candidate {
     pub name: String,
     pub surname: String,
     pub email: String,
-    pub role: common::Role,
+    pub kind: common::Kind,
 }
 
 /// ADR-0005: templates share the table. Only regular courses can be created through the API yet.

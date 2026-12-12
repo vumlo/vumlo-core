@@ -11,7 +11,7 @@ import s from "./Admin.module.css";
 function AddStudents({ groupId, onClose }: { groupId: string; onClose: () => void }) {
   const t = useT();
   const [q, setQ] = useState("");
-  const users = useAdminUsers({ role: "student", email: q || undefined });
+  const users = useAdminUsers({ kind: "student", email: q || undefined });
   const overview = useGroupOverview(groupId);
   const add = useAddGroupMembers(groupId);
   const [picked, setPicked] = useState<string[]>([]);
@@ -34,7 +34,7 @@ function AddStudents({ groupId, onClose }: { groupId: string; onClose: () => voi
 
 function Replace({ groupId, onClose }: { groupId: string; onClose: () => void }) {
   const t = useT();
-  const users = useAdminUsers({ role: "student" });
+  const users = useAdminUsers({ kind: "student" });
   const replace = useReplaceGroupMembers(groupId);
   const [text, setText] = useState("");
   const [done, setDone] = useState<{ added: number; removed: number; unknown: string[] } | null>(null);

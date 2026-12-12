@@ -2,8 +2,8 @@ use crate::tests::db_test;
 use test_support::wait_until_blocked;
 
 use super::*;
+use access::test_support::Role;
 use auth::{self, Email, HashedPassword, NewUser, PersonName};
-use common::Role;
 
 async fn actor(pool: &sqlx::PgPool, hash: &HashedPassword, email: &str, role: Role) -> Actor {
     let mut tx = pool.begin().await.unwrap();
@@ -13,7 +13,8 @@ async fn actor(pool: &sqlx::PgPool, hash: &HashedPassword, email: &str, role: Ro
             email: Email::parse(email).unwrap(),
             name: PersonName::name("Test").unwrap(),
             surname: PersonName::surname("Test").unwrap(),
-            role,
+            kind: role.kind(),
+            roles: auth::roles_for_tests(role),
         },
         hash.clone(),
     )

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\", abilities AS \"abilities!\",\n                  status AS \"status!: UserStatus\",\n                  must_change_password AS \"must_change_password!\", created_at AS \"created_at!\"\n           FROM auth.accounts WHERE id = $1",
+  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\",\n                  status AS \"status!: UserStatus\",\n                  email_verified_at IS NOT NULL AS \"email_verified!\"\n           FROM auth.accounts WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -60,17 +60,6 @@
       },
       {
         "ordinal": 5,
-        "name": "abilities!",
-        "type_info": "TextArray",
-        "origin": {
-          "Table": {
-            "table": "auth.accounts",
-            "name": "abilities"
-          }
-        }
-      },
-      {
-        "ordinal": 6,
         "name": "status!: UserStatus",
         "type_info": "Text",
         "origin": {
@@ -81,26 +70,10 @@
         }
       },
       {
-        "ordinal": 7,
-        "name": "must_change_password!",
+        "ordinal": 6,
+        "name": "email_verified!",
         "type_info": "Bool",
-        "origin": {
-          "Table": {
-            "table": "auth.accounts",
-            "name": "must_change_password"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
-        "name": "created_at!",
-        "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "auth.accounts",
-            "name": "created_at"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -115,10 +88,8 @@
       true,
       true,
       true,
-      true,
-      true,
-      true
+      null
     ]
   },
-  "hash": "4564b0cf05f81d04b4ba3f3abf4a6c7a82736ecd84b7f500569e3c1b12842705"
+  "hash": "58980e9d858cc74da71cfc526c8059040e7beb3af3bc5a3b62534e95bfa8ba62"
 }

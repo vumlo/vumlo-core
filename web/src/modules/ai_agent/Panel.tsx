@@ -5,7 +5,7 @@ import { Icon } from "@/components/Icon";
 import { useT } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n/core";
 import { invalidate, useMutation } from "@/lib/query";
-import { useMe } from "@/lib/session";
+import { isStudent, useMe } from "@/lib/session";
 import { CHAT, clearBuddyChat, pageContext, sendBuddyMessage, useBuddyChat, type BuddyMessage, type Proposal } from "./api";
 import { ProposalCard, type Settled } from "./ProposalCard";
 import s from "./Buddy.module.css";
@@ -71,7 +71,7 @@ export function Panel({ layout, onClose }: { layout: "side" | "page"; onClose?: 
   const proposals = [...byId.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const notice = chat.data?.notice ?? null;
   const showNotice = notice !== null && !accepted && !noticeSeen(notice);
-  const staff = me.data?.role !== "student";
+  const staff = !me.data || !isStudent(me.data);
   const suggestions: MessageKey[] = staff ? ["buddy.suggest.staff1", "buddy.suggest.staff2"] : ["buddy.suggest.student1", "buddy.suggest.student2"];
 
   useEffect(() => {

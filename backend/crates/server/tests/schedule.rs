@@ -5,7 +5,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use chrono::{DateTime, Duration, Utc};
 use common::{Account, Env, db_test, id_of, spawn_app, test_settings};
 use learning::schedule::{Tick, tick};

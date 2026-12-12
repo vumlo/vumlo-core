@@ -9,11 +9,11 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use access::{
-    AccessError, Action, Actor, Audience, CourseAccess, CourseRole, CourseStatus, PluginRoute,
-    Release, UnitAbility, UnitGrant, Via, authorize, authorize_plugin_route, course_can,
-    course_role_allowed, effective_unit_grant, group_role_allowed, implicit_access,
+    AccessError, Action, Actor, Audience, ContractRole, CourseAccess, CourseRole, CourseStatus,
+    PluginRoute, Release, UnitAbility, UnitGrant, Via, authorize, authorize_plugin_route,
+    course_can, course_role_allowed, effective_unit_grant, group_role_allowed, implicit_access,
     implicit_course_owner, plugin_user, unit_role_allowed,
 };
 use chrono::{DateTime, Duration, Utc};
@@ -354,16 +354,16 @@ fn render_institution(out: &mut String) {
                 line.push(code(&actor, Action::ViewFormerFinalGrades { has_rows }));
             }
             line.push(' ');
-            let module = |roles: &'static [Role]| Action::Module {
+            let module = |roles: &'static [ContractRole]| Action::Module {
                 module: "golden",
                 permission: "use",
                 roles,
             };
             for roles in [
-                &[Role::Admin][..],
-                &[Role::Teacher][..],
-                &[Role::Student][..],
-                &[Role::Teacher, Role::Admin][..],
+                &[ContractRole::Admin][..],
+                &[ContractRole::Teacher][..],
+                &[ContractRole::Student][..],
+                &[ContractRole::Teacher, ContractRole::Admin][..],
             ] {
                 line.push(code(&actor, module(roles)));
             }
@@ -388,15 +388,15 @@ fn render_rules(out: &mut String) {
                 line,
                 " {}={}",
                 course.as_str(),
-                flag(course_role_allowed(role, course))
+                flag(course_role_allowed(role.kind(), role.abilities(), course))
             )
             .unwrap();
         }
         write!(
             line,
             " group_role_allowed={} unit_role_allowed={}",
-            flag(group_role_allowed(role)),
-            flag(unit_role_allowed(role))
+            flag(group_role_allowed(role.kind())),
+            flag(unit_role_allowed(role.kind()))
         )
         .unwrap();
         writeln!(out, "{line}").unwrap();
@@ -404,10 +404,10 @@ fn render_rules(out: &mut String) {
 }
 
 fn render_plugin_routes(out: &mut String) {
-    const ROUTE_ROLES: [&[Role]; 3] = [
-        &[Role::Admin],
-        &[Role::Teacher, Role::Admin],
-        &[Role::Student],
+    const ROUTE_ROLES: [&[ContractRole]; 3] = [
+        &[ContractRole::Admin],
+        &[ContractRole::Teacher, ContractRole::Admin],
+        &[ContractRole::Student],
     ];
     const ROUTE_COURSE_ROLES: [&[CourseRole]; 4] = [
         &[],

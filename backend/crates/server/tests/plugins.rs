@@ -13,7 +13,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use ::common::Role;
+use ::access::test_support::Role;
 use access::Scope;
 use common::{Account, Env, db_test, essay, id_of, spawn_app, test_settings, wait_until};
 use plugins::{InstallStatus, Installed, parse_manifest};

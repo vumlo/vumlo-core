@@ -2,7 +2,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use chrono_tz::Tz;
 use common::{Http, db_test, seed_and_login, spawn, spawn_with, test_settings};
 use vumlo_config::Language;

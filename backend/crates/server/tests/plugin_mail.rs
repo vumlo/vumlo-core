@@ -4,7 +4,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use access::{CourseScope, Scope};
 use common::{Account, Env, Mailbox, db_test, deliver_mail, spawn_app};
 use plugins::{Installed, parse_manifest};

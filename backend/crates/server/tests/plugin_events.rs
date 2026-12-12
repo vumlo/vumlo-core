@@ -4,7 +4,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use access::{CourseScope, Scope};
 use common::{Account, Env, db_test, id_of, spawn_app, test_settings};
 use plugins::{Installed, parse_manifest};
@@ -578,7 +578,11 @@ async fn a_change_of_a_users_status_or_role_is_announced_for_every_roster_they_a
         // A group brings students only: a student who becomes a teacher leaves it.
         patch(w.other_student.id, json!({"status": "active"})).await;
         w.forget().await;
-        patch(w.other_student.id, json!({"role": "teacher"})).await;
+        patch(
+            w.other_student.id,
+            json!({"kind": "staff", "roles": [roles::ids::INSTITUTION_TEACHER]}),
+        )
+        .await;
         assert_eq!(
             courses_of(&w.owed("p").await, w.other_student.id),
             [w.course.to_string()]
@@ -587,7 +591,7 @@ async fn a_change_of_a_users_status_or_role_is_announced_for_every_roster_they_a
 
         // A teacher who becomes a student stops teaching: the membership that goes is announced once,
         // not twice.
-        patch(colleague.id, json!({"role": "student"})).await;
+        patch(colleague.id, json!({"kind": "student", "roles": []})).await;
         let events = w.owed("p").await;
         assert_eq!(courses_of(&events, colleague.id), [w.course.to_string()]);
         assert_eq!(events.len(), 1, "{events:?}");

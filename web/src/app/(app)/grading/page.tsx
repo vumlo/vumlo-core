@@ -3,14 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { GradingScreen } from "@/components/GradingScreen";
-import { useMe } from "@/lib/session";
+import { isStudent, useMe } from "@/lib/session";
 
 export default function GradingPage() {
   const me = useMe();
   const router = useRouter();
-  const role = me.data?.role;
+  const student = !!me.data && isStudent(me.data);
   useEffect(() => {
-    if (role === "student") router.replace("/grades");
-  }, [role, router]);
-  return role && role !== "student" ? <GradingScreen /> : null;
+    if (student) router.replace("/grades");
+  }, [student, router]);
+  return me.data && !student ? <GradingScreen /> : null;
 }

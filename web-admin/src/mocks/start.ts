@@ -14,7 +14,7 @@ export async function start() {
   // In the console an admin holds every ability on every unit; and Elena Voss manages Computer Science there.
   runAsConsole();
   const db = getDb();
-  const elena = db.users.find((u) => u.role === "teacher" && u.surname === "Voss")!;
+  const elena = db.users.find((u) => u.kind === "staff" && u.surname === "Voss")!;
   (db.unitRoles["unit-cs"] ??= {})[elena.id] = "manager";
   // The sign-in form starts filled in with the demo administrator.
   Object.assign(window, { __consoleDemo: { email: accounts.admin, password: PASSWORD } });

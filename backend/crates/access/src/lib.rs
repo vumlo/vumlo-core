@@ -10,7 +10,7 @@ mod extract;
 mod plugin;
 mod role;
 #[cfg(any(test, feature = "testing"))]
-mod test_support;
+pub mod test_support;
 mod unit;
 
 pub use ability::{Ability, AbilitySet, Level};
@@ -25,10 +25,10 @@ pub use plugin::{
     authorize_plugin, authorize_plugin_course, authorize_plugin_route, plugin_course_filter,
     plugin_user,
 };
-pub use role::{role_of, within_kind_cap};
+pub use role::{ContractRole, contract_role, opens_console, within_kind_cap};
 pub use unit::{UnitAbility, UnitGrant, UnitRole, unit_role_allowed};
 
-use common::{ApiError, Kind, Role, text_enum};
+use common::{ApiError, Kind, text_enum};
 
 /// The user's role in the course. The owner is a `Teacher`
 /// whose course has `owner_id` set to them; that fact travels in [`CourseAccess::is_owner`].
@@ -88,11 +88,12 @@ pub enum Action {
     /// Read or change one's own profile, password and sessions; log out.
     ManageOwnAccount,
     /// A permission an optional module declared in its manifest (ADR-0066): `roles` are the
-    /// institution roles that hold it. The module and the permission name are for the record.
+    /// contract roles that hold it (PR 4 of ADR-0101 replaces them with abilities). The module and
+    /// the permission name are for the record.
     Module {
         module: &'static str,
         permission: &'static str,
-        roles: &'static [Role],
+        roles: &'static [ContractRole],
     },
     /// Archive a course and restore it (ADR-0048). A root action: the owner, a course teacher and
     /// admins (ADR-0004). Ignores the status: it is how a course leaves `archived`.
@@ -328,16 +329,17 @@ impl CourseStatus {
     }
 }
 
-/// May `institution` role holders have `course` role (ADR-0004)? Admins hold no course role:
-/// they act as implicit owners.
-pub fn course_role_allowed(institution: Role, course: CourseRole) -> bool {
-    institution != Role::Admin
-        && (institution != Role::Student || course.abilities().is_subset(STUDENT_ALLOWED))
+/// May a person of this kind holding these institution abilities have the `course` role
+/// (ADR-0004)? Whoever may define roles holds no course role: they act as implicit owners. A
+/// student only a course role a student may hold.
+pub fn course_role_allowed(kind: Kind, abilities: AbilitySet, course: CourseRole) -> bool {
+    !abilities.has(Ability::RolesDefine)
+        && (kind != Kind::Student || course.abilities().is_subset(STUDENT_ALLOWED))
 }
 
-/// May a user with this institution role be a member of a group? Only students (ADR-0032).
-pub fn group_role_allowed(institution: Role) -> bool {
-    institution == Role::Student
+/// May a person of this kind be a member of a group? Only students (ADR-0032).
+pub fn group_role_allowed(kind: Kind) -> bool {
+    kind == Kind::Student
 }
 
 /// True when the actor acts in any course as its implicit owner, without a membership. Such
@@ -349,7 +351,9 @@ pub fn implicit_course_owner(actor: &Actor) -> bool {
 /// The abilities the actor holds at the institution in this session. A student holds none a
 /// student may not hold (ADR-0004, ADR-0037). Administration works only in a console session, and
 /// so do the abilities of units (ADR-0095); an administrator's app session still runs any course.
-fn institution_abilities(actor: &Actor) -> AbilitySet {
+/// `GET /me` tells the person these as `can`, so that a screen decides by what counts, never by a
+/// role name.
+pub fn institution_can(actor: &Actor) -> AbilitySet {
     let held = match actor.kind() {
         Kind::Staff => actor.abilities(),
         Kind::Student => actor
@@ -374,8 +378,9 @@ fn unit_abilities(actor: &Actor, held: Option<UnitGrant>) -> AbilitySet {
         _ => AbilitySet::EMPTY,
     };
     match actor.audience() {
-        Audience::Console => own
-            .union(institution_abilities(actor).filter(|ability| unit::UNIT_CARRIED.has(ability))),
+        Audience::Console => {
+            own.union(institution_can(actor).filter(|ability| unit::UNIT_CARRIED.has(ability)))
+        }
         Audience::App => own,
     }
 }
@@ -416,7 +421,7 @@ fn course_held(actor: &Actor, access: CourseAccess, own_row: bool) -> AbilitySet
                 .map_or(AbilitySet::EMPTY, |grant| grant.abilities),
         );
     }
-    held.union(institution_abilities(actor))
+    held.union(institution_can(actor))
 }
 
 /// How an actor reached a course without being on it (ADR-0094).
@@ -431,7 +436,7 @@ text_enum!(Via { Admin => "admin", Unit => "unit" });
 /// teacher or assistant. Every change made this way is audited: the course does not show who made
 /// it. A grantee who is a student of the course acts through the grant, so they count as `Unit`.
 pub fn implicit_access(actor: &Actor, access: CourseAccess) -> Option<Via> {
-    if institution_abilities(actor)
+    if institution_can(actor)
         .iter()
         .any(|ability| ability.level() == Level::Course)
     {
@@ -501,16 +506,18 @@ impl From<AccessError> for ApiError {
 pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
     // Administration (ADR-0095) is an ability that counts only in a console session: configuration,
     // people and the structure of units. An admin's session in the app still reads and edits any
-    // course, because that is course work, not administration, and `institution_abilities` keeps
+    // course, because that is course work, not administration, and `institution_can` keeps
     // its course abilities there. A new action names the ability it needs.
-    let institution = institution_abilities(actor);
+    let institution = institution_can(actor);
     let in_course = |access: CourseAccess| course_held(actor, access, false);
     let learner = |access: CourseAccess| {
         in_course(access).has(Ability::CourseLearn) && access.status.is_open_to_students()
     };
     let allowed = match action {
         Action::ManageOwnAccount => true,
-        Action::Module { roles, .. } => roles.contains(&role_of(actor.kind(), actor.abilities())),
+        Action::Module { roles, .. } => {
+            roles.contains(&contract_role(actor.kind(), actor.abilities()))
+        }
         Action::ManageUsers => institution.has(Ability::PeopleManage),
         Action::ViewInstitutionSettings => institution.has(Ability::SettingsView),
         Action::ManageAppDownloads => institution.has(Ability::AppDownloadsManage),

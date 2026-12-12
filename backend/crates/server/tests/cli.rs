@@ -114,7 +114,8 @@ async fn create_admin_creates_a_working_admin_who_must_change_password() {
         let http = Http::new(&spawn(pool.clone()).await);
         let token = login_app(&http, "root@school.edu", &temporary).await;
         let me = http.get("/me").bearer(&token).send().await.json();
-        assert_eq!(me["role"], "admin");
+        assert_eq!(me["kind"], "staff");
+        assert_eq!(me["roles"], json!([roles::ids::FULL_ADMIN]));
         assert_eq!(me["name"], "Root");
         assert_eq!(me["surname"], "Admin");
         assert_eq!(me["must_change_password"], true);
@@ -151,7 +152,7 @@ async fn create_admin_creates_a_working_admin_who_must_change_password() {
 }
 
 #[tokio::test]
-async fn create_user_takes_a_role() {
+async fn create_user_takes_a_kind_and_roles_by_key() {
     db_test(async |pool| {
         let output = run(
             &pool,
@@ -162,6 +163,8 @@ async fn create_user_takes_a_role() {
                 "Terry",
                 "--surname",
                 "Teacher",
+                "--kind",
+                "staff",
                 "--role",
                 "teacher",
             ],
@@ -171,10 +174,53 @@ async fn create_user_takes_a_role() {
         assert!(output.ok, "{}", output.stderr);
         let http = Http::new(&spawn(pool.clone()).await);
         let token = login_app(&http, "terry@school.edu", &temporary_password(&output)).await;
-        assert_eq!(
-            http.get("/me").bearer(&token).send().await.json()["role"],
-            "teacher"
-        );
+        let me = http.get("/me").bearer(&token).send().await.json();
+        assert_eq!(me["kind"], "staff");
+        assert_eq!(me["roles"], json!([roles::ids::INSTITUTION_TEACHER]));
+
+        // A student needs no role, and several roles are given by repeating the option.
+        let student = run(
+            &pool,
+            &[
+                "create-user",
+                "sam@school.edu",
+                "--name",
+                "Sam",
+                "--surname",
+                "Student",
+                "--kind",
+                "student",
+            ],
+        )
+        .await;
+        assert!(student.ok, "{}", student.stderr);
+        let both = run(
+            &pool,
+            &[
+                "create-user",
+                "both@school.edu",
+                "--name",
+                "Both",
+                "--surname",
+                "Roles",
+                "--kind",
+                "staff",
+                "--role",
+                "teacher",
+                "--role",
+                "full_admin",
+            ],
+        )
+        .await;
+        assert!(both.ok, "{}", both.stderr);
+        let held = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM auth.user_roles ur JOIN auth.users u ON u.id = ur.user_id
+               WHERE u.email = 'both@school.edu'"#
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(held, 2);
     })
     .await;
 }
@@ -249,10 +295,40 @@ async fn create_user_refuses_bad_input_and_duplicates() {
                     "X",
                     "--surname",
                     "X",
+                    "--kind",
+                    "staff",
                     "--role",
                     "owner",
                 ],
-                "teacher",
+                "no institution role has the key owner",
+            ),
+            (
+                vec![
+                    "create-user",
+                    "x@school.edu",
+                    "--name",
+                    "X",
+                    "--surname",
+                    "X",
+                    "--kind",
+                    "owner",
+                ],
+                "student",
+            ),
+            (
+                vec![
+                    "create-user",
+                    "x@school.edu",
+                    "--name",
+                    "X",
+                    "--surname",
+                    "X",
+                    "--kind",
+                    "student",
+                    "--role",
+                    "teacher",
+                ],
+                "more than this kind of person may hold",
             ),
         ] {
             let output = run(&pool, &args).await;
@@ -324,6 +400,8 @@ async fn the_first_command_records_the_mode_and_a_different_mode_is_refused() {
             "T",
             "--surname",
             "Teacher",
+            "--kind",
+            "staff",
             "--role",
             "teacher",
         ];
@@ -426,7 +504,7 @@ async fn audit_rows(pool: &PgPool) -> Vec<AuditRow> {
     .collect()
 }
 
-/// The id after "Created <role> " in the output.
+/// The id after "Created <kind> " in the output.
 fn created_id(output: &Output) -> uuid::Uuid {
     output
         .stdout
@@ -464,6 +542,8 @@ async fn the_cli_audits_the_accounts_it_creates_with_no_actor_and_the_source_cli
                 "Tea",
                 "--surname",
                 "Cher",
+                "--kind",
+                "staff",
                 "--role",
                 "teacher",
             ],
@@ -494,7 +574,7 @@ async fn the_cli_audits_the_accounts_it_creates_with_no_actor_and_the_source_cli
                     "cli".to_owned(),
                     "user".to_owned(),
                     created_id(&admin),
-                    json!({"role": "admin"})
+                    json!({"kind": "staff", "roles": [roles::ids::FULL_ADMIN]})
                 ),
                 (
                     "user.create".to_owned(),
@@ -502,7 +582,7 @@ async fn the_cli_audits_the_accounts_it_creates_with_no_actor_and_the_source_cli
                     "cli".to_owned(),
                     "user".to_owned(),
                     created_id(&teacher),
-                    json!({"role": "teacher"})
+                    json!({"kind": "staff", "roles": [roles::ids::INSTITUTION_TEACHER]})
                 ),
             ]
         );

@@ -6,7 +6,7 @@ mod common;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Env, db_test};
 
 #[derive(Clone, Default)]

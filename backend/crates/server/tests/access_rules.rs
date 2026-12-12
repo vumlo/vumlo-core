@@ -4,7 +4,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, db_test, essay, id_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;

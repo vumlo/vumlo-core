@@ -9,7 +9,7 @@ import { useSearch } from "@/lib/api/hooks/work";
 import type { SearchHit } from "@/lib/api/types";
 import { dueLabel } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { useMe } from "@/lib/session";
+import { isStudent, useMe } from "@/lib/session";
 import s from "./Search.module.css";
 import { courseHref, editItemHref, itemHref } from "@/lib/routes";
 
@@ -46,7 +46,7 @@ export function SearchScreen() {
   const [draft, setDraft] = useState<{ for: string; value: string }>({ for: q, value: q });
   // The field follows the address (a search from the navbar), until the person types in it.
   const value = draft.for === q ? draft.value : q;
-  const staff = me.data?.role !== "student";
+  const staff = !me.data || !isStudent(me.data);
 
   function submit(e: FormEvent) {
     e.preventDefault();

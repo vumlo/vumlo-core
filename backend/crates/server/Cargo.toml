@@ -42,6 +42,7 @@ mail.workspace = true
 module-api.workspace = true
 org.workspace = true
 plugins.workspace = true
+roles.workspace = true
 progress.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
@@ -54,6 +55,7 @@ tracing-subscriber.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 utoipa-scalar.workspace = true
+uuid.workspace = true
 vumlo-config.workspace = true
 vumlo-module-dummy = { workspace = true, optional = true }
 vumlo-module-ai-agent = { workspace = true, optional = true }
@@ -67,10 +69,8 @@ chrono-tz.workspace = true
 openidconnect.workspace = true
 org = { workspace = true, features = ["testing"] }
 reqwest.workspace = true
-roles.workspace = true
 serde_json.workspace = true
 test-support.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true

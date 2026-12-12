@@ -171,6 +171,18 @@ impl Ability {
     }
 }
 
+impl Ability {
+    /// The names of the console abilities, as the catalog stores them: what a query asks of
+    /// `auth.accounts.abilities` to know whether a person may open the console.
+    pub fn console_names() -> Vec<&'static str> {
+        Self::ALL
+            .into_iter()
+            .filter(|ability| ability.console())
+            .map(Self::as_str)
+            .collect()
+    }
+}
+
 /// A set of abilities: one bit for each of [`Ability::ALL`].
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct AbilitySet(u128);

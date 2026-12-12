@@ -4,7 +4,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use activity::{
     ActivityType, CompletionPolicy, ConfigError, EffectiveProfiles, Graded, Submissions, Types,
 };

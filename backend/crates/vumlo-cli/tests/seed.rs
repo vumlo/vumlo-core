@@ -17,10 +17,10 @@ fn accounts(stdout: &str) -> Vec<(String, String)> {
         .lines()
         .filter_map(|line| {
             let mut words = line.split_whitespace();
-            let role = words.next()?;
+            let kind = words.next()?;
             let email = words.next()?;
             let password = words.next()?;
-            (["teacher", "student"].contains(&role) && email.contains('@'))
+            (["staff", "student"].contains(&kind) && email.contains('@'))
                 .then(|| (email.to_owned(), password.to_owned()))
         })
         .collect()

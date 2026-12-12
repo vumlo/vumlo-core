@@ -5,8 +5,8 @@ use sqlx::PgPool;
 
 use super::*;
 use access::UnitAbility;
+use access::test_support::Role;
 use auth::{self, Email, NewUser, PersonName};
-use common::Role;
 
 async fn user(pool: &PgPool, email: &str, role: Role) -> Uuid {
     let hash = auth::hash_password("irrelevant").await.unwrap();
@@ -17,7 +17,8 @@ async fn user(pool: &PgPool, email: &str, role: Role) -> Uuid {
             email: Email::parse(email).unwrap(),
             name: PersonName::name("Test").unwrap(),
             surname: PersonName::surname("User").unwrap(),
-            role,
+            kind: role.kind(),
+            roles: auth::roles_for_tests(role),
         },
         hash,
     )

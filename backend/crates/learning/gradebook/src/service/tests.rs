@@ -5,11 +5,11 @@ use sqlx::types::Decimal;
 use uuid::Uuid;
 
 use super::*;
+use access::test_support::Role;
 use access::{Actor, CourseRole};
 use activity::{EffectiveProfiles, MaxPoints, types::no_submission};
 use auth::{self, Email, NewUser, PersonName};
 use chrono::{Duration, Utc};
-use common::Role;
 use content::{
     Assignment, ContentTitle, ItemRules, ModulePatch, NewItemInput, begin_create_item,
     create_module, finish_create_item, publish_item, publish_module, update_module,
@@ -38,7 +38,8 @@ async fn actor(pool: &PgPool, email: &str, role: Role) -> Actor {
             email: Email::parse(email).unwrap(),
             name: PersonName::name("Test").unwrap(),
             surname: PersonName::surname("User").unwrap(),
-            role,
+            kind: role.kind(),
+            roles: auth::roles_for_tests(role),
         },
         hash,
     )

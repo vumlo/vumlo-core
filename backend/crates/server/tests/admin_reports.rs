@@ -2,7 +2,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, db_test, id_of};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -109,7 +109,7 @@ async fn only_an_administrator_reads_the_reports() {
 }
 
 #[tokio::test]
-async fn the_summary_counts_people_by_role_and_the_disabled() {
+async fn the_summary_counts_people_by_kind_and_role_and_the_disabled() {
     db_test(async |pool| {
         let w = world(pool).await;
         let extra = w.env.user("extra@lms.test", Role::Student).await;
@@ -124,9 +124,34 @@ async fn the_summary_counts_people_by_role_and_the_disabled() {
             .await;
         let summary = w.get(&w.admin, "/admin/users/summary").await;
         assert_eq!(
-            summary,
-            json!({"all": 5, "student": 3, "teacher": 1, "admin": 1, "disabled": 1})
+            (
+                &summary["all"],
+                &summary["student"],
+                &summary["staff"],
+                &summary["disabled"]
+            ),
+            (&json!(5), &json!(3), &json!(2), &json!(1)),
+            "{summary}"
         );
+        // A disabled person is still counted by what they are; the roles are counted by id.
+        let mut by_role: Vec<(String, i64)> = summary["by_role"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["role_id"].as_str().unwrap().to_owned(),
+                    r["count"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        by_role.sort();
+        let mut expected = vec![
+            (roles::ids::FULL_ADMIN.to_string(), 1),
+            (roles::ids::INSTITUTION_TEACHER.to_string(), 1),
+        ];
+        expected.sort();
+        assert_eq!(by_role, expected, "{summary}");
     })
     .await;
 }
@@ -142,7 +167,8 @@ async fn the_facts_of_a_person_name_their_groups_and_courses_and_last_sign_in() 
             .unwrap();
 
         let teacher = w.get(&w.admin, &format!("/admin/users/{}/facts", w.teacher.id)).await;
-        assert_eq!(teacher["role"], "teacher");
+        assert_eq!(teacher["kind"], "staff");
+        assert_eq!(teacher["roles"], json!([roles::ids::INSTITUTION_TEACHER]));
         assert_eq!(teacher["owns"], json!([{"course_id": w.course, "code": "CS 1", "title": "C"}]));
         assert_eq!(teacher["teaches"], json!([]));
         assert_eq!(teacher["studies"], 0);
@@ -164,7 +190,7 @@ async fn the_facts_of_a_person_name_their_groups_and_courses_and_last_sign_in() 
                 "POST",
                 &w.admin.token,
                 "/admin/users",
-                Some(json!({"email": "new@lms.test", "name": "New", "surname": "Person", "role": "student"})),
+                Some(json!({"email": "new@lms.test", "name": "New", "surname": "Person", "kind": "student"})),
                 201,
             )
             .await;

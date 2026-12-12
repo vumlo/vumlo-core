@@ -363,25 +363,26 @@ async fn a_console_session_of_a_demoted_admin_does_not_resolve() {
 }
 
 #[tokio::test]
-async fn a_change_of_role_leaves_the_kind_and_only_the_roles_that_stand_for_it() {
+async fn a_change_of_roles_leaves_the_kind_and_only_the_roles_given() {
     use access::{Ability, FULL_ADMIN};
+    use roles::ids;
     db_test(async |pool| {
         let id = insert_user(&pool, "a@x.edu", "admin").await;
         let teacher = AbilitySet::of(&[Ability::CoursesCreate]);
         let mut conn = pool.acquire().await.unwrap();
-        // Every step must leave what the API's role says and nothing from an earlier role beside it.
-        for (to, kind, abilities) in [
-            (Role::Teacher, Kind::Staff, teacher),
-            (Role::Student, Kind::Student, AbilitySet::EMPTY),
-            (Role::Admin, Kind::Staff, FULL_ADMIN),
-            (Role::Teacher, Kind::Staff, teacher),
+        // Every step must leave what was given and nothing from an earlier step beside it.
+        for (kind, held, abilities) in [
+            (Kind::Staff, vec![ids::INSTITUTION_TEACHER], teacher),
+            (Kind::Student, vec![], AbilitySet::EMPTY),
+            (Kind::Staff, vec![ids::FULL_ADMIN], FULL_ADMIN),
+            (Kind::Staff, vec![ids::INSTITUTION_TEACHER], teacher),
         ] {
-            let user = repo::update_user(&mut conn, id, None, None, Some(to), None)
+            let user = repo::update_user(&mut conn, id, None, None, Some(kind), Some(&held), None)
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!((user.kind, user.role()), (kind, to), "after {to:?}");
-            assert_eq!(user.abilities, abilities, "after {to:?}");
+            assert_eq!((user.kind, &user.roles), (kind, &held), "after {held:?}");
+            assert_eq!(user.abilities, abilities, "after {held:?}");
         }
     })
     .await;

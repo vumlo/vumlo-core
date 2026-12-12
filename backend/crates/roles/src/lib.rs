@@ -6,10 +6,16 @@
 
 mod error;
 pub mod ids;
+mod model;
 mod repo;
+mod routes;
+mod state;
 
 pub use error::RolesError;
-pub use repo::{abilities_of, lock_abilities, replace_core_abilities};
+pub use model::CatalogRole;
+pub use repo::{abilities_of, all_of_level, list, lock_abilities, replace_core_abilities};
+pub use routes::router;
+pub use state::RolesState;
 
 #[cfg(test)]
 mod tests;

@@ -391,7 +391,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** People by institution role (every status), and how many are disabled. Admin only. */
+        /** People by kind and by institution role (every status), and how many are disabled. Admin only. */
         get: operations["user_summary"];
         put?: never;
         post?: never;
@@ -415,9 +415,10 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Changes a user's name, role or status. Admin only.
-         * @description Disabling a user deletes all their sessions. The last active admin can be neither demoted
-         *     nor disabled.
+         * Changes a user's name, kind, institution roles or status. Admin only.
+         * @description Disabling a user deletes all their sessions. The last active full administrator can neither
+         *     lose that role nor be disabled. A student holds no role that would make them staff, so a change
+         *     of kind comes with the roles that go with it.
          */
         patch: operations["update_user"];
         trace?: never;
@@ -2310,7 +2311,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The signed-in user.
+         * The signed-in user, and what counts for them in this session (`can`, `console`).
          * @description Also available while a temporary password still has to be changed, so a client can tell
          *     why every other endpoint answers 403.
          */
@@ -3126,6 +3127,26 @@ export interface paths {
         patch: operations["proxy_patch"];
         trace?: never;
     };
+    "/api/v1/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The roles of the catalog, by level and then by key or name; the ones of one level with `level`.
+         *     Any signed-in person may read it: a screen names the roles it shows by it.
+         */
+        get: operations["list_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search": {
         parameters: {
             query?: never;
@@ -3787,9 +3808,9 @@ export interface components {
         /** @description Someone who could be added to the course. */
         Candidate: {
             email: string;
+            /** @description What the person is: a student can be added only as a student or an assistant. */
+            kind: components["schemas"]["Kind"];
             name: string;
-            /** @description The institution role. */
-            role: components["schemas"]["Role"];
             surname: string;
             /** Format: uuid */
             user_id: string;
@@ -3846,6 +3867,19 @@ export interface components {
             /** @enum {string} */
             kind: "next_deadline";
             title: string;
+        };
+        /**
+         * @description A role of the catalog. A built-in role has a `key` that a screen words in its own language; a role
+         *     an administrator made has a `name`.
+         */
+        CatalogRole: {
+            /** @description Course roles only: `staff` or `learner`. */
+            class?: string | null;
+            /** Format: uuid */
+            id: string;
+            key?: string | null;
+            level: components["schemas"]["RoleLevel"];
+            name?: string | null;
         };
         ChangePasswordRequest: {
             current_password: string;
@@ -4131,9 +4165,9 @@ export interface components {
             completion_policy?: components["schemas"]["CompletionPolicyDto"] | null;
             title: string;
             /**
-             * @description The type of a resource: `lecture` (the default) or `shared_file`, or any other registered
-             *     type that has no points. Not allowed with an `assignment` object: the item is then of the
-             *     type of that assignment.
+             * @description The type of a resource: `lecture` (the default), `shared_file`, `link`, or any other
+             *     registered type that has no points. Not allowed with an `assignment` object: the item is then
+             *     of the type of that assignment.
              */
             type?: string | null;
         };
@@ -4175,8 +4209,10 @@ export interface components {
         };
         CreateUserRequest: {
             email: string;
+            kind: components["schemas"]["Kind"];
             name: string;
-            role: components["schemas"]["Role"];
+            /** @description The institution roles the person holds from the start, by id; none by default. */
+            roles?: string[];
             surname: string;
         };
         CreateUserResponse: {
@@ -4799,7 +4835,8 @@ export interface components {
             assignment?: components["schemas"]["Assignment"] | null;
             /**
              * @description A block document (ADR-0025) for a lecture and an assignment, `{file_id?, description?}`
-             *     for a shared file. The server returns the stored body as is.
+             *     for a shared file, `{url?, description?}` for a link. The server returns the stored body as
+             *     is.
              */
             body: components["schemas"]["Document"];
             completion_policy: components["schemas"]["CompletionPolicyDto"];
@@ -4820,8 +4857,8 @@ export interface components {
             status: components["schemas"]["ContentStatus"];
             title: string;
             /**
-             * @description The id of the activity type of the item (ADR-0098): `lecture`, `shared_file`, or the type
-             *     of its assignment (`text`, `no_submission`, `quiz`, `form`, `file`).
+             * @description The id of the activity type of the item (ADR-0098): `lecture`, `shared_file`, `link`, or the
+             *     type of its assignment (`text`, `no_submission`, `quiz`, `form`, `file`).
              */
             type: string;
             /**
@@ -4923,6 +4960,12 @@ export interface components {
             /** @description `true` when the module that provides the type is not enabled. Absent when `false`. */
             unavailable?: boolean;
         };
+        /**
+         * @description What a person is (ADR-0101): a student or a member of staff. It caps what roles they may hold; what
+         *     they may do is their roles, and `Me.can` tells it for the session.
+         * @enum {string}
+         */
+        Kind: "student" | "staff";
         /**
          * @description The interface language an institution starts in (ADR-0043).
          * @enum {string}
@@ -5069,6 +5112,20 @@ export interface components {
         MakeTemplateRequest: {
             /** @description The template's title; the course's own when absent. */
             title?: string | null;
+        };
+        /** @description The signed-in person, and what counts for them in this session (ADR-0101). */
+        Me: components["schemas"]["User"] & {
+            /**
+             * @description The institution abilities that count in this session, by name (`courses.view_all`). An
+             *     administrator's app session holds the course abilities and none of the console's. A screen
+             *     decides by these, never by a role name.
+             */
+            can: string[];
+            /**
+             * @description May the person open the admin console (they hold at least one console ability)? True in an
+             *     app session too: it is what the console link asks.
+             */
+            console: boolean;
         };
         /**
          * @description Where a roster entry comes from: a membership written on the course, or a linked group.
@@ -5717,9 +5774,11 @@ export interface components {
                 email: string;
                 /** Format: uuid */
                 id: string;
+                kind: components["schemas"]["Kind"];
                 must_change_password: boolean;
                 name: string;
-                role: components["schemas"]["Role"];
+                /** @description The ids of the institution roles the person holds, sorted; the catalog (`GET /roles`) names them. */
+                roles: string[];
                 status: components["schemas"]["UserStatus"];
                 surname: string;
             }[];
@@ -6176,8 +6235,21 @@ export interface components {
              */
             requeued: number;
         };
-        /** @enum {string} */
-        Role: "admin" | "teacher" | "student";
+        /** @description How many people hold an institution role. */
+        RoleCount: {
+            /** Format: int64 */
+            count: number;
+            /** Format: uuid */
+            role_id: string;
+        };
+        /**
+         * @description Where a role is held.
+         * @enum {string}
+         */
+        RoleLevel: "institution" | "unit" | "course";
+        RoleList: {
+            items: components["schemas"]["CatalogRole"][];
+        };
         /**
          * @description Replaces the draft of the caller. The content is read as a JSON value so that a rejection can
          *     name the path inside it, for example `content.blocks[2].props.level` or
@@ -6714,8 +6786,13 @@ export interface components {
             parent_id?: string | null;
         };
         UpdateUserRequest: {
+            kind?: components["schemas"]["Kind"] | null;
             name?: string | null;
-            role?: components["schemas"]["Role"] | null;
+            /**
+             * @description Replaces the institution roles the person holds. Only institution roles: a course or unit role
+             *     is `422`.
+             */
+            roles?: string[] | null;
             status?: components["schemas"]["UserStatus"] | null;
             surname?: string | null;
         };
@@ -6725,9 +6802,11 @@ export interface components {
             email: string;
             /** Format: uuid */
             id: string;
+            kind: components["schemas"]["Kind"];
             must_change_password: boolean;
             name: string;
-            role: components["schemas"]["Role"];
+            /** @description The ids of the institution roles the person holds, sorted; the catalog (`GET /roles`) names them. */
+            roles: string[];
             status: components["schemas"]["UserStatus"];
             surname: string;
         };
@@ -6736,6 +6815,7 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             groups: components["schemas"]["GroupName"][];
+            kind: components["schemas"]["Kind"];
             /**
              * Format: date-time
              * @description `null` until the person signs in after the server learned to record it.
@@ -6743,7 +6823,8 @@ export interface components {
             last_login_at?: string | null;
             /** @description Regular courses the person owns. */
             owns: components["schemas"]["CourseLine"][];
-            role: components["schemas"]["Role"];
+            /** @description The institution roles the person holds, by id. */
+            roles: string[];
             status: components["schemas"]["UserStatus"];
             /**
              * Format: int64
@@ -6755,18 +6836,21 @@ export interface components {
         };
         /** @enum {string} */
         UserStatus: "active" | "disabled";
-        /** @description People by institution role, and how many are disabled. */
+        /** @description People by kind and by institution role, and how many are disabled. */
         UserSummary: {
             /** Format: int64 */
-            admin: number;
-            /** Format: int64 */
             all: number;
+            /**
+             * @description For each institution role that someone holds, by role id; a person with two roles is counted
+             *     in both.
+             */
+            by_role: components["schemas"]["RoleCount"][];
             /** Format: int64 */
             disabled: number;
             /** Format: int64 */
-            student: number;
+            staff: number;
             /** Format: int64 */
-            teacher: number;
+            student: number;
         };
         /** @description The token from the verification mail and the password the owner of the address chooses (ADR-0067). */
         VerifyEmailRequest: {
@@ -7702,7 +7786,9 @@ export interface operations {
     list_users: {
         parameters: {
             query?: {
-                role?: components["schemas"]["Role"];
+                kind?: components["schemas"]["Kind"];
+                /** @description Only people who hold this institution role. */
+                role_id?: string;
                 status?: components["schemas"]["UserStatus"];
                 /** @description Case-insensitive substring of the email. */
                 email?: string;
@@ -7794,7 +7880,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description The email is already in use */
+            /** @description The email is already in use, or a role gives more than the kind of person may hold (a student holds no staff role) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7803,7 +7889,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid email or name */
+            /** @description Invalid email or name, or a role that is not an institution role */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7904,7 +7990,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Would remove the last active admin */
+            /** @description Would remove the last active admin, or gives a person a role their kind may not hold */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7913,7 +7999,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Invalid name */
+            /** @description Invalid name, or a role that is not an institution role */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14421,7 +14507,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["User"];
+                    "application/json": components["schemas"]["Me"];
                 };
             };
             /** @description Not logged in */
@@ -16953,6 +17039,38 @@ export interface operations {
             };
             /** @description The plugin took more than 30 seconds */
             504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    list_roles: {
+        parameters: {
+            query?: {
+                /** @description Only the roles of this level; every role without it. */
+                level?: components["schemas"]["RoleLevel"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The roles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleList"];
+                };
+            };
+            /** @description Not logged in */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
