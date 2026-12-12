@@ -11,7 +11,7 @@ import { navFor } from "@/lib/nav";
 import { useUnits } from "@/lib/api/hooks/units";
 import { onSessionExpired } from "@/lib/api/client";
 import { invalidate, retryFailed } from "@/lib/query";
-import { fullName, useMe, type User } from "@/lib/session";
+import { fullName, isStudent, type Me, useMe } from "@/lib/session";
 import { useTheme } from "@/lib/theme";
 import { initials } from "@/lib/format";
 import { useAppOffer } from "@/lib/downloads";
@@ -25,7 +25,7 @@ import s from "./Shell.module.css";
 /** The address with its query string: a course screen is `/course?id=...`, and sign-in must come back to it. */
 const here = () => window.location.pathname + window.location.search;
 
-function AccountMenu({ user }: { user: User }) {
+function AccountMenu({ user }: { user: Me }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -88,7 +88,7 @@ function AccountMenu({ user }: { user: User }) {
           <Link role="menuitem" href="/profile" className="menu-item" onClick={() => setOpen(false)}>
             <Icon name="user" size={16} /> {t("account.profile")}
           </Link>
-          {user.role === "admin" && (
+          {user.console && (
             // Administration is another address with its own sign-in (ADR-0095), so a plain link.
             <a role="menuitem" href={clientConfig.public.server.admin_origin} className="menu-item" onClick={() => setOpen(false)}>
               <Icon name="admin" size={16} /> {t("account.adminConsole")}
@@ -149,7 +149,7 @@ export function Shell({ children }: { children: ReactNode }) {
     return <div className="loading" role="status">{t("common.loading")}</div>;
   }
   const user = me.data;
-  const nav = navFor(user.role, { units: (units.data?.length ?? 0) > 0 });
+  const nav = navFor(user, { units: (units.data?.length ?? 0) > 0 });
 
   function search(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -187,7 +187,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </span>
         <AccountMenu user={user} />
       </header>
-      <OfflineBar role={user.role} />
+      <OfflineBar student={isStudent(user)} />
       <Notice />
       <main className={s.main}>{children}</main>
       <nav aria-label={t("shell.main")} className={s.tabs}>

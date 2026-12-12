@@ -2,20 +2,24 @@
 import { useMemo, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { Icon } from "@/components/Icon";
-import { useAdminUserFacts, useAdminUserSummary, useAdminUsers, useCreateUser, useResetPassword, useUpdateUser } from "@/lib/api/hooks/admin";
-import type { Role, User, UserFacts } from "@/lib/api/types";
+import { useAdminUserFacts, useAdminUserSummary, useAdminUsers, useCreateUser, useResetPassword, useUpdateUser, type UserFilter } from "@/lib/api/hooks/admin";
+import { useRoles } from "@/lib/api/hooks/roles";
+import type { CatalogRole, Kind, User, UserFacts } from "@/lib/api/types";
 import { dayLabel, dayLong, initials } from "@/lib/format";
 import { api } from "@/lib/api/client";
 import { invalidate } from "@/lib/query";
 import { translate, translatePlural } from "@/lib/i18n/core";
 import type { MessageKey } from "@/lib/i18n/core";
 import { useT } from "@/lib/i18n";
+import { personLabel, roleLabel } from "@/lib/roles";
 import s from "./Admin.module.css";
 
-const FILTERS = [["all", "ap.all"], ["student", "ap.students"], ["teacher", "ap.teachers"], ["admin", "ap.admins"], ["disabled", "ap.disabled"]] as const satisfies readonly (readonly [string, MessageKey])[];
-type Filter = (typeof FILTERS)[number][0];
-const ROLE: Record<Role, MessageKey> = { student: "role.student", teacher: "role.teacher", admin: "ap.admin" };
+/** A filter chip: everyone, the students, the disabled, or one institution role of the catalog (by its id). */
+type Filter = "all" | "student" | "disabled" | (string & {});
+const PLURAL: Record<string, MessageKey> = { full_admin: "ap.admins", teacher: "ap.teachers" };
 const PAGE = 8;
+
+const filterOf = (filter: Filter): UserFilter => (filter === "all" ? {} : filter === "disabled" ? { status: "disabled" } : filter === "student" ? { kind: "student" } : { role_id: filter });
 
 /** The facts of a person as rows of the details list (ADR-0053: the server sends data, the screen words it). */
 function factRows(f: UserFacts): { k: string; v: string }[] {
@@ -23,7 +27,7 @@ function factRows(f: UserFacts): { k: string; v: string }[] {
   const none = t("fact.none");
   const codes = (list: UserFacts["owns"]) => list.map((c) => c.code || c.title).join(", ");
   const rows = [{ k: t("fact.lastSignIn"), v: f.last_login_at ? dayLabel(f.last_login_at) : t("fact.never") }];
-  if (f.role === "student") {
+  if (f.kind === "student") {
     rows.push({ k: t("fact.groups"), v: f.groups.length ? f.groups.map((g) => g.name).join(", ") : none });
     rows.push(f.status === "disabled" ? { k: t("fact.grades"), v: t("fact.gradesKept") } : { k: t("fact.courses"), v: t("fact.studies", { n: f.studies }) });
   } else {
@@ -38,7 +42,7 @@ function factRows(f: UserFacts): { k: string; v: string }[] {
 /** What stops a role change, or what a disabled account means. */
 function factNote(f: UserFacts, name: string): string | null {
   if (f.status === "disabled") return translate("note.disabled", { name });
-  if (f.role === "teacher" && f.owns.length) return translatePlural("note.owns", f.owns.length, { name, n: f.owns.length, codes: f.owns.map((c) => c.code || c.title).join(", ") });
+  if (f.kind === "staff" && f.owns.length) return translatePlural("note.owns", f.owns.length, { name, n: f.owns.length, codes: f.owns.map((c) => c.code || c.title).join(", ") });
   return null;
 }
 
@@ -58,10 +62,35 @@ function Password({ title, name, password, onClose }: { title: string; name: str
   );
 }
 
+/** The kind of a person, and for staff the institution roles they hold: the two go together, a student holds none. */
+function KindAndRoles({ kind, roles, catalog, onChange, idPrefix }: { kind: Kind; roles: string[]; catalog: CatalogRole[]; onChange: (next: { kind: Kind; roles: string[] }) => void; idPrefix: string }) {
+  const t = useT();
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={`${idPrefix}-kind`}>{t("ap.kind")}</label>
+        <select id={`${idPrefix}-kind`} className="select" value={kind} onChange={(e) => { const next = e.target.value as Kind; onChange({ kind: next, roles: next === "student" ? [] : roles }); }}>
+          <option value="student">{t("role.student")}</option><option value="staff">{t("role.staff")}</option>
+        </select>
+      </div>
+      <fieldset className="field" disabled={kind === "student"} style={{ border: 0, padding: 0 }}>
+        <legend style={{ padding: 0 }}>{t("ap.roles")}</legend>
+        {kind === "student" ? <p className="muted" style={{ fontSize: 13 }}>{t("ap.noRolesForStudent")}</p> : catalog.map((r) => (
+          <label key={r.id} className="row" style={{ gap: 8, minHeight: 32 }}>
+            <input type="checkbox" checked={roles.includes(r.id)} onChange={(e) => onChange({ kind, roles: e.target.checked ? [...roles, r.id] : roles.filter((id) => id !== r.id) })} />
+            {roleLabel(r)}
+          </label>
+        ))}
+      </fieldset>
+    </>
+  );
+}
+
 function AddPerson({ onClose, onCreated }: { onClose: () => void; onCreated: (u: User, pw: string) => void }) {
   const t = useT();
   const create = useCreateUser();
-  const [f, setF] = useState({ name: "", surname: "", email: "", role: "student" as Role });
+  const catalog = useRoles("institution");
+  const [f, setF] = useState({ name: "", surname: "", email: "", kind: "student" as Kind, roles: [] as string[] });
   const err = (k: string) => create.error?.errors.find((e) => e.field === k)?.message;
   async function submit() {
     const r = await create.run(f);
@@ -76,16 +105,18 @@ function AddPerson({ onClose, onCreated }: { onClose: () => void; onCreated: (u:
           <div className="field" style={{ flex: 1 }}><label htmlFor="sn">{t("field.lastName")}</label><input id="sn" className="input" value={f.surname} onChange={(e) => setF({ ...f, surname: e.target.value })} aria-invalid={!!err("surname")} />{err("surname") && <p className="hint" style={{ color: "var(--danger)" }}>{err("surname")}</p>}</div>
         </div>
         <div className="field"><label htmlFor="em">{t("field.email")}</label><input id="em" className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} aria-invalid={!!err("email")} />{err("email") && <p className="hint" style={{ color: "var(--danger)" }}>{err("email")}</p>}</div>
-        <div className="field"><label htmlFor="rl">{t("field.role")}</label><select id="rl" className="select" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}><option value="student">{t("role.student")}</option><option value="teacher">{t("role.teacher")}</option><option value="admin">{t("ap.admin")}</option></select></div>
+        <KindAndRoles idPrefix="add" kind={f.kind} roles={f.roles} catalog={catalog.data ?? []} onChange={(next) => setF({ ...f, ...next })} />
+        {err("roles") && <p className="hint" style={{ color: "var(--danger)" }}>{err("roles")}</p>}
         {create.error && !create.error.errors.length && <p role="alert" className="alert alert-danger">{create.error.detail ?? create.error.title}</p>}
       </div>
     </Dialog>
   );
 }
 
-/** Import people from CSV text: email, name, surname, role per line. Each line is one create call. */
+/** Import people from CSV text: email, name, surname per line, then `student` or the key of an institution role. Each line is one create call. */
 function ImportCsv({ onClose }: { onClose: () => void }) {
   const t = useT();
+  const catalog = useRoles("institution");
   const [text, setText] = useState("");
   const [result, setResult] = useState<{ ok: { name: string; password: string }[]; failed: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -94,9 +125,12 @@ function ImportCsv({ onClose }: { onClose: () => void }) {
     const ok: { name: string; password: string }[] = [];
     const failed: string[] = [];
     for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
-      const [email = "", name = "", surname = "", role = "student"] = line.split(",").map((x) => x.trim());
+      const [email = "", name = "", surname = "", held = "student"] = line.split(",").map((x) => x.trim());
       try {
-        const r = await api.post<{ user: User; temporary_password: string }>("/admin/users", { email, name, surname, role });
+        const role = held === "student" ? undefined : (catalog.data ?? []).find((r) => r.key === held);
+        if (held !== "student" && !role) throw new Error(`${held}: no such role`);
+        const body = { email, name, surname, kind: role ? "staff" : "student", roles: role ? [role.id] : [] };
+        const r = await api.post<{ user: User; temporary_password: string }>("/admin/users", body);
         ok.push({ name: `${r.user.name} ${r.user.surname}`, password: r.temporary_password });
       } catch (e) {
         failed.push(`${email || line}: ${(e as Error).message}`);
@@ -128,8 +162,15 @@ function ImportCsv({ onClose }: { onClose: () => void }) {
 export function AdminPeople() {
   const t = useT();
   const [filter, setFilter] = useState<Filter>("all");
-  const users = useAdminUsers(filter === "all" ? {} : filter === "disabled" ? { status: "disabled" } : { role: filter });
+  const users = useAdminUsers(filterOf(filter));
   const summary = useAdminUserSummary();
+  const catalog = useRoles("institution");
+  const chips: { id: Filter; label: string; n: number | "" }[] = [
+    { id: "all", label: t("ap.all"), n: summary.data?.all ?? "" },
+    { id: "student", label: t("ap.students"), n: summary.data?.student ?? "" },
+    ...(catalog.data ?? []).map((r) => ({ id: r.id, label: r.key && PLURAL[r.key] ? t(PLURAL[r.key]!) : roleLabel(r), n: summary.data ? (summary.data.by_role.find((c) => c.role_id === r.id)?.count ?? 0) : "" as const })),
+    { id: "disabled", label: t("ap.disabled"), n: summary.data?.disabled ?? "" },
+  ];
   const [sel, setSel] = useState<string | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [dialog, setDialog] = useState<null | "add" | "csv">(null);
@@ -153,9 +194,9 @@ export function AdminPeople() {
         <button type="button" className="btn btn-primary" onClick={() => setDialog("add")}><Icon name="plus" size={16} strokeWidth={2.2} />{t("ap.addPerson")}</button>
       </div>
       <div role="group" aria-label={t("ap.filterRole")} className={s.chips}>
-        {FILTERS.map(([id, label]) => (
+        {chips.map(({ id, label, n }) => (
           <button key={id} type="button" className={s.chip} aria-pressed={filter === id} onClick={() => { setFilter(id); setShown(PAGE); setSel(null); }}>
-            {t(label)} <span>{count ? (id === "all" ? count.all : count[id]) : ""}</span>
+            {label} <span>{n}</span>
           </button>
         ))}
       </div>
@@ -174,7 +215,7 @@ export function AdminPeople() {
                           <span><span style={{ display: "block", fontWeight: 500, fontSize: 14, color: "var(--text)" }}>{u.name} {u.surname}</span><span className="muted" style={{ display: "block", fontSize: 13, fontWeight: 400 }}>{u.email}</span></span>
                         </button>
                       </th>
-                      <td>{t(ROLE[u.role])}</td>
+                      <td>{personLabel(u, catalog.data)}</td>
                       <td>{status(u)}</td>
                     </tr>
                   ))}
@@ -190,12 +231,7 @@ export function AdminPeople() {
                 <span aria-hidden="true" className={s.avatar} data-big="true">{initials(chosen.name, chosen.surname)}</span>
                 <div style={{ minWidth: 0 }}><h2 id="pd-h" style={{ fontSize: 18, fontWeight: 600 }}>{chosen.name} {chosen.surname}</h2><p className="muted ellipsis" style={{ fontSize: 14 }}>{chosen.email}</p></div>
               </div>
-              <div className="field">
-                <label htmlFor="role">{t("field.role")}</label>
-                <select id="role" className="select" value={chosen.role} onChange={(e) => void update.run(chosen.id, { role: e.target.value as Role })}>
-                  <option value="student">{t("role.student")}</option><option value="teacher">{t("role.teacher")}</option><option value="admin">{t("ap.admin")}</option>
-                </select>
-              </div>
+              <KindAndRoles idPrefix="edit" kind={chosen.kind} roles={chosen.roles} catalog={catalog.data ?? []} onChange={(next) => void update.run(chosen.id, next.kind === chosen.kind ? { roles: next.roles } : next)} />
               {update.error && <p role="alert" className="alert alert-danger">{update.error.detail ?? update.error.title}</p>}
               {facts.data && factNote(facts.data, chosen.name) && <p className="muted" style={{ fontSize: 13 }}>{factNote(facts.data, chosen.name)}</p>}
               <dl className={s.dl}>

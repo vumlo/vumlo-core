@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useAuditLog } from "@/lib/api/hooks/admin";
+import { useRoles } from "@/lib/api/hooks/roles";
 import type { AuditKind } from "@/lib/api/types";
 import { auditLine } from "@/lib/audit";
 import { dayKey, dayLabel, relativeCap, timeOf, parts, dateTime, weekdayShort } from "@/lib/format";
@@ -18,11 +19,12 @@ export function AdminAudit() {
   const [kind, setKind] = useState<AuditKind | "all">("all");
   const [days, setDays] = useState(7);
   const log = useAuditLog({ q, kind, days });
+  const catalog = useRoles("institution").data;
   const events = log.data ?? [];
   const byDay = [...new Set(events.map((e) => dayKey(e.at)))].map((k) => ({ key: k, items: events.filter((e) => dayKey(e.at) === k) }));
 
   function download() {
-    const rows = [[t("au.time"), t("au.who"), t("au.what"), t("au.detail"), t("au.kind")], ...events.map((e) => { const l = auditLine(e); return [dateTime(e.at), l.who, l.what, l.detail, t(KIND_LABEL[e.kind])]; })];
+    const rows = [[t("au.time"), t("au.who"), t("au.what"), t("au.detail"), t("au.kind")], ...events.map((e) => { const l = auditLine(e, catalog); return [dateTime(e.at), l.who, l.what, l.detail, t(KIND_LABEL[e.kind])]; })];
     const text = rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
     const a = document.createElement("a");
@@ -51,7 +53,7 @@ export function AdminAudit() {
               {d.items.map((e) => (
                 <li key={e.id} className={s.ev}>
                   <span className={s.time}>{timeOf(e.at)}</span>
-                  <span style={{ flex: "1 1 auto", fontSize: 15 }}><strong style={{ fontWeight: 600 }}>{auditLine(e).who}</strong> {auditLine(e).what}<span className="muted" style={{ display: "block", fontSize: 13 }}>{auditLine(e).detail}</span></span>
+                  <span style={{ flex: "1 1 auto", fontSize: 15 }}><strong style={{ fontWeight: 600 }}>{auditLine(e, catalog).who}</strong> {auditLine(e, catalog).what}<span className="muted" style={{ display: "block", fontSize: 13 }}>{auditLine(e, catalog).detail}</span></span>
                   <span className={s.kind}>{t(KIND_LABEL[e.kind])}</span>
                 </li>
               ))}

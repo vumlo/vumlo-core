@@ -176,11 +176,10 @@ let prefetching = false;
  * the app's cache, ADR-0060). The paths are exactly those the screens use. A student gets their grades and
  * submissions too; a teacher gets the people of a course.
  */
-export async function prefetch(role: string) {
+export async function prefetch(student: boolean) {
   if (!isDesktop() || prefetching) return;
   prefetching = true;
   try {
-    const student = role === "student";
     const courses = await fetchAll<{ id: string }>("/me/courses").catch(() => []);
     const jobs: (() => Promise<unknown>)[] = [
       () => api.get("/me/course-cards"),
