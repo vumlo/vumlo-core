@@ -71,6 +71,25 @@ fn a_grant_of_stored_abilities_holds_those_and_ignores_the_unregistered() {
     );
 }
 
+/// What a unit role can give is capped here, in the resolver, not by whoever writes the catalog:
+/// a row naming `course.delete` (the root action of the owner) or an institution ability on a unit
+/// role grants nothing.
+#[test]
+fn a_grant_never_holds_what_no_unit_role_can_give() {
+    let unit = Uuid::now_v7();
+    let grant = UnitGrant::from_abilities(
+        unit,
+        &names(&[
+            "units.view",
+            "course.view",
+            "course.delete",
+            "people.manage",
+            "roles.define",
+        ]),
+    );
+    assert_eq!(grant.abilities, UNIT_BASELINE);
+}
+
 #[test]
 fn a_role_set_is_the_baseline_and_the_abilities_of_its_switches() {
     assert_eq!(UnitAbility::role_set([]), UNIT_BASELINE);

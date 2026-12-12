@@ -117,13 +117,16 @@ impl UnitGrant {
     }
 
     /// The grant made of ability names as the catalog stores them. A name that is no registered
-    /// ability is ignored: it grants nothing here, and the grant adds nothing of its own.
+    /// ability is ignored: it grants nothing here, and the grant adds nothing of its own. So is an
+    /// ability no unit role can give ([`UNIT_CARRIED`]): the cap is the resolver's, whoever writes
+    /// the catalog.
     pub fn from_abilities(unit_id: Uuid, names: &[String]) -> Self {
         Self {
             unit_id,
             abilities: names
                 .iter()
                 .filter_map(|name| name.parse::<Ability>().ok())
+                .filter(|ability| UNIT_CARRIED.has(*ability))
                 .fold(AbilitySet::EMPTY, |set, ability| {
                     set.union(AbilitySet::of(&[ability]))
                 }),
