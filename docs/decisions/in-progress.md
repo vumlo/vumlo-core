@@ -22,5 +22,11 @@ Accepted and partly built. Each line says what exists and what is missing, judge
   with the person's abilities, `auth.people` with `kind` and `abilities`, migration 0066 converting `users.role`);
   the `Actor` is built from the kind and the abilities, `access::stored` is gone, and the `role` the API shows is
   derived (`access::role_of`, `roles::ids::of_role`).
-  Missing: administration roles and several roles per person (PR 2), the API and the web app (PR 3; `Role` goes),
-  modules and plugins (PR 4).
+  Built: PR 2a-1, the institution roles leave the API and the screens (`common::Role` is gone): a person is `kind` and
+  `roles` (ids), `GET /me` adds `can` and `console`, `GET /roles?level=` is the catalog, the console gate is "holds a
+  console ability", the last full administrator and CLI recovery go by the `full_admin` id, migration 0067 (the account
+  view lists its columns and the role ids; old audit rows say `{kind, roles}`); the web app and the console decide by
+  `kind`, `can` and `console`. Plugins and modules still say `access::ContractRole` until PR 4. Design:
+  `docs/superpowers/specs/2026-12-12-roles-pr-2-administration-design.md`.
+  Missing: the course roles (2a-2) and the unit roles (2a-3) in the API, then administration roles, several roles per
+  person, assignment by units and the roles editor (2b to 2d), modules and plugins (PR 4).

@@ -54,7 +54,7 @@ curl -s localhost:8080/api/v1/auth/login -H 'content-type: application/json' \
 # use the returned token as: Authorization: Bearer <token>
 ```
 
-Other users: `vumlo-server create-user <email> --name <name> --surname <surname> --role admin|teacher|student`, or
+Other users: `vumlo-server create-user <email> --name <name> --surname <surname> --kind student|staff [--role teacher|full_admin]…`, or
 `POST /api/v1/admin/users` as an admin. API docs: `/api/v1/docs`.
 Health check: `curl localhost:8080/api/v1/health`. The administrator CLI is `vumlo-cli` (`cargo run -p vumlo-cli -- --help`): `config check`, `db migrate`, `admin create`, `doctor` and more; see `docs/install.md`.
 
