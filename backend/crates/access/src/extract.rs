@@ -6,22 +6,30 @@ use std::future::Future;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use common::{ApiError, Role};
+use common::{ApiError, Kind};
 use uuid::Uuid;
 
-use super::{AccessError, Actor, Audience, PendingActor, stored};
+use super::{AbilitySet, AccessError, Actor, Audience, PendingActor};
 
-/// The actor a resolved session stands for. Its kind and abilities are those of the stored role.
+/// The actor a resolved session stands for: the kind and the institution abilities the owner of the
+/// sessions read from the catalog for this request.
 fn actor_of(who: Authenticated) -> Actor {
-    let (kind, abilities) = stored::institution(who.role);
-    Actor::new(who.user_id, kind, abilities, who.session_id, who.audience)
+    Actor::new(
+        who.user_id,
+        who.kind,
+        who.abilities,
+        who.session_id,
+        who.audience,
+    )
 }
 
 /// A request's session, resolved by whoever holds the sessions.
 #[derive(Debug, Clone)]
 pub struct Authenticated {
     pub user_id: Uuid,
-    pub role: Role,
+    pub kind: Kind,
+    /// What the person's institution roles give them, as of this request.
+    pub abilities: AbilitySet,
     pub session_id: Uuid,
     /// The door the session came through (ADR-0095).
     pub audience: Audience,

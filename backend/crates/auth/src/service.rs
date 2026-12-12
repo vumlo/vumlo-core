@@ -21,10 +21,11 @@ use super::model::{
 };
 use super::repo::{self, LoginRecord};
 use access::Actor;
-use access::{self, AccessError, Action, Audience};
-use common::Role;
+use access::{self, AbilitySet, AccessError, Action, Audience};
+use common::{Kind, Role};
 use common::{Page, PageParams};
 use events::{self, AuditEntry, Event, EventsError};
+use roles::RolesError;
 
 const LOGIN_MAX_ATTEMPTS: u32 = 10;
 const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
@@ -76,6 +77,11 @@ pub enum AuthError {
     ConcurrentChange,
     #[error("the last active admin cannot be demoted or disabled")]
     LastAdmin,
+    /// A role would give a person what their kind may not hold (ADR-0101): a student is never staff.
+    #[error("that role gives more than this kind of person may hold")]
+    RoleOverKindCap,
+    #[error(transparent)]
+    Roles(#[from] RolesError),
     #[error("user not found")]
     UserNotFound,
     #[error("session not found")]
@@ -329,11 +335,30 @@ pub(crate) async fn create_user(
     new: NewUser,
     password: HashedPassword,
 ) -> Result<User, AuthError> {
+    let (kind, role_id) = roles::ids::of_role(new.role);
+    ensure_within_kind_cap(conn, kind, role_id.as_slice()).await?;
     let user = repo::insert_user(conn, Uuid::now_v7(), &new, true)
         .await
         .map_err(email_taken)?;
     repo::insert_password_identity(conn, user.id, password.as_str()).await?;
     Ok(user)
+}
+
+/// Refuses an assignment of institution roles that gives a person of this `kind` more than their
+/// kind may hold (ADR-0101): a student never holds what makes them staff. Every assignment of an
+/// institution role goes through here before it is written.
+async fn ensure_within_kind_cap(
+    conn: &mut PgConnection,
+    kind: Kind,
+    role_ids: &[Uuid],
+) -> Result<(), AuthError> {
+    for role_id in role_ids {
+        let abilities = roles::abilities_of(conn, *role_id).await?;
+        if !access::within_kind_cap(kind, abilities) {
+            return Err(AuthError::RoleOverKindCap);
+        }
+    }
+    Ok(())
 }
 
 /// Creates a user for the server CLI, where nobody is signed in, and records it in the audit log
@@ -365,7 +390,7 @@ pub async fn admin_for_cli(conn: &mut PgConnection, email: &str) -> Result<User,
     let user = repo::find_user(conn, account.id)
         .await?
         .ok_or(AuthError::UserNotFound)?;
-    if user.role != Role::Admin || user.status != UserStatus::Active {
+    if user.role() != Role::Admin || user.status != UserStatus::Active {
         return Err(AuthError::UserNotFound);
     }
     Ok(user)
@@ -384,7 +409,7 @@ pub async fn set_admin_password_from_cli(
     let user = repo::find_user_shared(conn, user_id)
         .await?
         .ok_or(AuthError::UserNotFound)?;
-    if user.role != Role::Admin || user.status != UserStatus::Active {
+    if user.role() != Role::Admin || user.status != UserStatus::Active {
         return Err(AuthError::UserNotFound);
     }
     repo::upsert_password_hash(conn, user_id, password.as_str()).await?;
@@ -465,7 +490,7 @@ pub async fn complete_login(
         Some(record)
             if verified
                 && record.user.status == UserStatus::Active
-                && (audience == Audience::App || record.user.role == Role::Admin) =>
+                && (audience == Audience::App || record.user.role() == Role::Admin) =>
         {
             throttle.reset(&key);
             if !record.email_verified {
@@ -514,7 +539,9 @@ pub async fn create_session(
 /// A request's session, resolved.
 pub struct Authenticated {
     pub user_id: Uuid,
-    pub role: Role,
+    pub kind: Kind,
+    /// What the person's institution roles give them, as the catalog says at this request.
+    pub abilities: AbilitySet,
     pub session_id: Uuid,
     pub must_change_password: bool,
     /// The door the session came through (ADR-0095).
@@ -536,7 +563,8 @@ pub async fn authenticate(
     let due = found.idle_secs >= gap.num_seconds() as f64;
     Ok(Authenticated {
         user_id: found.user_id,
-        role: found.role,
+        kind: found.person_kind,
+        abilities: found.abilities,
         session_id: found.session_id,
         must_change_password: found.must_change_password,
         audience: found.audience,
@@ -635,7 +663,7 @@ pub async fn register(
         return Ok(());
     };
     if account.status == UserStatus::Active
-        && account.role == Role::Student
+        && account.role() == Role::Student
         && !account.email_verified
     {
         repo::update_names(conn, account.id, new.name.as_str(), new.surname.as_str()).await?;
@@ -1181,8 +1209,8 @@ impl AppliedUserUpdate {
             )
             .await?;
         }
-        if let Some(to) = update.role.filter(|role| *role != previous.role) {
-            let meta = json!({"from": previous.role.as_str(), "to": to.as_str()});
+        if let Some(to) = update.role.filter(|role| *role != previous.role()) {
+            let meta = json!({"from": previous.role().as_str(), "to": to.as_str()});
             events::audit(
                 conn,
                 actor,
@@ -1223,6 +1251,9 @@ pub async fn apply_user_update(
         || update.status == Some(UserStatus::Disabled);
     if stops_being_active_admin && active_admins == [user_id] {
         return Err(AuthError::LastAdmin);
+    }
+    if let Some((kind, role_id)) = update.role.map(roles::ids::of_role) {
+        ensure_within_kind_cap(conn, kind, role_id.as_slice()).await?;
     }
     let user = repo::update_user(
         conn,

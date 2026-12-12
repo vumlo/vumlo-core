@@ -22,8 +22,8 @@ fn names(set: AbilitySet) -> Vec<String> {
 async fn user(pool: &PgPool, email: &str) -> Uuid {
     let id = Uuid::now_v7();
     sqlx::query!(
-        "INSERT INTO auth.users (id, email, name, surname, role)
-         VALUES ($1, $2, 'Test', 'User', 'teacher')",
+        "INSERT INTO auth.users (id, email, name, surname, kind)
+         VALUES ($1, $2, 'Test', 'User', 'staff')",
         id,
         email
     )

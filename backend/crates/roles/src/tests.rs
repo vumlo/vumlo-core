@@ -198,6 +198,30 @@ async fn a_role_has_one_id_per_level_and_key() {
 }
 
 #[test]
+fn an_institution_role_of_the_api_is_a_kind_and_the_roles_that_stand_for_it() {
+    use access::role_of;
+    use common::{Kind, Role};
+
+    assert_eq!(
+        ids::of_role(Role::Admin),
+        (Kind::Staff, Some(ids::FULL_ADMIN))
+    );
+    assert_eq!(
+        ids::of_role(Role::Teacher),
+        (Kind::Staff, Some(ids::INSTITUTION_TEACHER))
+    );
+    assert_eq!(ids::of_role(Role::Student), (Kind::Student, None));
+    // The two directions agree: the role the API shows for what was stored is the role stored.
+    for (role, abilities) in [
+        (Role::Admin, FULL_ADMIN),
+        (Role::Teacher, AbilitySet::of(&[Ability::CoursesCreate])),
+        (Role::Student, AbilitySet::EMPTY),
+    ] {
+        assert_eq!(role_of(ids::of_role(role).0, abilities), role);
+    }
+}
+
+#[test]
 fn the_id_constants_map_back_to_their_roles() {
     for role in [UnitRole::Manager, UnitRole::Viewer] {
         assert_eq!(ids::unit_role_of(ids::unit_role(role)), Some(role));

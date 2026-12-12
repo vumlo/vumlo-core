@@ -24,7 +24,7 @@ Each layer is a crate, and a crate depends only on the ones below it. Cargo enfo
       -> content    modules, items, assignments, access rules and their facts (`content.facts`)
       -> teaching   courses, the roster and its group links, announcements
       -> org        terms, groups, subgroups, units and unit roles, the installation record
-      -> auth       users, sessions, sign-in, account value types, the text of its mails (it queues them in mail)
+      -> auth       users (their kind and institution roles), sessions, sign-in, account value types, the text of its mails (it queues them in mail)
       -> roles      the role catalog: roles and their abilities, below auth (ADR-0101)
       -> mail       outgoing mail: the queue, the worker, opt-outs, the transport; cannot read auth (ADR-0084)
       -> files      stored bytes and their description: the files table and the storage backend (ADR-0069)
@@ -103,8 +103,9 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
   The resource a check needs travels inside the `Action` variant: when the action needs the resource, load it first,
   then authorize, and report a denied view as "not found".
   A handler may also call it early, before costly work such as hashing, but the service still authorizes first.
-- No role names anywhere except `access` (its `stored` module until PR 1b-3 of ADR-0101): a rule asks for an
-  ability. Deny by default.
+- No role names anywhere except `access` and `roles` (ADR-0101): a rule asks for an ability. Until PR 3 the API still
+  shows `common::Role`, and it is derived, never stored: `access::role_of(kind, abilities)` and its inverse
+  `roles::ids::of_role`. Deny by default.
 - Every action by an `admin`, or through a unit grant (ADR-0094), inside a course that changes data writes to `events.audit_log` in the same transaction (`events::audit_implicit`); reads are not audited.
 
 ## 6. Visibility invariants (each one must have a test)

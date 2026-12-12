@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM auth.users u\n           WHERE NOT EXISTS (SELECT 1 FROM auth.user_roles r\n                             WHERE r.user_id = u.id AND r.role_id = $1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e83a3e1617a5198d1e78367989da90e5ce13a39b91be4f89dc85f445217a2bf0"
+}

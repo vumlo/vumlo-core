@@ -62,12 +62,12 @@ async fn serve_check_refuses_an_unmigrated_database() {
     .await;
 }
 
-async fn insert_user(pool: &PgPool, email: &str, role: &str) -> Result<(), sqlx::Error> {
+async fn insert_user(pool: &PgPool, email: &str, kind: &str) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO auth.users (id, email, name, surname, role) VALUES ($1, $2, 'Test', 'User', $3)",
+        "INSERT INTO auth.users (id, email, name, surname, kind) VALUES ($1, $2, 'Test', 'User', $3)",
         uuid::Uuid::now_v7(),
         email,
-        role
+        kind
     )
     .execute(pool)
     .await
@@ -94,7 +94,7 @@ async fn deleting_a_user_cascades_to_identities_and_sessions() {
     db_test(async |pool| {
         let user_id = uuid::Uuid::now_v7();
         sqlx::query!(
-            "INSERT INTO auth.users (id, email, name, surname, role) VALUES ($1, 'c@x.edu', 'C', 'D', 'teacher')",
+            "INSERT INTO auth.users (id, email, name, surname, kind) VALUES ($1, 'c@x.edu', 'C', 'D', 'staff')",
             user_id
         )
         .execute(&pool)
@@ -247,7 +247,7 @@ async fn content_row_count(pool: &PgPool) -> i64 {
 }
 
 async fn owner(pool: &PgPool, email: &str) -> uuid::Uuid {
-    insert_user(pool, email, "teacher").await.unwrap();
+    insert_user(pool, email, "staff").await.unwrap();
     sqlx::query_scalar!("SELECT id FROM auth.users WHERE email = $1", email)
         .fetch_one(pool)
         .await
@@ -888,7 +888,7 @@ async fn a_user_needs_a_trimmed_name_and_surname_of_at_most_a_hundred_characters
             let pool = pool.clone();
             async move {
                 sqlx::query!(
-                    "INSERT INTO auth.users (id, email, name, surname, role)
+                    "INSERT INTO auth.users (id, email, name, surname, kind)
                      VALUES ($1, $2, $3, $4, 'student')",
                     uuid::Uuid::now_v7(),
                     format!("{}@x.edu", uuid::Uuid::now_v7()),

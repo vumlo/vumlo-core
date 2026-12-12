@@ -23,8 +23,8 @@ pub async fn update_user(
     let applied = auth::apply_user_update(conn, actor, user_id, update).await?;
     // This comes after the UPDATE, whose row lock waits for a course being created for this user,
     // so the check sees it; a refusal rolls the UPDATE back.
-    let demoted = applied.user().role == Role::Student
-        && matches!(applied.previous().role, Role::Teacher | Role::Admin);
+    let demoted = applied.user().role() == Role::Student
+        && matches!(applied.previous().role(), Role::Teacher | Role::Admin);
     let mut left = Vec::new();
     if demoted {
         if teaching::owns_courses(conn, user_id).await? {
@@ -36,7 +36,7 @@ pub async fn update_user(
     // A role or a status decides who is on a roster (a disabled student is not, a group brings only
     // students), so the plugins are told, course by course. A new name changes no roster.
     let (before, now) = (applied.previous(), applied.user());
-    if before.role != now.role || before.status != now.status {
+    if before.role() != now.role() || before.status != now.status {
         teaching::user_standing_changed(conn, user_id, left).await?;
     }
     Ok(applied.audit(conn, actor).await?)

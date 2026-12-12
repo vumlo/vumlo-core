@@ -131,18 +131,37 @@ async fn sweep(admin: &PgConnectOptions) {
 }
 
 /// Inserts a user and returns the id, for the test of a layer below `auth` that needs a user to
-/// point at (the actor of an audit row). Raw SQL on purpose: such a layer cannot name `auth`.
+/// point at (the actor of an audit row). Raw SQL on purpose: such a layer cannot name `auth`. `role`
+/// is the institution role of the API: `admin` and `teacher` are staff holding the built-in role of
+/// that key (`full_admin` for `admin`), `student` is a student holding none.
 pub async fn insert_user(pool: &PgPool, email: &str, role: &str) -> Uuid {
     let id = Uuid::now_v7();
+    let (kind, key) = match role {
+        "admin" => ("staff", Some("full_admin")),
+        "teacher" => ("staff", Some("teacher")),
+        "student" => ("student", None),
+        other => panic!("not an institution role: {other}"),
+    };
     sqlx::query(
-        "INSERT INTO auth.users (id, email, name, surname, role) VALUES ($1, $2, 'Test', 'User', $3)",
+        "INSERT INTO auth.users (id, email, name, surname, kind) VALUES ($1, $2, 'Test', 'User', $3)",
     )
     .bind(id)
     .bind(email)
-    .bind(role)
+    .bind(kind)
     .execute(pool)
     .await
     .expect("insert a user");
+    if let Some(key) = key {
+        sqlx::query(
+            "INSERT INTO auth.user_roles (user_id, role_id)
+             SELECT $1, id FROM roles.roles WHERE level = 'institution' AND key = $2",
+        )
+        .bind(id)
+        .bind(key)
+        .execute(pool)
+        .await
+        .expect("give the user their institution role");
+    }
     id
 }
 

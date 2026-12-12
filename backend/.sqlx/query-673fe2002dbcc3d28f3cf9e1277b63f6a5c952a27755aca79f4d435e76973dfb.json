@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id AS \"user_id!\", u.name AS \"name!\", u.surname AS \"surname!\",\n                  u.email AS \"email!\", u.kind AS \"kind!: Kind\", u.abilities AS \"abilities!\"\n           FROM auth.people u\n           WHERE u.status = 'active' AND u.kind = 'staff'\n             AND NOT EXISTS (SELECT 1 FROM org.unit_roles r\n                             WHERE r.unit_id = $1 AND r.user_id = u.id)\n             AND (u.name ILIKE $2 ESCAPE '\\' OR u.surname ILIKE $2 ESCAPE '\\'\n                  OR u.email ILIKE $2 ESCAPE '\\'\n                  OR (u.name || ' ' || u.surname) ILIKE $2 ESCAPE '\\')\n           ORDER BY u.surname, u.name, u.id\n           LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "surname!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "surname"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind!: Kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "abilities!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "auth.people",
+            "name": "abilities"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "673fe2002dbcc3d28f3cf9e1277b63f6a5c952a27755aca79f4d435e76973dfb"
+}
