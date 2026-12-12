@@ -2,7 +2,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Env, db_test};
 use serde_json::json;
 

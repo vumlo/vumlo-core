@@ -9,7 +9,7 @@ import { useCreateCourse, useCreateFromTemplate, useTemplates, useTerms } from "
 import { api } from "@/lib/api/client";
 import { invalidate } from "@/lib/query";
 import { useT } from "@/lib/i18n";
-import { useMe } from "@/lib/session";
+import { mayCreateCourses, useMe } from "@/lib/session";
 import type { Course } from "@/lib/api/types";
 import s from "./NewCourse.module.css";
 import { courseHref } from "@/lib/routes";
@@ -36,7 +36,7 @@ export function NewCourse() {
 
   if (!me.data) return null;
   // The server decides who may create a course; students are simply not shown the page.
-  if (me.data.role === "student") return <NotFoundScreen />;
+  if (!mayCreateCourses(me.data)) return <NotFoundScreen />;
 
   const list = templates.data ?? [];
   const chosen = list.find((x) => x.course.id === templateId) ?? list[0];

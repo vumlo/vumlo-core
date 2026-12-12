@@ -11,11 +11,11 @@ use super::*;
 use crate::files::sweep;
 use crate::items;
 use access::CourseRole;
+use access::test_support::Role;
 use activity::EffectiveProfiles;
 use activity::MaxPoints;
 use activity::types::text;
 use auth::{self, Email, NewUser, PersonName};
-use common::Role;
 use content::{Assignment, ContentTitle, ItemPatch, ItemRules};
 use files::{Storage, Stored};
 use object_store::memory::InMemory;
@@ -56,7 +56,8 @@ async fn fixture(pool: PgPool) -> Fixture {
                 email: Email::parse(email).unwrap(),
                 name: PersonName::name("Test").unwrap(),
                 surname: PersonName::surname("User").unwrap(),
-                role,
+                kind: role.kind(),
+                roles: auth::roles_for_tests(role),
             },
             hash.clone(),
         )

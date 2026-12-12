@@ -2,12 +2,12 @@
 
 use access::{Ability, AbilitySet, Audience};
 use chrono::{DateTime, Utc};
-use common::{Kind, Role};
+use common::Kind;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::model::{
-    NewUser, RoleCounts, SessionInfo, SessionKind, TokenPurpose, User, UserFilter, UserStatus,
+    NewUser, PeopleCounts, SessionInfo, SessionKind, TokenPurpose, User, UserFilter, UserStatus,
 };
 
 pub struct LoginRecord {
@@ -16,14 +16,15 @@ pub struct LoginRecord {
     pub email_verified: bool,
 }
 
-/// One row of `auth.accounts`: a person with the abilities their institution roles give them, as
-/// the names the catalog stores.
+/// One row of `auth.accounts`: a person with the ids of the institution roles they hold and the
+/// abilities those give them, as the names the catalog stores.
 struct PersonRow {
     id: Uuid,
     email: String,
     name: String,
     surname: String,
     kind: Kind,
+    role_ids: Vec<Uuid>,
     abilities: Vec<String>,
     status: UserStatus,
     must_change_password: bool,
@@ -38,6 +39,7 @@ impl From<PersonRow> for User {
             name: row.name,
             surname: row.surname,
             kind: row.kind,
+            roles: row.role_ids,
             abilities: AbilitySet::from_names(&row.abilities),
             status: row.status,
             must_change_password: row.must_change_password,
@@ -53,16 +55,8 @@ pub struct AccountRow {
     pub name: String,
     pub surname: String,
     pub kind: Kind,
-    pub abilities: Vec<String>,
     pub status: UserStatus,
     pub email_verified: bool,
-}
-
-impl AccountRow {
-    /// The institution role the API shows for this account (ADR-0101, until PR 3).
-    pub fn role(&self) -> Role {
-        access::role_of(self.kind, AbilitySet::from_names(&self.abilities))
-    }
 }
 
 pub struct SessionLookup {
@@ -85,7 +79,7 @@ pub async fn find_login(
 ) -> Result<Option<LoginRecord>, sqlx::Error> {
     let row = sqlx::query!(
         r#"SELECT u.id AS "id!", u.email AS "email!", u.name AS "name!", u.surname AS "surname!",
-                  u.kind AS "kind!: Kind", u.abilities AS "abilities!",
+                  u.kind AS "kind!: Kind", u.role_ids AS "role_ids!", u.abilities AS "abilities!",
                   u.status AS "status!: UserStatus",
                   u.must_change_password AS "must_change_password!",
                   u.created_at AS "created_at!",
@@ -105,6 +99,7 @@ pub async fn find_login(
             name: r.name,
             surname: r.surname,
             kind: r.kind,
+            role_ids: r.role_ids,
             abilities: r.abilities,
             status: r.status,
             must_change_password: r.must_change_password,
@@ -155,7 +150,6 @@ pub async fn insert_user(
     new: &NewUser,
     must_change_password: bool,
 ) -> Result<User, sqlx::Error> {
-    let (kind, role_id) = roles::ids::of_role(new.role);
     sqlx::query!(
         "INSERT INTO auth.users
              (id, email, name, surname, kind, must_change_password, email_verified_at)
@@ -164,12 +158,12 @@ pub async fn insert_user(
         new.email.as_str(),
         new.name.as_str(),
         new.surname.as_str(),
-        kind.as_str(),
+        new.kind.as_str(),
         must_change_password
     )
     .execute(&mut *conn)
     .await?;
-    set_institution_roles(conn, id, role_id.as_slice()).await?;
+    set_institution_roles(conn, id, &new.roles).await?;
     find_user(conn, id).await?.ok_or(sqlx::Error::RowNotFound)
 }
 
@@ -243,20 +237,35 @@ pub async fn insert_session(
     Ok(expires_at)
 }
 
-/// People by institution role (all statuses), and how many are disabled (ADR-0053).
-pub async fn role_counts(conn: &mut PgConnection) -> Result<RoleCounts, sqlx::Error> {
-    sqlx::query_as!(
-        RoleCounts,
+/// People by kind and by institution role (all statuses), and how many are disabled (ADR-0053).
+pub async fn people_counts(conn: &mut PgConnection) -> Result<PeopleCounts, sqlx::Error> {
+    let totals = sqlx::query!(
         r#"SELECT count(*) AS "all!",
                   count(*) FILTER (WHERE kind = 'student') AS "student!",
-                  count(*) FILTER (WHERE kind = 'staff' AND NOT $1 = ANY(abilities)) AS "teacher!",
-                  count(*) FILTER (WHERE $1 = ANY(abilities)) AS "admin!",
+                  count(*) FILTER (WHERE kind = 'staff') AS "staff!",
                   count(*) FILTER (WHERE status = 'disabled') AS "disabled!"
-           FROM auth.accounts"#,
-        Ability::RolesDefine.as_str()
+           FROM auth.users"#
     )
-    .fetch_one(conn)
-    .await
+    .fetch_one(&mut *conn)
+    .await?;
+    let by_role = sqlx::query!(
+        r#"SELECT role_id AS "role_id!", count(*) AS "count!"
+           FROM auth.user_roles
+           GROUP BY role_id
+           ORDER BY role_id"#
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(PeopleCounts {
+        all: totals.all,
+        student: totals.student,
+        staff: totals.staff,
+        disabled: totals.disabled,
+        by_role: by_role
+            .into_iter()
+            .map(|row| (row.role_id, row.count))
+            .collect(),
+    })
 }
 
 /// When the person last signed in; `None` if never since the time was recorded.
@@ -286,9 +295,12 @@ pub async fn find_session(
            FROM auth.sessions s
            JOIN auth.accounts u ON u.id = s.user_id
            WHERE s.token_hash = $1 AND s.expires_at > now() AND u.status = 'active'
-             AND (s.audience = 'app' OR $2 = ANY(u.abilities))"#,
+             AND (s.audience = 'app' OR (u.kind = 'staff' AND u.abilities && $2::text[]))"#,
         token_hash,
-        Ability::RolesDefine.as_str()
+        &Ability::console_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()[..]
     )
     .fetch_optional(conn)
     .await?;
@@ -352,7 +364,7 @@ pub async fn find_user(conn: &mut PgConnection, id: Uuid) -> Result<Option<User>
     let row = sqlx::query_as!(
         PersonRow,
         r#"SELECT id AS "id!", email AS "email!", name AS "name!", surname AS "surname!",
-                  kind AS "kind!: Kind", abilities AS "abilities!",
+                  kind AS "kind!: Kind", role_ids AS "role_ids!", abilities AS "abilities!",
                   status AS "status!: UserStatus",
                   must_change_password AS "must_change_password!", created_at AS "created_at!"
            FROM auth.accounts WHERE id = $1"#,
@@ -373,7 +385,7 @@ pub async fn find_user_shared(
     let row = sqlx::query_as!(
         PersonRow,
         r#"SELECT id AS "id!", email AS "email!", name AS "name!", surname AS "surname!",
-                  kind AS "kind!: Kind", abilities AS "abilities!",
+                  kind AS "kind!: Kind", role_ids AS "role_ids!", abilities AS "abilities!",
                   status AS "status!: UserStatus",
                   must_change_password AS "must_change_password!", created_at AS "created_at!"
            FROM auth.accounts WHERE id = $1
@@ -389,7 +401,7 @@ pub async fn find_users(conn: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Use
     let rows = sqlx::query_as!(
         PersonRow,
         r#"SELECT id AS "id!", email AS "email!", name AS "name!", surname AS "surname!",
-                  kind AS "kind!: Kind", abilities AS "abilities!",
+                  kind AS "kind!: Kind", role_ids AS "role_ids!", abilities AS "abilities!",
                   status AS "status!: UserStatus",
                   must_change_password AS "must_change_password!", created_at AS "created_at!"
            FROM auth.accounts WHERE id = ANY($1)"#,
@@ -493,33 +505,25 @@ pub async fn list_users(
     limit: i64,
 ) -> Result<Vec<User>, sqlx::Error> {
     // `strpos` instead of LIKE: the search text never needs escaping. Emails are stored lowercase.
-    // The role of the API is a kind and whether the person may define roles (`access::role_of`).
-    let (kind, admin) = match filter.role {
-        None => (None, None),
-        Some(Role::Admin) => (None, Some(true)),
-        Some(Role::Teacher) => (Some(Kind::Staff), Some(false)),
-        Some(Role::Student) => (Some(Kind::Student), Some(false)),
-    };
     let rows = sqlx::query_as!(
         PersonRow,
         r#"SELECT id AS "id!", email AS "email!", name AS "name!", surname AS "surname!",
-                  kind AS "kind!: Kind", abilities AS "abilities!",
+                  kind AS "kind!: Kind", role_ids AS "role_ids!", abilities AS "abilities!",
                   status AS "status!: UserStatus",
                   must_change_password AS "must_change_password!", created_at AS "created_at!"
            FROM auth.accounts
            WHERE ($1::text IS NULL OR kind = $1)
-             AND ($2::bool IS NULL OR ($6 = ANY(abilities)) = $2)
+             AND ($2::uuid IS NULL OR $2 = ANY(role_ids))
              AND ($3::text IS NULL OR status = $3)
              AND ($4::text IS NULL OR strpos(email, $4) > 0)
              AND ($5::uuid IS NULL OR id > $5)
            ORDER BY id
-           LIMIT $7"#,
-        kind.map(Kind::as_str),
-        admin,
+           LIMIT $6"#,
+        filter.kind.map(Kind::as_str),
+        filter.role_id,
         filter.status.map(UserStatus::as_str),
         filter.email_contains.as_deref(),
         after,
-        Ability::RolesDefine.as_str(),
         limit
     )
     .fetch_all(conn)
@@ -549,14 +553,10 @@ pub async fn update_user(
     id: Uuid,
     name: Option<&str>,
     surname: Option<&str>,
-    role: Option<Role>,
+    kind: Option<Kind>,
+    role_ids: Option<&[Uuid]>,
     status: Option<UserStatus>,
 ) -> Result<Option<User>, sqlx::Error> {
-    // A change of role is a change of kind and of the institution roles held.
-    let (kind, role_id) = match role.map(roles::ids::of_role) {
-        Some((kind, role_id)) => (Some(kind), Some(role_id)),
-        None => (None, None),
-    };
     let updated = sqlx::query_scalar!(
         "UPDATE auth.users
          SET name = COALESCE($2, name),
@@ -577,8 +577,8 @@ pub async fn update_user(
     if updated.is_none() {
         return Ok(None);
     }
-    if let Some(role_id) = role_id {
-        set_institution_roles(conn, id, role_id.as_slice()).await?;
+    if let Some(role_ids) = role_ids {
+        set_institution_roles(conn, id, role_ids).await?;
     }
     find_user(conn, id).await
 }
@@ -643,7 +643,7 @@ pub async fn lock_account_by_email(
     sqlx::query_as!(
         AccountRow,
         r#"SELECT id AS "id!", email AS "email!", name AS "name!", surname AS "surname!",
-                  kind AS "kind!: Kind", abilities AS "abilities!",
+                  kind AS "kind!: Kind",
                   status AS "status!: UserStatus",
                   email_verified_at IS NOT NULL AS "email_verified!"
            FROM auth.accounts WHERE email = $1 FOR UPDATE"#,
@@ -660,7 +660,7 @@ pub async fn find_account(
     sqlx::query_as!(
         AccountRow,
         r#"SELECT id AS "id!", email AS "email!", name AS "name!", surname AS "surname!",
-                  kind AS "kind!: Kind", abilities AS "abilities!",
+                  kind AS "kind!: Kind",
                   status AS "status!: UserStatus",
                   email_verified_at IS NOT NULL AS "email_verified!"
            FROM auth.accounts WHERE id = $1"#,
@@ -764,7 +764,7 @@ pub async fn find_token_account(
     sqlx::query_as!(
         AccountRow,
         r#"SELECT u.id AS "id!", u.email AS "email!", u.name AS "name!", u.surname AS "surname!",
-                  u.kind AS "kind!: Kind", u.abilities AS "abilities!",
+                  u.kind AS "kind!: Kind",
                   u.status AS "status!: UserStatus",
                   u.email_verified_at IS NOT NULL AS "email_verified!"
            FROM auth.email_tokens t
@@ -942,7 +942,7 @@ pub async fn find_account_by_email(
     sqlx::query_as!(
         AccountRow,
         r#"SELECT id AS "id!", email AS "email!", name AS "name!", surname AS "surname!",
-                  kind AS "kind!: Kind", abilities AS "abilities!",
+                  kind AS "kind!: Kind",
                   status AS "status!: UserStatus",
                   email_verified_at IS NOT NULL AS "email_verified!"
            FROM auth.accounts WHERE email = $1"#,

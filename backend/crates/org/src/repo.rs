@@ -8,7 +8,6 @@ use super::model::{
     Group, GroupMember, MemberLine, Subgroup, Term, Unit, UnitCandidate, UnitRoleEntry,
 };
 use access::UnitRole;
-use access::{AbilitySet, role_of};
 use common::Kind;
 
 // ---------------------------------------------------------------------------------------------
@@ -448,7 +447,7 @@ pub async fn search_unit_candidates(
 ) -> Result<Vec<UnitCandidate>, sqlx::Error> {
     let rows = sqlx::query!(
         r#"SELECT u.id AS "user_id!", u.name AS "name!", u.surname AS "surname!",
-                  u.email AS "email!", u.kind AS "kind!: Kind", u.abilities AS "abilities!"
+                  u.email AS "email!", u.kind AS "kind!: Kind"
            FROM auth.people u
            WHERE u.status = 'active' AND u.kind = 'staff'
              AND NOT EXISTS (SELECT 1 FROM org.unit_roles r
@@ -471,7 +470,7 @@ pub async fn search_unit_candidates(
             name: row.name,
             surname: row.surname,
             email: row.email,
-            role: role_of(row.kind, AbilitySet::from_names(&row.abilities)),
+            kind: row.kind,
         })
         .collect())
 }

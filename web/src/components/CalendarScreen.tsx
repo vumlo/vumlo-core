@@ -10,7 +10,7 @@ import { now } from "@/lib/clock";
 import { statusPill } from "@/lib/course";
 import { dayKey, dayKeyLabel, monthName, offsetLabel, parts, relativeCap, timeOf, weekdayShort } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { useMe } from "@/lib/session";
+import { isStudent, useMe } from "@/lib/session";
 import s from "./Calendar.module.css";
 import { itemHref } from "@/lib/routes";
 
@@ -20,7 +20,7 @@ type Ev = { id: string; courseId: string; code: string; courseTitle: string; tit
 export function CalendarScreen() {
   const t = useT();
   const me = useMe();
-  const student = me.data?.role === "student";
+  const student = !!me.data && isStudent(me.data);
   const work = useMyWork();
   const teaching = useTeachingOverview();
   const today = parts(now());

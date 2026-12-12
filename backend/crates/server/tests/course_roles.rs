@@ -4,7 +4,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Env, db_test, essay, id_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -21,12 +21,13 @@ async fn audit_meta(pool: &PgPool, action: &str) -> Vec<Value> {
     .expect("audit rows")
 }
 
-async fn set_role(env: &Env, admin: &str, user: Uuid, role: &str) -> common::Resp {
+/// Makes the person what `role` stands for: the kind and the institution roles, sent together.
+async fn set_role(env: &Env, admin: &str, user: Uuid, role: Role) -> common::Resp {
     env.call(
         "PATCH",
         admin,
         &format!("/admin/users/{user}"),
-        Some(json!({"role": role})),
+        Some(json!({"kind": role.kind().as_str(), "roles": auth::roles_for_tests(role)})),
     )
     .await
 }
@@ -135,7 +136,7 @@ async fn demoting_a_teacher_removes_their_teacher_memberships_and_audits_each() 
         env.ok("GET", &co.token, &format!("/courses/{first}"), None, 200)
             .await;
 
-        let demoted = set_role(&env, &admin.token, co.id, "student").await;
+        let demoted = set_role(&env, &admin.token, co.id, Role::Student).await;
         assert_eq!(
             demoted.status,
             200,
@@ -183,10 +184,11 @@ async fn a_demotion_is_refused_while_the_user_owns_a_course() {
         let heir = env.user("heir@x.edu", Role::Teacher).await;
         let (course, _) = env.course(&owner, &[]).await;
 
-        let refused = set_role(&env, &admin.token, owner.id, "student").await;
+        let refused = set_role(&env, &admin.token, owner.id, Role::Student).await;
         assert_eq!(refused.problem(409).status, 409);
         let me = env.ok("GET", &owner.token, "/me", None, 200).await;
-        assert_eq!(me["role"], "teacher", "the refusal rolled the change back");
+        assert_eq!(me["kind"], "staff", "the refusal rolled the change back");
+        assert_eq!(me["roles"], json!([roles::ids::INSTITUTION_TEACHER]));
         env.ok(
             "GET",
             &owner.token,
@@ -205,7 +207,7 @@ async fn a_demotion_is_refused_while_the_user_owns_a_course() {
             200,
         )
         .await;
-        let allowed = set_role(&env, &admin.token, owner.id, "student").await;
+        let allowed = set_role(&env, &admin.token, owner.id, Role::Student).await;
         assert_eq!(allowed.status, 200);
         // The former owner was a course teacher of the course; that went with the demotion.
         let left = sqlx::query_scalar!(
@@ -234,11 +236,11 @@ async fn demoting_an_admin_who_owns_a_course_is_refused_too() {
             201,
         )
         .await;
-        let refused = set_role(&env, &admin.token, other.id, "student").await;
+        let refused = set_role(&env, &admin.token, other.id, Role::Student).await;
         refused.problem(409);
         // To teacher is not a demotion away from teaching.
         assert_eq!(
-            set_role(&env, &admin.token, other.id, "teacher")
+            set_role(&env, &admin.token, other.id, Role::Teacher)
                 .await
                 .status,
             200
@@ -297,7 +299,7 @@ async fn a_user_who_is_no_longer_a_teacher_cannot_create_a_course() {
         let teacher = env.user("teacher@x.edu", Role::Teacher).await;
         env.ok("GET", &teacher.token, "/me", None, 200).await;
         // The session role is read per request; the service reads the account again under a lock.
-        set_role(&env, &admin.token, teacher.id, "student").await;
+        set_role(&env, &admin.token, teacher.id, Role::Student).await;
         let r = env
             .call(
                 "POST",
@@ -581,7 +583,7 @@ async fn a_group_student_who_is_promoted_leaves_the_roster_and_becomes_a_former_
         );
 
         assert_eq!(
-            set_role(env, &l.admin.token, l.student.id, "teacher")
+            set_role(env, &l.admin.token, l.student.id, Role::Teacher)
                 .await
                 .status,
             200
@@ -818,7 +820,7 @@ async fn a_former_student_stays_on_the_submissions_list_with_their_attempt() {
             201,
         )
         .await;
-        set_role(env, &l.admin.token, l.student.id, "teacher").await;
+        set_role(env, &l.admin.token, l.student.id, Role::Teacher).await;
 
         let listed = env
             .ok(

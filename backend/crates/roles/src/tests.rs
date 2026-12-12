@@ -5,7 +5,7 @@ use access::{
 use test_support::db_test;
 use uuid::Uuid;
 
-use crate::{abilities_of, ids, replace_core_abilities};
+use crate::{abilities_of, all_of_level, ids, replace_core_abilities};
 
 #[tokio::test]
 async fn the_built_in_roles_are_seeded_with_the_fixed_ids() {
@@ -197,28 +197,81 @@ async fn a_role_has_one_id_per_level_and_key() {
     .await;
 }
 
-#[test]
-fn an_institution_role_of_the_api_is_a_kind_and_the_roles_that_stand_for_it() {
-    use access::role_of;
-    use common::{Kind, Role};
+#[tokio::test]
+async fn a_role_is_checked_against_its_level() {
+    use access::Level;
 
-    assert_eq!(
-        ids::of_role(Role::Admin),
-        (Kind::Staff, Some(ids::FULL_ADMIN))
-    );
-    assert_eq!(
-        ids::of_role(Role::Teacher),
-        (Kind::Staff, Some(ids::INSTITUTION_TEACHER))
-    );
-    assert_eq!(ids::of_role(Role::Student), (Kind::Student, None));
-    // The two directions agree: the role the API shows for what was stored is the role stored.
-    for (role, abilities) in [
-        (Role::Admin, FULL_ADMIN),
-        (Role::Teacher, AbilitySet::of(&[Ability::CoursesCreate])),
-        (Role::Student, AbilitySet::EMPTY),
-    ] {
-        assert_eq!(role_of(ids::of_role(role).0, abilities), role);
-    }
+    db_test(async |pool| {
+        let mut conn = pool.acquire().await.unwrap();
+        let both = [ids::FULL_ADMIN, ids::INSTITUTION_TEACHER];
+        assert!(
+            all_of_level(&mut conn, &both, Level::Institution)
+                .await
+                .unwrap()
+        );
+        assert!(
+            all_of_level(&mut conn, &[], Level::Institution)
+                .await
+                .unwrap(),
+            "no role is a set of institution roles"
+        );
+        assert!(
+            all_of_level(
+                &mut conn,
+                &[ids::FULL_ADMIN, ids::FULL_ADMIN],
+                Level::Institution
+            )
+            .await
+            .unwrap(),
+            "a role named twice is one role"
+        );
+        for other in [ids::COURSE_TEACHER, ids::UNIT_MANAGER, Uuid::now_v7()] {
+            assert!(
+                !all_of_level(&mut conn, &[ids::FULL_ADMIN, other], Level::Institution)
+                    .await
+                    .unwrap(),
+                "{other} is no institution role"
+            );
+        }
+        assert!(
+            !all_of_level(&mut conn, &[ids::FULL_ADMIN], Level::Course)
+                .await
+                .unwrap()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_catalog_lists_the_institution_first_and_each_level_by_key() {
+    use access::Level;
+
+    db_test(async |pool| {
+        let mut conn = pool.acquire().await.unwrap();
+        let all = crate::repo::list(&mut conn, None).await.unwrap();
+        let order: Vec<_> = all
+            .iter()
+            .map(|role| (role.level, role.key.as_deref().unwrap_or("")))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (Level::Institution, "full_admin"),
+                (Level::Institution, "teacher"),
+                (Level::Unit, "manager"),
+                (Level::Unit, "viewer"),
+                (Level::Course, "assistant"),
+                (Level::Course, "student"),
+                (Level::Course, "teacher"),
+            ]
+        );
+        let course = crate::repo::list(&mut conn, Some(Level::Course))
+            .await
+            .unwrap();
+        assert_eq!(course.len(), 3);
+        assert!(course.iter().all(|role| role.class.is_some()));
+    })
+    .await;
 }
 
 #[test]

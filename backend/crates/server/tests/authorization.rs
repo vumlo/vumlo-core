@@ -10,7 +10,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, db_test, essay, id_of};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1097,6 +1097,9 @@ async fn the_list_of_operations_is_the_api() {
             "GET /terms",
             "GET /terms/{id}",
             "GET /units",
+            // The role catalog names the ids a person's `roles` hold; any signed-in person may
+            // read it (ADR-0101), and `tests/institution_roles_api.rs` checks it.
+            "GET /roles",
         ]
         .into_iter()
         .map(str::to_owned)

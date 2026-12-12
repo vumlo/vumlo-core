@@ -5,6 +5,7 @@ import { at, auditRow, NOW_ISO, uid, type Db, type DbCourse, type DbItem, type D
 import { backfillSeedProgress } from "./logic";
 
 import { DOMAIN, PASSWORD, TEMP_PASSWORD } from "./identities";
+import { ADMIN, STUDENT, TEACHER } from "./roles";
 
 export { PASSWORD };
 
@@ -24,10 +25,12 @@ export function createSeed(): Db {
 
   // ---- people ----
   const users: DbUser[] = [];
-  const person = (key: string, name: string, surname: string, role: DbUser["role"], extra: Partial<DbUser> = {}): string => {
+  // A demo person is written as who they are at the institution; the API shows a kind and role ids.
+  const STANDING = { admin: ADMIN, teacher: TEACHER, student: STUDENT } as const;
+  const person = (key: string, name: string, surname: string, who: keyof typeof STANDING, extra: Partial<DbUser> = {}): string => {
     const id = uid(`user:${key}`);
     users.push({
-      id, email: email(name, surname), name, surname, role, status: "active", must_change_password: false,
+      id, email: email(name, surname), name, surname, ...STANDING[who], status: "active", must_change_password: false,
       created_at: at("2026-08-28 10:00"), password: PASSWORD, last_sign_in: at("2026-10-17 09:12"), ...extra,
     });
     return id;
@@ -464,7 +467,7 @@ export function createSeed(): Db {
     auditRow("au1", at("2026-10-17 21:40"), voss, "course.group.link", { type: "course", id: cs305, label: "CS 305 Graph Algorithms" }),
     auditRow("au2", at("2026-10-17 16:05"), marta, "user.password_reset", { type: "user", id: omar, label: "Omar Haddad" }),
     auditRow("au3", at("2026-10-17 11:20"), voss, "course.member.put", { type: "course", id: cs305, label: "CS 305 Graph Algorithms" }, { user_id: oksana, role: "teacher" }),
-    auditRow("au4", at("2026-10-15 17:48"), marta, "user.create", { type: "user", id: omar, label: "Omar Haddad" }, { role: "student" }),
+    auditRow("au4", at("2026-10-15 17:48"), marta, "user.create", { type: "user", id: omar, label: "Omar Haddad" }, { kind: "student", roles: [] }),
     auditRow("au5", at("2026-10-15 10:05"), marta, "user.disable", { type: "user", id: uid("marchuk"), label: "Oleh Marchuk" }),
     auditRow("au6", at("2026-10-15 10:02"), marta, "course.owner.transfer", { type: "course", id: uid("phys110"), label: "PHYS 110 Physics" }),
   ];

@@ -6,9 +6,9 @@ use serde_json::Map;
 use std::sync::LazyLock;
 
 use super::*;
+use access::test_support::Role;
 use auth::{self, Email, NewUser, PersonName};
 use common::ApiError;
-use common::Role;
 use teaching::CourseTitle;
 
 static PROFILES: LazyLock<EffectiveProfiles> = LazyLock::new(EffectiveProfiles::unrestricted);
@@ -59,7 +59,8 @@ async fn two_creates_racing_for_the_last_position_one_gets_409() {
                 email: Email::parse("owner@x.edu").unwrap(),
                 name: PersonName::name("Owner").unwrap(),
                 surname: PersonName::surname("Owner").unwrap(),
-                role: Role::Teacher,
+                kind: Role::Teacher.kind(),
+                roles: auth::roles_for_tests(Role::Teacher),
             },
             hash,
         )
@@ -154,7 +155,8 @@ async fn course(pool: sqlx::PgPool) -> Course {
             email: Email::parse("owner@x.edu").unwrap(),
             name: PersonName::name("Owner").unwrap(),
             surname: PersonName::surname("Owner").unwrap(),
-            role: Role::Teacher,
+            kind: Role::Teacher.kind(),
+            roles: auth::roles_for_tests(Role::Teacher),
         },
         hash,
     )
@@ -525,7 +527,8 @@ async fn student(pool: &sqlx::PgPool) -> Uuid {
             email: Email::parse("student@x.edu").unwrap(),
             name: PersonName::name("Student").unwrap(),
             surname: PersonName::surname("Student").unwrap(),
-            role: Role::Student,
+            kind: Role::Student.kind(),
+            roles: auth::roles_for_tests(Role::Student),
         },
         hash,
     )
@@ -1707,7 +1710,8 @@ async fn evaluate_item_completion_requires_active_student_and_handles_missing_or
                 email: Email::parse("outsider-eval@x.edu").unwrap(),
                 name: PersonName::name("Out").unwrap(),
                 surname: PersonName::surname("Sider").unwrap(),
-                role: Role::Student,
+                kind: Role::Student.kind(),
+                roles: auth::roles_for_tests(Role::Student),
             },
             auth::hash_password("irrelevant").await.unwrap(),
         )
@@ -2073,7 +2077,8 @@ async fn rebuild_item_completions_recomputes_and_cleans_unmet_rows_without_event
                 email: Email::parse("outsider-rebuild@x.edu").unwrap(),
                 name: PersonName::name("Out").unwrap(),
                 surname: PersonName::surname("Rebuild").unwrap(),
-                role: Role::Student,
+                kind: Role::Student.kind(),
+                roles: auth::roles_for_tests(Role::Student),
             },
             auth::hash_password("irrelevant").await.unwrap(),
         )

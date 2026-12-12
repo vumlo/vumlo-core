@@ -28,7 +28,8 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const me = useMe();
   const logout = useLogout();
   const mustChange = me.data?.must_change_password === true;
-  const notAdmin = me.data !== undefined && me.data.role !== "admin";
+  // The console is for whoever holds at least one console ability (ADR-0101); a person who holds none is sent back to sign in.
+  const notAdmin = me.data !== undefined && !me.data.console;
 
   useEffect(() => onSessionExpired(() => invalidate("/me")), []);
   useEffect(() => {

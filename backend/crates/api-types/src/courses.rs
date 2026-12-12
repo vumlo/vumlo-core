@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{Course, CourseRole, MemberSource, Role};
+use super::{Course, CourseRole, Kind, MemberSource};
 
 /// The header of every course screen. A read model: nothing here is stored as it is shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -138,8 +138,8 @@ pub struct Candidate {
     pub name: String,
     pub surname: String,
     pub email: String,
-    /// The institution role.
-    pub role: Role,
+    /// What the person is: a student can be added only as a student or an assistant.
+    pub kind: Kind,
 }
 
 /// At most 20, best order first. Not paged.

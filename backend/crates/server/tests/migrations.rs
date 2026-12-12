@@ -2249,3 +2249,73 @@ async fn a_group_member_is_stamped_when_added_and_older_rows_have_no_time() {
     })
     .await;
 }
+
+/// Migration 0067: the journal of what was done to people said `{"role": "teacher"}` and
+/// `{"from": "teacher", "to": "admin"}`; it now says what a person is and holds, so that an old row
+/// and a new one read the same.
+#[tokio::test]
+async fn old_audit_rows_name_kind_and_role_ids() {
+    use roles::ids::{FULL_ADMIN, INSTITUTION_TEACHER};
+    use serde_json::json;
+
+    bare_db_test(async |pool| {
+        db::MIGRATOR.run_to(66, &pool).await.unwrap();
+        // Runtime queries: these rows are of the shape before the migration, which the macros, checked
+        // against the whole schema, know nothing of. Source `cli`: the row has no actor.
+        let mut written = Vec::new();
+        for (action, meta) in [
+            ("user.create", json!({"role": "teacher"})),
+            ("user.create", json!({"role": "student"})),
+            ("user.create", json!({"role": "admin"})),
+            (
+                "user.role_change",
+                json!({"from": "teacher", "to": "admin"}),
+            ),
+            (
+                "user.role_change",
+                json!({"from": "admin", "to": "student"}),
+            ),
+            ("user.disable", json!({})),
+        ] {
+            let id = uuid::Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO events.audit_log (id, action, resource_type, resource_id, meta, source)
+                 VALUES ($1, $2, 'user', $3, $4, 'cli')",
+            )
+            .bind(id)
+            .bind(action)
+            .bind(uuid::Uuid::now_v7())
+            .bind(&meta)
+            .execute(&pool)
+            .await
+            .unwrap();
+            written.push(id);
+        }
+
+        db::MIGRATOR.run(&pool).await.unwrap();
+
+        let mut read = Vec::new();
+        for id in &written {
+            let meta: serde_json::Value =
+                sqlx::query_scalar("SELECT meta FROM events.audit_log WHERE id = $1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            read.push(meta);
+        }
+        let staff = |role: uuid::Uuid| json!({"kind": "staff", "roles": [role]});
+        assert_eq!(
+            read,
+            [
+                staff(INSTITUTION_TEACHER),
+                json!({"kind": "student", "roles": []}),
+                staff(FULL_ADMIN),
+                json!({"from": staff(INSTITUTION_TEACHER), "to": staff(FULL_ADMIN)}),
+                json!({"from": staff(FULL_ADMIN), "to": {"kind": "student", "roles": []}}),
+                json!({}),
+            ]
+        );
+    })
+    .await;
+}

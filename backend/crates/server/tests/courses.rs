@@ -2,7 +2,7 @@
 
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{Account, Env, db_test, essay, id_of};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1175,7 +1175,7 @@ async fn candidates_are_active_people_off_the_course_found_by_name_surname_or_em
         let by_surname = w.get(&w.owner, &search("KOVAL")).await;
         assert_eq!(by_surname["items"].as_array().unwrap().len(), 1);
         assert_eq!(by_surname["items"][0]["email"], "ana.kovalenko@lms.test");
-        assert_eq!(by_surname["items"][0]["role"], "student");
+        assert_eq!(by_surname["items"][0]["kind"], "student");
         assert_eq!(
             w.get(&w.owner, &search("ana%20kov")).await["items"]
                 .as_array()

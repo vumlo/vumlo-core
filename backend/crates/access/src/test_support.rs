@@ -1,15 +1,44 @@
-use common::{Kind, Role};
+use common::Kind;
 use uuid::Uuid;
 
 use super::{Ability, AbilitySet, Actor, Audience, FULL_ADMIN};
 
-/// The kind and the institution abilities a test gives an actor of the role the API shows: the
-/// built-in institution roles of the catalog, written out so that a test needs no database.
-pub(crate) fn institution_of(role: Role) -> (Kind, AbilitySet) {
-    match role {
-        Role::Admin => (Kind::Staff, FULL_ADMIN),
-        Role::Teacher => (Kind::Staff, AbilitySet::of(&[Ability::CoursesCreate])),
-        Role::Student => (Kind::Student, AbilitySet::EMPTY),
+/// What a test gives a user: the built-in institution roles of the catalog and the kind they
+/// belong to, written out so that a test needs no database (ADR-0101). It is not what the API
+/// shows (the API shows a kind and role ids) and it is not compiled into the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Staff holding `full_admin`.
+    Admin,
+    /// Staff holding `institution_teacher`.
+    Teacher,
+    /// A student holding no institution role.
+    Student,
+}
+
+impl Role {
+    /// The name a test prints for it (the golden file of `access` is written in these).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Teacher => "teacher",
+            Self::Student => "student",
+        }
+    }
+
+    pub fn kind(self) -> Kind {
+        match self {
+            Self::Admin | Self::Teacher => Kind::Staff,
+            Self::Student => Kind::Student,
+        }
+    }
+
+    pub fn abilities(self) -> AbilitySet {
+        match self {
+            Self::Admin => FULL_ADMIN,
+            Self::Teacher => AbilitySet::of(&[Ability::CoursesCreate]),
+            Self::Student => AbilitySet::EMPTY,
+        }
     }
 }
 
@@ -22,7 +51,6 @@ impl Actor {
 
     /// Like [`Actor::for_tests`], in the given audience (ADR-0095).
     pub fn for_tests_in(user_id: Uuid, role: Role, session_id: Uuid, audience: Audience) -> Self {
-        let (kind, abilities) = institution_of(role);
-        Self::new(user_id, kind, abilities, session_id, audience)
+        Self::new(user_id, role.kind(), role.abilities(), session_id, audience)
     }
 }

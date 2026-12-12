@@ -8,10 +8,11 @@ use uuid::Uuid;
 
 use crate::tests::{create_item, db_test, kind};
 use crate::{LearningError, courses, items};
+use access::test_support::Role;
 use access::{Actor, CourseRole};
 use activity::{EffectiveProfiles, MaxPoints, types::no_submission};
 use auth::{self, Email, NewUser, PersonName};
-use common::{ApiError, Role};
+use common::ApiError;
 use content::{
     self, Assignment, CompletionPolicyInput, CompletionPolicyKind, ContentTitle, ItemPatch,
     ItemRules, NewItemInput, SubmissionSettings,
@@ -40,7 +41,8 @@ async fn user_actor(pool: &PgPool, email: &str, role: Role) -> Actor {
             email: Email::parse(email).unwrap(),
             name: PersonName::name("Test").unwrap(),
             surname: PersonName::surname("User").unwrap(),
-            role,
+            kind: role.kind(),
+            roles: auth::roles_for_tests(role),
         },
         hash,
     )

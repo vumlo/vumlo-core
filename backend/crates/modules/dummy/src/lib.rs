@@ -12,10 +12,11 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use access::Actor;
+use access::ContractRole;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use common::{ApiError, Role};
+use common::ApiError;
 use events::{HandlerError, HandlerFuture};
 use module_api::{
     BoxFuture, Check, CheckStatus, CliExt, Manifest, Module, ModuleState, OutboundClient,
@@ -39,7 +40,7 @@ static MANIFEST: Manifest = Manifest {
     requires: &[],
     permissions: &[Permission {
         name: "items.write",
-        roles: &[Role::Teacher, Role::Admin],
+        roles: &[ContractRole::Teacher, ContractRole::Admin],
     }],
     settings: &[
         SettingSpec {

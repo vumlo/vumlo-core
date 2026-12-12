@@ -6,10 +6,12 @@ use std::future::Future;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use common::{ApiError, Role, text_enum};
+use common::{ApiError, text_enum};
 use uuid::Uuid;
 
-use crate::{AccessError, Actor, CourseAccess, CourseRole, role_of, visible_role};
+use crate::{
+    AccessError, Actor, ContractRole, CourseAccess, CourseRole, contract_role, visible_role,
+};
 
 /// What an administrator may grant a plugin. A scope is the whole of what one kind of call may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -203,25 +205,25 @@ pub fn plugin_course_filter(
 }
 
 /// Who asks a plugin's own server for something, as the core tells it (ADR-0078): the user and their
-/// institution role. The role is read here, in `access`, and nowhere else.
+/// contract role. The role is read here, in `access`, and nowhere else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginUser {
     pub id: Uuid,
-    pub role: Role,
+    pub role: ContractRole,
 }
 
 pub fn plugin_user(actor: &Actor) -> PluginUser {
     PluginUser {
         id: actor.user_id(),
-        role: role_of(actor.kind(), actor.abilities()),
+        role: contract_role(actor.kind(), actor.abilities()),
     }
 }
 
 /// Who may use a route a plugin declared (ADR-0078).
 #[derive(Debug, Clone, Copy)]
 pub struct PluginRoute<'a> {
-    /// The institution roles that may call it. An administrator is let in only when `admin` is here.
-    pub roles: &'a [Role],
+    /// The contract roles that may call it. An administrator is let in only when `admin` is here.
+    pub roles: &'a [ContractRole],
     /// The roles in the course named by the route's `{course_id}` that may call it; empty for any.
     /// An administrator who is allowed by `roles` is not asked for one: administrators run every
     /// course without a membership.
@@ -236,11 +238,11 @@ pub fn authorize_plugin_route(
     route: PluginRoute<'_>,
     course: Option<CourseAccess>,
 ) -> Result<(), AccessError> {
-    let role = role_of(actor.kind(), actor.abilities());
+    let role = contract_role(actor.kind(), actor.abilities());
     if !route.roles.contains(&role) {
         return Err(AccessError::Denied);
     }
-    if route.course_roles.is_empty() || role == Role::Admin {
+    if route.course_roles.is_empty() || role == ContractRole::Admin {
         return Ok(());
     }
     let held = course.and_then(|access| visible_role(actor, access));

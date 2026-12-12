@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use access::{CourseRole, CourseScope, Scope};
+use access::{ContractRole, CourseRole, CourseScope, Scope};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
-use common::{Role, text_enum};
+use common::text_enum;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -107,7 +107,7 @@ pub struct RouteSpec {
     /// course the core resolves.
     pub path: String,
     /// The institution roles that may call it; none for a public route.
-    pub roles: Vec<Role>,
+    pub roles: Vec<ContractRole>,
     /// The roles in the course of `{course_id}` that may call it; empty: any.
     pub course_roles: Vec<CourseRole>,
 }

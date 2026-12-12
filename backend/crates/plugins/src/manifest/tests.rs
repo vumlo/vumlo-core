@@ -2,8 +2,8 @@ use serde_json::json;
 
 use super::*;
 use crate::settings::SettingScope;
+use access::ContractRole;
 use access::CourseRole;
-use common::Role;
 
 fn parse(value: serde_json::Value) -> Result<PluginManifest, PluginsError> {
     parse_manifest(value.to_string().as_bytes())
@@ -217,7 +217,11 @@ fn the_routes_of_a_manifest_are_read_with_their_roles() {
     assert_eq!(manifest.routes.len(), 2);
     let first = &manifest.routes[0];
     assert_eq!(first.method, "GET", "the method is upper case");
-    assert_eq!(first.roles, [Role::Admin, Role::Teacher], "once each");
+    assert_eq!(
+        first.roles,
+        [ContractRole::Admin, ContractRole::Teacher],
+        "once each"
+    );
     assert_eq!(
         first.course_roles,
         [CourseRole::Teacher, CourseRole::Assistant]

@@ -4,8 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use access::{CourseRole, Scope};
-use common::Role;
+use access::{ContractRole, CourseRole, Scope};
 use serde::Deserialize;
 
 use crate::PluginsError;
@@ -262,9 +261,9 @@ fn route(raw: RawRoute) -> Result<RouteSpec, PluginsError> {
     if raw.roles.is_empty() {
         return Err(at("roles must name at least one institution role"));
     }
-    let mut roles: Vec<Role> = Vec::new();
+    let mut roles: Vec<ContractRole> = Vec::new();
     for text in &raw.roles {
-        let role: Role = text.parse().map_err(|_| {
+        let role: ContractRole = text.parse().map_err(|_| {
             at(&format!(
                 "role {} is not admin, teacher or student",
                 shown(text)

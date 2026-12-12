@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\", abilities AS \"abilities!\",\n                  status AS \"status!: UserStatus\",\n                  must_change_password AS \"must_change_password!\", created_at AS \"created_at!\"\n           FROM auth.accounts WHERE id = ANY($1)",
+  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\", role_ids AS \"role_ids!\", abilities AS \"abilities!\",\n                  status AS \"status!: UserStatus\",\n                  must_change_password AS \"must_change_password!\", created_at AS \"created_at!\"\n           FROM auth.accounts WHERE id = $1\n           FOR SHARE",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "role_ids!",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "role_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "abilities!",
         "type_info": "TextArray",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "status!: UserStatus",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "must_change_password!",
         "type_info": "Bool",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created_at!",
         "type_info": "Timestamptz",
         "origin": {
@@ -105,7 +116,7 @@
     ],
     "parameters": {
       "Left": [
-        "UuidArray"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -117,8 +128,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "d4e80d51f385dd4904f06e40ec82357c6ef0117b85c12b679b8cfcde4ea0e336"
+  "hash": "61b4763df190dda5ddb703d4cb88f38eb6aa1ac3555150e5ffd692d0b738e96e"
 }

@@ -1,6 +1,6 @@
 use access::UnitRole;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use common::Role;
+use common::Kind;
 use uuid::Uuid;
 
 const NAME_MAX_LEN: usize = 100;
@@ -169,8 +169,8 @@ pub struct UnitCandidate {
     pub name: String,
     pub surname: String,
     pub email: String,
-    /// The institution role: `teacher` or `admin`.
-    pub role: Role,
+    /// What the person is; only staff are candidates.
+    pub kind: Kind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

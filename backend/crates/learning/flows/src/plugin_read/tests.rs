@@ -1,10 +1,10 @@
 use std::sync::LazyLock;
 
+use access::test_support::Role;
 use access::{AccessError, Actor, Audience, CourseRole, PluginCaller, Scope};
 use activity::{EffectiveProfiles, MaxPoints, types::no_submission};
 use auth::{self, Email, NewUser, PersonName, UserStatus, UserUpdate};
 use chrono::{TimeZone, Utc};
-use common::Role;
 use content::{
     self, Assignment, CompletionPolicyInput, CompletionPolicyKind, ContentTitle, ItemRules,
     NewItemInput, SubmissionSettings,
@@ -100,7 +100,8 @@ async fn user_actor(pool: &PgPool, email: &str, role: Role) -> Actor {
             email: Email::parse(email).unwrap(),
             name: PersonName::name("Test").unwrap(),
             surname: PersonName::surname("User").unwrap(),
-            role,
+            kind: role.kind(),
+            roles: auth::roles_for_tests(role),
         },
         hash,
     )

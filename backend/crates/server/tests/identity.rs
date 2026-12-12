@@ -1,10 +1,11 @@
 mod common;
 
-use ::common::Role;
+use ::access::test_support::Role;
 use common::{
     ADMIN_ORIGIN, Http, ORIGIN, PASSWORD, db_test, login_app, login_console, login_web,
     seed_pending_user, seed_user, spawn,
 };
+use roles::ids::{FULL_ADMIN, INSTITUTION_TEACHER};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -42,7 +43,12 @@ async fn login_web_sets_session_cookie() {
         }
         let body = response.json();
         assert_eq!(body["email"], "anna@school.edu");
-        assert_eq!(body["role"], "student");
+        assert_eq!(body["kind"], "student");
+        assert_eq!(body["roles"], json!([]));
+        assert!(
+            body.get("role").is_none(),
+            "the API names no role (ADR-0101)"
+        );
         assert!(
             body.get("token").is_none(),
             "the web token only travels in the cookie"
@@ -555,7 +561,10 @@ async fn me_returns_the_current_user() {
         assert_eq!(me["email"], "anna@school.edu");
         assert_eq!(me["name"], "Test");
         assert_eq!(me["surname"], "User");
-        assert_eq!(me["role"], "student");
+        assert_eq!(me["kind"], "student");
+        assert_eq!(me["roles"], json!([]));
+        assert_eq!(me["can"], json!([]));
+        assert_eq!(me["console"], false);
         assert_eq!(me["status"], "active");
         assert_eq!(me["must_change_password"], false);
         assert!(me.get("password_hash").is_none());
@@ -594,7 +603,7 @@ async fn pending_password_change_allows_only_me_logout_and_password() {
             .problem(403);
         http.post("/admin/users")
             .bearer(&token)
-            .json(&json!({"email": "x@school.edu", "name": "X", "surname": "X", "role": "student"}))
+            .json(&json!({"email": "x@school.edu", "name": "X", "surname": "X", "kind": "student"}))
             .send()
             .await
             .problem(403);
@@ -1073,13 +1082,16 @@ async fn non_admins_get_403_on_every_admin_endpoint() {
                 .problem(403);
             http.post("/admin/users")
                 .bearer(&token)
-                .json(&json!({"email": "new@school.edu", "name": "New", "surname": "New", "role": "admin"}))
+                .json(
+                    &json!({"email": "new@school.edu", "name": "New", "surname": "New",
+                    "kind": "staff", "roles": [FULL_ADMIN]}),
+                )
                 .send()
                 .await
                 .problem(403);
             http.patch(&format!("/admin/users/{victim}"))
                 .bearer(&token)
-                .json(&json!({"role": "admin"}))
+                .json(&json!({"kind": "staff", "roles": [FULL_ADMIN]}))
                 .send()
                 .await
                 .problem(403);
@@ -1113,7 +1125,8 @@ async fn admin_creates_a_user_with_a_temporary_password() {
         let created = http
             .post("/admin/users")
             .bearer(&token)
-            .json(&json!({"email": "  New.Teacher@Elsewhere.org ", "name": " Nina ", "surname": " Novak ", "role": "teacher"}))
+            .json(&json!({"email": "  New.Teacher@Elsewhere.org ", "name": " Nina ", "surname": " Novak ",
+                "kind": "staff", "roles": [INSTITUTION_TEACHER]}))
             .send()
             .await;
 
@@ -1131,7 +1144,8 @@ async fn admin_creates_a_user_with_a_temporary_password() {
         );
         assert_eq!(body["user"]["name"], "Nina");
         assert_eq!(body["user"]["surname"], "Novak");
-        assert_eq!(body["user"]["role"], "teacher");
+        assert_eq!(body["user"]["kind"], "staff");
+        assert_eq!(body["user"]["roles"], json!([INSTITUTION_TEACHER]));
         assert_eq!(body["user"]["must_change_password"], true);
         let temporary = body["temporary_password"].as_str().unwrap().to_owned();
         assert_eq!(temporary.len(), 22);
@@ -1164,7 +1178,7 @@ async fn admin_create_rejects_duplicates_and_invalid_input() {
         let create = |email: &str, name: &str, surname: &str| {
             http.post("/admin/users")
                 .bearer(&token)
-                .json(&json!({"email": email, "name": name, "surname": surname, "role": "student"}))
+                .json(&json!({"email": email, "name": name, "surname": surname, "kind": "student"}))
                 .send()
         };
 
@@ -1212,19 +1226,22 @@ async fn admin_create_rejects_duplicates_and_invalid_input() {
         // The old single field is gone.
         http.post("/admin/users")
             .bearer(&token)
-            .json(&json!({"email": "ok@school.edu", "display_name": "Ok", "role": "student"}))
+            .json(&json!({"email": "ok@school.edu", "display_name": "Ok", "kind": "student"}))
             .send()
             .await
             .problem(422);
-        let bad_role = http
-            .post("/admin/users")
-            .bearer(&token)
-            .json(
-                &json!({"email": "ok@school.edu", "name": "Ok", "surname": "Ok", "role": "owner"}),
-            )
-            .send()
-            .await;
-        bad_role.problem(422);
+        // A kind that is none of the two, and the old `role` field the API no longer takes.
+        for body in [
+            json!({"email": "ok@school.edu", "name": "Ok", "surname": "Ok", "kind": "owner"}),
+            json!({"email": "ok@school.edu", "name": "Ok", "surname": "Ok", "role": "student"}),
+        ] {
+            http.post("/admin/users")
+                .bearer(&token)
+                .json(&body)
+                .send()
+                .await
+                .problem(422);
+        }
         assert_eq!(
             count_users(&pool).await,
             1,
@@ -1279,10 +1296,18 @@ async fn admin_lists_users_with_filters_and_cursor() {
             8,
             "all users, admin included"
         );
-        assert_eq!(emails(&list("?role=teacher").await), ["bob@a.edu"]);
+        assert_eq!(
+            emails(&list(&format!("?role_id={INSTITUTION_TEACHER}")).await),
+            ["bob@a.edu"]
+        );
+        assert_eq!(emails(&list("?kind=student").await).len(), 6);
+        assert_eq!(
+            emails(&list("?kind=staff").await),
+            ["root@school.edu", "bob@a.edu"]
+        );
         assert_eq!(emails(&list("?status=disabled").await), ["carol@b.edu"]);
         assert_eq!(
-            emails(&list("?role=admin&status=active").await),
+            emails(&list(&format!("?role_id={FULL_ADMIN}&status=active")).await),
             ["root@school.edu"]
         );
         assert_eq!(
@@ -1321,7 +1346,8 @@ async fn admin_lists_users_with_filters_and_cursor() {
             "cursor"
         );
         list("?limit=101").await.problem(422);
-        list("?role=owner").await.problem(422);
+        list("?kind=owner").await.problem(422);
+        list("?role_id=teacher").await.problem(422);
     })
     .await;
 }
@@ -1347,7 +1373,8 @@ async fn admin_updates_a_user() {
         let only_surname = patch(json!({"surname": "Kowalska"})).await.json();
         assert_eq!(only_surname["name"], "Anna", "the other part stays");
         assert_eq!(only_surname["surname"], "Kowalska");
-        assert_eq!(renamed.json()["role"], "student", "other fields stay");
+        assert_eq!(only_surname["kind"], "student", "other fields stay");
+        assert_eq!(only_surname["roles"], json!([]));
 
         // A promotion applies at once, to the sessions the user already has: the list of every
         // course is the administrator's, and it is course oversight, so the app's session has it.
@@ -1356,10 +1383,11 @@ async fn admin_updates_a_user() {
             .send()
             .await
             .problem(403);
-        assert_eq!(
-            patch(json!({"role": "admin"})).await.json()["role"],
-            "admin"
-        );
+        let promoted = patch(json!({"kind": "staff", "roles": [FULL_ADMIN]}))
+            .await
+            .json();
+        assert_eq!(promoted["kind"], "staff");
+        assert_eq!(promoted["roles"], json!([FULL_ADMIN]));
         assert_eq!(
             http.get("/admin/courses")
                 .bearer(&anna_token)
@@ -1375,10 +1403,12 @@ async fn admin_updates_a_user() {
             .send()
             .await
             .problem(403);
+        let demoted = patch(json!({"roles": [INSTITUTION_TEACHER]})).await.json();
         assert_eq!(
-            patch(json!({"role": "teacher"})).await.json()["role"],
-            "teacher"
+            demoted["kind"], "staff",
+            "the kind stays when only roles are given"
         );
+        assert_eq!(demoted["roles"], json!([INSTITUTION_TEACHER]));
         http.get("/admin/courses")
             .bearer(&anna_token)
             .send()
@@ -1398,7 +1428,7 @@ async fn admin_updates_a_user() {
             patch(json!({"surname": ""})).await.problem(422).errors[0].field,
             "surname"
         );
-        patch(json!({"role": "owner"})).await.problem(422);
+        patch(json!({"kind": "owner"})).await.problem(422);
         http.patch(&format!("/admin/users/{}", uuid::Uuid::now_v7()))
             .bearer(&token)
             .json(&json!({"name": "Ghost"}))
@@ -1485,7 +1515,7 @@ async fn last_active_admin_cannot_be_disabled_or_demoted() {
         };
 
         // Alone, the admin can neither demote nor disable themself.
-        let demote = patch(&first, first_id, json!({"role": "teacher"})).await;
+        let demote = patch(&first, first_id, json!({"roles": [INSTITUTION_TEACHER]})).await;
         assert_eq!(
             demote.problem(409).detail.as_deref(),
             Some("the last active admin cannot be demoted or disabled")
@@ -1496,15 +1526,19 @@ async fn last_active_admin_cannot_be_disabled_or_demoted() {
         patch(
             &first,
             first_id,
-            json!({"role": "student", "status": "disabled"}),
+            json!({"kind": "student", "roles": [], "status": "disabled"}),
         )
         .await
         .problem(409);
         // Renaming and no-op changes are fine.
         assert_eq!(
-            patch(&first, first_id, json!({"name": "Root", "role": "admin"}))
-                .await
-                .status,
+            patch(
+                &first,
+                first_id,
+                json!({"name": "Root", "kind": "staff", "roles": [FULL_ADMIN]})
+            )
+            .await
+            .status,
             200
         );
 
@@ -1521,7 +1555,7 @@ async fn last_active_admin_cannot_be_disabled_or_demoted() {
         http.get("/me").bearer(&first).send().await.problem(401);
 
         // ... but then the remaining one is the last. A disabled admin does not count.
-        patch(&second, second_id, json!({"role": "teacher"}))
+        patch(&second, second_id, json!({"roles": [INSTITUTION_TEACHER]}))
             .await
             .problem(409);
         patch(&second, second_id, json!({"status": "disabled"}))
@@ -1531,12 +1565,12 @@ async fn last_active_admin_cannot_be_disabled_or_demoted() {
         // A second admin can be created again, which frees the first one.
         patch(&second, first_id, json!({"status": "active"})).await;
         assert_eq!(
-            patch(&second, first_id, json!({"role": "student"}))
+            patch(&second, first_id, json!({"kind": "student", "roles": []}))
                 .await
                 .status,
             200
         );
-        patch(&second, second_id, json!({"role": "teacher"}))
+        patch(&second, second_id, json!({"roles": [INSTITUTION_TEACHER]}))
             .await
             .problem(409);
     })
@@ -1619,7 +1653,7 @@ async fn admin_endpoints_with_a_cookie_need_the_origin() {
         seed_user(&pool, "root@school.edu", Role::Admin).await;
         let console = login_console(&http, "root@school.edu", PASSWORD).await;
         let cookie = format!("vumlo_console={console}");
-        let body = json!({"email": "x@school.edu", "name": "X", "surname": "X", "role": "student"});
+        let body = json!({"email": "x@school.edu", "name": "X", "surname": "X", "kind": "student"});
 
         // The console's cookie needs the console's origin: none, or the app's, is not enough.
         http.post("/admin/users")

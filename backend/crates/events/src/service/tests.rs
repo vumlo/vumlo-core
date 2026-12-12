@@ -435,7 +435,7 @@ async fn audit_rows(pool: &PgPool) -> Vec<serde_json::Value> {
 async fn audit_implicit_writes_for_an_admin_with_via_admin() {
     db_test(async |pool| {
         let admin = test_support::insert_user(&pool, "a@x.edu", "admin").await;
-        let actor = Actor::for_tests(admin, common::Role::Admin, Uuid::now_v7());
+        let actor = Actor::for_tests(admin, access::test_support::Role::Admin, Uuid::now_v7());
         let mut conn = pool.acquire().await.unwrap();
 
         audit_implicit(
@@ -459,7 +459,7 @@ async fn audit_implicit_writes_for_an_admin_with_via_admin() {
 async fn audit_implicit_writes_for_a_unit_grant_with_via_and_unit_id() {
     db_test(async |pool| {
         let teacher = test_support::insert_user(&pool, "t@x.edu", "teacher").await;
-        let actor = Actor::for_tests(teacher, common::Role::Teacher, Uuid::now_v7());
+        let actor = Actor::for_tests(teacher, access::test_support::Role::Teacher, Uuid::now_v7());
         let unit_id = Uuid::now_v7();
         let access = course_access(None, Some(access::UnitGrant::full(unit_id)));
         let mut conn = pool.acquire().await.unwrap();
@@ -480,7 +480,7 @@ async fn audit_implicit_writes_for_a_unit_grant_with_via_and_unit_id() {
 async fn audit_implicit_writes_nothing_for_a_course_teacher() {
     db_test(async |pool| {
         let teacher = test_support::insert_user(&pool, "t@x.edu", "teacher").await;
-        let actor = Actor::for_tests(teacher, common::Role::Teacher, Uuid::now_v7());
+        let actor = Actor::for_tests(teacher, access::test_support::Role::Teacher, Uuid::now_v7());
         let unit_id = Uuid::now_v7();
         let mut conn = pool.acquire().await.unwrap();
 
@@ -508,7 +508,7 @@ async fn audit_implicit_writes_nothing_for_a_course_teacher() {
 async fn audit_implicit_writes_for_a_grantee_who_is_a_student_of_the_course() {
     db_test(async |pool| {
         let teacher = test_support::insert_user(&pool, "t@x.edu", "teacher").await;
-        let actor = Actor::for_tests(teacher, common::Role::Teacher, Uuid::now_v7());
+        let actor = Actor::for_tests(teacher, access::test_support::Role::Teacher, Uuid::now_v7());
         let unit_id = Uuid::now_v7();
         let access = course_access(
             Some(access::CourseRole::Student),

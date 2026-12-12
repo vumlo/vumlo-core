@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\", abilities AS \"abilities!\",\n                  status AS \"status!: UserStatus\",\n                  must_change_password AS \"must_change_password!\", created_at AS \"created_at!\"\n           FROM auth.accounts\n           WHERE ($1::text IS NULL OR kind = $1)\n             AND ($2::bool IS NULL OR ($6 = ANY(abilities)) = $2)\n             AND ($3::text IS NULL OR status = $3)\n             AND ($4::text IS NULL OR strpos(email, $4) > 0)\n             AND ($5::uuid IS NULL OR id > $5)\n           ORDER BY id\n           LIMIT $7",
+  "query": "SELECT u.id AS \"id!\", u.email AS \"email!\", u.name AS \"name!\", u.surname AS \"surname!\",\n                  u.kind AS \"kind!: Kind\", u.role_ids AS \"role_ids!\", u.abilities AS \"abilities!\",\n                  u.status AS \"status!: UserStatus\",\n                  u.must_change_password AS \"must_change_password!\",\n                  u.created_at AS \"created_at!\",\n                  i.password_hash AS \"password_hash!\",\n                  u.email_verified_at IS NOT NULL AS \"email_verified!\"\n           FROM auth.accounts u\n           JOIN auth.identities i ON i.user_id = u.id AND i.provider = 'password'\n           WHERE u.email = $1",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,17 @@
       },
       {
         "ordinal": 5,
+        "name": "role_ids!",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "role_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "abilities!",
         "type_info": "TextArray",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "status!: UserStatus",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "must_change_password!",
         "type_info": "Bool",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "created_at!",
         "type_info": "Timestamptz",
         "origin": {
@@ -101,17 +112,28 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 10,
+        "name": "password_hash!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.identities",
+            "name": "password_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "email_verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Bool",
-        "Text",
-        "Text",
-        "Uuid",
-        "Text",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
@@ -123,8 +145,11 @@
       true,
       true,
       true,
-      true
+      true,
+      true,
+      true,
+      null
     ]
   },
-  "hash": "f2fd9bb4338d6321f821ad3d37cd0b4f1ec3b545e7c7099053320f3c7c9afc9a"
+  "hash": "2af7985e364c0f389e907d263165ed4444a8b3b22345ac99b1ac863e9470b356"
 }

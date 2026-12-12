@@ -1,29 +1,21 @@
 use uuid::Uuid;
 
 use super::*;
+use crate::test_support::Role;
 
 /// An actor of the console: the rules below are tested as the administrator of the console sees
 /// them. The app's administrator is [`app_actor`] and has its own tests at the end.
 fn actor(role: Role) -> Actor {
-    let (kind, abilities) = test_support::institution_of(role);
-    Actor::new(
-        Uuid::now_v7(),
-        kind,
-        abilities,
-        Uuid::now_v7(),
-        Audience::Console,
-    )
+    Actor::for_tests_in(Uuid::now_v7(), role, Uuid::now_v7(), Audience::Console)
 }
 
 fn app_actor(role: Role) -> Actor {
-    let (kind, abilities) = test_support::institution_of(role);
-    Actor::new(
-        Uuid::now_v7(),
-        kind,
-        abilities,
-        Uuid::now_v7(),
-        Audience::App,
-    )
+    Actor::for_tests_in(Uuid::now_v7(), role, Uuid::now_v7(), Audience::App)
+}
+
+/// May this test role hold the course role (the predicate asks the kind and the abilities)?
+fn may_hold(role: Role, course: CourseRole) -> bool {
+    course_role_allowed(role.kind(), role.abilities(), course)
 }
 
 #[test]
@@ -45,7 +37,7 @@ fn a_module_permission_is_held_by_the_roles_the_module_declared_and_nobody_else(
     let action = Action::Module {
         module: "dummy",
         permission: "items.write",
-        roles: &[Role::Teacher, Role::Admin],
+        roles: &[ContractRole::Teacher, ContractRole::Admin],
     };
     for role in [Role::Teacher, Role::Admin] {
         assert_eq!(authorize(&actor(role), action), Ok(()), "{role:?}");
@@ -295,9 +287,9 @@ fn every_role_may_read_terms() {
 
 #[test]
 fn only_students_are_group_members() {
-    assert!(group_role_allowed(Role::Student));
-    assert!(!group_role_allowed(Role::Teacher));
-    assert!(!group_role_allowed(Role::Admin));
+    assert!(group_role_allowed(Role::Student.kind()));
+    assert!(!group_role_allowed(Role::Teacher.kind()));
+    assert!(!group_role_allowed(Role::Admin.kind()));
 }
 
 use CourseRole::{Assistant, Student, Teacher};
@@ -581,12 +573,12 @@ fn non_members_cannot_manage_members_but_admins_can() {
 #[test]
 fn course_roles_follow_the_institution_role() {
     for role in [Teacher, Assistant, Student] {
-        assert!(!course_role_allowed(Role::Admin, role), "admin {role:?}");
-        assert!(course_role_allowed(Role::Teacher, role), "teacher {role:?}");
+        assert!(!may_hold(Role::Admin, role), "admin {role:?}");
+        assert!(may_hold(Role::Teacher, role), "teacher {role:?}");
     }
-    assert!(!course_role_allowed(Role::Student, Teacher));
-    assert!(course_role_allowed(Role::Student, Assistant));
-    assert!(course_role_allowed(Role::Student, Student));
+    assert!(!may_hold(Role::Student, Teacher));
+    assert!(may_hold(Role::Student, Assistant));
+    assert!(may_hold(Role::Student, Student));
 }
 
 #[test]
@@ -594,6 +586,21 @@ fn only_admins_act_as_implicit_owners() {
     assert!(implicit_course_owner(&actor(Role::Admin)));
     assert!(!implicit_course_owner(&actor(Role::Teacher)));
     assert!(!implicit_course_owner(&actor(Role::Student)));
+}
+
+#[test]
+fn what_counts_in_a_session() {
+    // The app keeps an administrator's course abilities and drops the console's; the console
+    // holds everything the role gives; a student holds nothing a student may not.
+    let in_app = institution_can(&app_actor(Role::Admin));
+    assert!(in_app.has(Ability::CoursesViewAll));
+    assert!(!in_app.iter().any(Ability::console));
+    assert_eq!(institution_can(&actor(Role::Admin)), FULL_ADMIN);
+    assert_eq!(
+        institution_can(&actor(Role::Teacher)),
+        AbilitySet::of(&[Ability::CoursesCreate])
+    );
+    assert!(institution_can(&actor(Role::Student)).is_empty());
 }
 
 fn at() -> DateTime<Utc> {
@@ -1298,7 +1305,7 @@ fn a_list_is_about_the_requested_course_or_every_course_the_plugin_reaches() {
     );
 }
 
-fn route<'a>(roles: &'a [Role], course_roles: &'a [CourseRole]) -> PluginRoute<'a> {
+fn route<'a>(roles: &'a [ContractRole], course_roles: &'a [CourseRole]) -> PluginRoute<'a> {
     PluginRoute {
         roles,
         course_roles,
@@ -1307,7 +1314,7 @@ fn route<'a>(roles: &'a [Role], course_roles: &'a [CourseRole]) -> PluginRoute<'
 
 #[test]
 fn a_plugin_route_is_open_to_the_institution_roles_it_lists_and_no_others() {
-    let open = route(&[Role::Teacher], &[]);
+    let open = route(&[ContractRole::Teacher], &[]);
     assert_eq!(
         authorize_plugin_route(&actor(Role::Teacher), open, None),
         Ok(())
@@ -1331,7 +1338,11 @@ fn a_plugin_route_is_open_to_the_institution_roles_it_lists_and_no_others() {
 #[test]
 fn a_plugin_route_with_course_roles_asks_for_one_in_that_course() {
     let staff = route(
-        &[Role::Admin, Role::Teacher, Role::Student],
+        &[
+            ContractRole::Admin,
+            ContractRole::Teacher,
+            ContractRole::Student,
+        ],
         &[Teacher, Assistant],
     );
     let teacher = actor(Role::Teacher);
@@ -1380,7 +1391,10 @@ fn a_plugin_route_with_course_roles_asks_for_one_in_that_course() {
 fn the_user_a_plugin_is_told_of_is_the_actor_and_their_institution_role() {
     let teacher = actor(Role::Teacher);
     let user = plugin_user(&teacher);
-    assert_eq!((user.id, user.role), (teacher.user_id(), Role::Teacher));
+    assert_eq!(
+        (user.id, user.role),
+        (teacher.user_id(), ContractRole::Teacher)
+    );
 }
 
 fn unit_access(grant: UnitGrant, status: CourseStatus) -> CourseAccess {
@@ -2039,9 +2053,9 @@ fn unit_ability_all_holds_every_variant() {
 
 #[test]
 fn unit_role_allowed_is_for_teachers_and_admins() {
-    assert!(unit_role_allowed(Role::Teacher));
-    assert!(unit_role_allowed(Role::Admin));
-    assert!(!unit_role_allowed(Role::Student));
+    assert!(unit_role_allowed(Role::Teacher.kind()));
+    assert!(unit_role_allowed(Role::Admin.kind()));
+    assert!(!unit_role_allowed(Role::Student.kind()));
 }
 
 // --- the audience of a session (ADR-0095) ---------------------------------------------------

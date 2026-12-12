@@ -3,7 +3,7 @@
 
 use uuid::Uuid;
 
-use common::{Role, text_enum};
+use common::{Kind, text_enum};
 
 use crate::{Ability, AbilitySet, UNIT_BASELINE};
 
@@ -138,9 +138,9 @@ impl UnitGrant {
     }
 }
 
-/// May a user with this institution role hold a unit role? Staff; a student never.
-pub fn unit_role_allowed(institution: Role) -> bool {
-    institution != Role::Student
+/// May a person of this kind hold a unit role? Staff; a student never.
+pub fn unit_role_allowed(kind: Kind) -> bool {
+    kind != Kind::Student
 }
 
 #[cfg(test)]
