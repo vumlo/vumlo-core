@@ -180,6 +180,17 @@ async fn the_header_counts_the_people_and_adds_up_only_the_points_a_reader_may_s
         w.assignment("20", false, false).await;
         w.assignment("5", true, false).await; // extra credit is not counted
         w.assignment("10", false, true).await; // a draft is only counted for staff
+        // A second assistant: the owner teaches, so only a count of assistants says two.
+        let second = w.env.user("assistant2@lms.test", Role::Teacher).await;
+        w.env
+            .ok(
+                "PUT",
+                &w.owner.token,
+                &format!("/courses/{}/members/{}", w.course, second.id),
+                Some(json!({"role": "assistant"})),
+                200,
+            )
+            .await;
 
         let path = format!("/courses/{}/info", w.course);
         let staff = w.get(&w.owner, &path).await;
@@ -188,7 +199,7 @@ async fn the_header_counts_the_people_and_adds_up_only_the_points_a_reader_may_s
         assert_eq!(staff["owner_email"], "owner@lms.test");
         assert_eq!(
             (staff["student_count"].as_u64(), staff["assistant_count"].as_u64(), staff["former_count"].as_u64()),
-            (Some(2), Some(1), Some(0))
+            (Some(2), Some(2), Some(0))
         );
         assert_eq!(staff["total_points"], "30.00");
         assert_eq!(staff["graded_items"], 2);

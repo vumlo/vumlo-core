@@ -26,7 +26,7 @@ pub async fn is_student_member(
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM teaching.effective_members
-                          WHERE course_id = $1 AND user_id = $2 AND role = 'student') AS "member!""#,
+                          WHERE course_id = $1 AND user_id = $2 AND class = 'learner') AS "member!""#,
         course_id,
         student_id
     )
@@ -43,7 +43,7 @@ pub async fn student_members_among(
     sqlx::query_scalar!(
         // A view's columns are inferred as nullable; `user_id` is not null in its definition.
         r#"SELECT user_id AS "user_id!" FROM teaching.effective_members
-           WHERE course_id = $1 AND role = 'student' AND user_id = ANY($2)"#,
+           WHERE course_id = $1 AND class = 'learner' AND user_id = ANY($2)"#,
         course_id,
         student_ids
     )
@@ -69,7 +69,7 @@ pub async fn to_grade(
            JOIN content.item_list i ON i.id = s.assignment_id
            JOIN content.assignment_list a ON a.item_id = i.id
            JOIN teaching.effective_members m
-             ON m.course_id = i.course_id AND m.user_id = s.student_id AND m.role = 'student'
+             ON m.course_id = i.course_id AND m.user_id = s.student_id AND m.class = 'learner'
            JOIN auth.people u ON u.id = s.student_id
            LEFT JOIN gradebook.grades g
              ON g.assignment_id = s.assignment_id AND g.student_id = s.student_id
@@ -101,7 +101,7 @@ pub async fn unpublished_grades(
            JOIN content.item_list i ON i.id = g.assignment_id
            JOIN content.assignment_list a ON a.item_id = i.id
            JOIN teaching.effective_members m
-             ON m.course_id = i.course_id AND m.user_id = g.student_id AND m.role = 'student'
+             ON m.course_id = i.course_id AND m.user_id = g.student_id AND m.class = 'learner'
            WHERE i.course_id = ANY($1)
              AND (g.draft_score, g.draft_feedback)
                  IS DISTINCT FROM (g.published_score, g.published_feedback)
@@ -127,10 +127,10 @@ pub async fn deadlines(
                   (SELECT count(DISTINCT s.student_id) FROM assessment.submission_index s
                    JOIN teaching.effective_members m
                      ON m.course_id = i.course_id AND m.user_id = s.student_id
-                    AND m.role = 'student'
+                    AND m.class = 'learner'
                    WHERE s.assignment_id = a.item_id AND s.status = 'submitted') AS "submitted!",
                   (SELECT count(*) FROM teaching.effective_members m
-                   WHERE m.course_id = i.course_id AND m.role = 'student') AS "total!",
+                   WHERE m.course_id = i.course_id AND m.class = 'learner') AS "total!",
                   (i.status = 'draft') AS "not_open!"
            FROM content.assignment_list a
            JOIN content.item_list i ON i.id = a.item_id
@@ -329,7 +329,7 @@ pub async fn lock_publishable(
         r#"SELECT g.student_id
            FROM gradebook.grades g
            JOIN teaching.effective_members m
-             ON m.course_id = $2 AND m.user_id = g.student_id AND m.role = 'student'
+             ON m.course_id = $2 AND m.user_id = g.student_id AND m.class = 'learner'
            WHERE g.assignment_id = $1
              AND ($3::uuid[] IS NULL OR g.student_id = ANY($3))
              AND ROW(g.draft_score, g.draft_feedback)
@@ -432,7 +432,7 @@ pub async fn students(
         StudentRow,
         r#"WITH candidates AS (
                SELECT user_id AS "id" FROM teaching.effective_members
-               WHERE course_id = $1 AND role = 'student'
+               WHERE course_id = $1 AND class = 'learner'
              UNION
                SELECT g.student_id FROM gradebook.grades g
                JOIN content.item_list i ON i.id = g.assignment_id
@@ -442,7 +442,7 @@ pub async fn students(
            )
            SELECT u.id AS "user_id!", u.name AS "name!", u.surname AS "surname!",
                   NOT EXISTS (SELECT 1 FROM teaching.effective_members m
-                              WHERE m.course_id = $1 AND m.user_id = u.id AND m.role = 'student')
+                              WHERE m.course_id = $1 AND m.user_id = u.id AND m.class = 'learner')
                       AS "former!"
            FROM candidates c
            JOIN auth.people u ON u.id = c.id

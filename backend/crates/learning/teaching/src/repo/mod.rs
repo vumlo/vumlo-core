@@ -130,9 +130,10 @@ pub async fn delete_teacher_memberships(
     user_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar!(
-        "DELETE FROM teaching.memberships WHERE user_id = $1 AND role = 'teacher'
+        "DELETE FROM teaching.memberships WHERE user_id = $1 AND role_id = $2
          RETURNING course_id",
-        user_id
+        user_id,
+        roles::ids::COURSE_TEACHER
     )
     .fetch_all(conn)
     .await
@@ -179,9 +180,10 @@ pub async fn find_course(
         r#"SELECT c.id AS "id!", c.kind AS "kind!: CourseKind", c.title AS "title!",
                   c.status AS "status!: CourseStatus", c.owner_id AS "owner_id!", c.term_id,
                   c.unit_id, c.created_at AS "created_at!",
-                  m.role AS "member_role?: CourseRole", g.abilities AS "unit_abilities?"
+                  rl.key AS "member_role?: CourseRole", g.abilities AS "unit_abilities?"
            FROM teaching.courses c
            LEFT JOIN teaching.effective_members m ON m.course_id = c.id AND m.user_id = $2
+           LEFT JOIN roles.role_list rl ON rl.id = m.role_id
            LEFT JOIN org.unit_grants g ON g.user_id = $2 AND g.unit_id = c.unit_id
            WHERE c.id = $1"#,
         course_id,
@@ -296,16 +298,17 @@ pub async fn list_courses_of(
         RawCourseRow,
         r#"SELECT c.id, c.kind AS "kind: CourseKind", c.title,
                   c.status AS "status: CourseStatus", c.owner_id, c.term_id, c.unit_id,
-                  c.created_at, m.role AS "member_role?: CourseRole",
+                  c.created_at, rl.key AS "member_role?: CourseRole",
                   g.abilities AS "unit_abilities?"
            FROM (SELECT course_id AS id FROM teaching.effective_members WHERE user_id = $1
                  UNION
                  SELECT id FROM teaching.courses WHERE owner_id = $1) mine
            JOIN teaching.courses c ON c.id = mine.id
            LEFT JOIN teaching.effective_members m ON m.course_id = c.id AND m.user_id = $1
+           LEFT JOIN roles.role_list rl ON rl.id = m.role_id
            LEFT JOIN org.unit_grants g ON g.user_id = $1 AND g.unit_id = c.unit_id
            WHERE (c.status IN ('published', 'archived') OR c.owner_id = $1
-                  OR m.role IN ('teacher', 'assistant'))
+                  OR m.class = 'staff')
              AND ($2::uuid IS NULL OR c.id > $2)
            ORDER BY c.id
            LIMIT $3"#,
@@ -327,9 +330,10 @@ pub async fn find_member(
 ) -> Result<Option<RosterEntry>, sqlx::Error> {
     sqlx::query_as!(
         RosterEntry,
-        r#"SELECT role AS "role!: CourseRole", source AS "source!: MemberSource"
-           FROM teaching.effective_members
-           WHERE course_id = $1 AND user_id = $2"#,
+        r#"SELECT rl.key AS "role!: CourseRole", m.source AS "source!: MemberSource"
+           FROM teaching.effective_members m
+           JOIN roles.role_list rl ON rl.id = m.role_id
+           WHERE m.course_id = $1 AND m.user_id = $2"#,
         course_id,
         user_id
     )
@@ -345,11 +349,11 @@ pub async fn upsert_membership(
     role: CourseRole,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "INSERT INTO teaching.memberships (course_id, user_id, role) VALUES ($1, $2, $3)
-         ON CONFLICT (course_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        "INSERT INTO teaching.memberships (course_id, user_id, role_id) VALUES ($1, $2, $3)
+         ON CONFLICT (course_id, user_id) DO UPDATE SET role_id = EXCLUDED.role_id",
         course_id,
         user_id,
-        role.as_str()
+        roles::ids::course_role(role)
     )
     .execute(conn)
     .await?;
@@ -382,9 +386,10 @@ pub async fn list_members(
     sqlx::query_as!(
         Membership,
         r#"SELECT m.course_id AS "course_id!", m.user_id AS "user_id!",
-                  m.role AS "role!: CourseRole", (m.user_id = c.owner_id) AS "is_owner!",
+                  rl.key AS "role!: CourseRole", (m.user_id = c.owner_id) AS "is_owner!",
                   m.source AS "source!: MemberSource"
            FROM teaching.effective_members m
+           JOIN roles.role_list rl ON rl.id = m.role_id
            JOIN teaching.courses c ON c.id = m.course_id
            WHERE m.course_id = $1 AND ($2::uuid IS NULL OR m.user_id > $2)
            ORDER BY m.user_id
@@ -452,14 +457,15 @@ pub async fn info_row(
                   u.name AS "owner_name!", u.surname AS "owner_surname!", u.email AS "owner_email!",
                   c.updated_at,
                   (SELECT count(*) FROM teaching.effective_members m
-                    WHERE m.course_id = c.id AND m.role = 'student') AS "student_count!",
+                    WHERE m.course_id = c.id AND m.class = 'learner') AS "student_count!",
                   (SELECT count(*) FROM teaching.effective_members m
-                    WHERE m.course_id = c.id AND m.role = 'assistant') AS "assistant_count!"
+                    WHERE m.course_id = c.id AND m.role_id = $2) AS "assistant_count!"
            FROM teaching.courses c
            JOIN auth.people u ON u.id = c.owner_id
            LEFT JOIN org.term_list t ON t.id = c.term_id
            WHERE c.id = $1"#,
-        course_id
+        course_id,
+        roles::ids::COURSE_ASSISTANT
     )
     .fetch_optional(conn)
     .await
@@ -579,8 +585,9 @@ pub async fn list_templates(
            WHERE c.kind = 'template'
              AND (c.owner_id = $1
                   OR EXISTS (SELECT 1 FROM teaching.memberships m
+                             JOIN roles.role_list r ON r.id = m.role_id
                              WHERE m.course_id = c.id AND m.user_id = $1
-                               AND m.role IN ('teacher', 'assistant')))
+                               AND r.class = 'staff'))
              AND ($2::uuid IS NULL OR c.id > $2)
            ORDER BY c.id
            LIMIT $3"#,
@@ -619,7 +626,7 @@ pub async fn list_people(
         Person,
         r#"SELECT u.id AS "user_id!", u.name AS "name!", u.surname AS "surname!",
                   CASE WHEN $2 THEN u.email END AS "email?",
-                  m.role AS "role!: CourseRole", (u.id = c.owner_id) AS "is_owner!",
+                  rl.key AS "role!: CourseRole", (u.id = c.owner_id) AS "is_owner!",
                   m.source AS "source!: MemberSource",
                   CASE WHEN m.source = 'group' THEN
                       (SELECT string_agg(s.label, ', ' ORDER BY s.label) FROM (
@@ -633,13 +640,16 @@ pub async fn list_people(
                   END AS "group?",
                   false AS "former!"
            FROM teaching.effective_members m
+           JOIN roles.role_list rl ON rl.id = m.role_id
            JOIN teaching.courses c ON c.id = m.course_id
            JOIN auth.people u ON u.id = m.user_id
            WHERE m.course_id = $1
-           ORDER BY CASE m.role WHEN 'teacher' THEN 0 WHEN 'assistant' THEN 1 ELSE 2 END,
+           ORDER BY CASE m.role_id WHEN $3 THEN 0 WHEN $4 THEN 1 ELSE 2 END,
                     u.surname, u.name, u.id"#,
         course_id,
-        with_emails
+        with_emails,
+        roles::ids::COURSE_TEACHER,
+        roles::ids::COURSE_ASSISTANT
     )
     .fetch_all(conn)
     .await

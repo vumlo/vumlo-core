@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.student_id\n           FROM gradebook.grades g\n           JOIN teaching.effective_members m\n             ON m.course_id = $2 AND m.user_id = g.student_id AND m.class = 'learner'\n           WHERE g.assignment_id = $1\n             AND ($3::uuid[] IS NULL OR g.student_id = ANY($3))\n             AND ROW(g.draft_score, g.draft_feedback)\n                 IS DISTINCT FROM ROW(g.published_score, g.published_feedback)\n           ORDER BY g.student_id\n           FOR UPDATE OF g",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "student_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "gradebook.grades",
+            "name": "student_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e789b1e88152eeea29f5425baa9f5ced790ad082f8368e9ea2ce686c003fce1a"
+}
