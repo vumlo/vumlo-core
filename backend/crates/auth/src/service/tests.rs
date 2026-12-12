@@ -363,6 +363,31 @@ async fn a_console_session_of_a_demoted_admin_does_not_resolve() {
 }
 
 #[tokio::test]
+async fn a_change_of_role_leaves_the_kind_and_only_the_roles_that_stand_for_it() {
+    use access::{Ability, FULL_ADMIN};
+    db_test(async |pool| {
+        let id = insert_user(&pool, "a@x.edu", "admin").await;
+        let teacher = AbilitySet::of(&[Ability::CoursesCreate]);
+        let mut conn = pool.acquire().await.unwrap();
+        // Every step must leave what the API's role says and nothing from an earlier role beside it.
+        for (to, kind, abilities) in [
+            (Role::Teacher, Kind::Staff, teacher),
+            (Role::Student, Kind::Student, AbilitySet::EMPTY),
+            (Role::Admin, Kind::Staff, FULL_ADMIN),
+            (Role::Teacher, Kind::Staff, teacher),
+        ] {
+            let user = repo::update_user(&mut conn, id, None, None, Some(to), None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!((user.kind, user.role()), (kind, to), "after {to:?}");
+            assert_eq!(user.abilities, abilities, "after {to:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_student_is_refused_a_role_that_would_make_them_staff() {
     use roles::ids::{FULL_ADMIN, INSTITUTION_TEACHER};
     db_test(async |pool| {
