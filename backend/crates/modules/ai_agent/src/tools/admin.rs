@@ -223,8 +223,8 @@ impl Write {
                     .map_err(|e| explain(&ApiError::from(e)))?
                     .ok_or("no such person")?;
                 facts.insert("person", format!("{} {}", user.name, user.surname));
+                facts.insert("role", user.role().as_str().to_owned());
                 facts.insert("email", user.email);
-                facts.insert("role", user.role.as_str().to_owned());
             }
         }
         Ok(facts)
@@ -295,7 +295,7 @@ pub async fn find_people(
     let role = role
         .map(|r| r.trim().to_lowercase())
         .filter(|r| !r.is_empty());
-    let wanted = |user: &User| role.as_deref().is_none_or(|r| user.role.as_str() == r);
+    let wanted = |user: &User| role.as_deref().is_none_or(|r| user.role().as_str() == r);
 
     let mut found: Vec<User> = Vec::new();
     let mut after = None;
@@ -342,7 +342,7 @@ pub async fn find_people(
             "name": u.name,
             "surname": u.surname,
             "email": u.email,
-            "role": u.role.as_str(),
+            "role": u.role().as_str(),
             "status": u.status.as_str(),
         })),
     }))

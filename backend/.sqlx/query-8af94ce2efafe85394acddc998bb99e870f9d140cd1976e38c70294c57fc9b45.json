@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auth.users\n         SET name = COALESCE($2, name),\n             surname = COALESCE($3, surname),\n             kind = COALESCE($4, kind),\n             status = COALESCE($5, status),\n             updated_at = now()\n         WHERE id = $1\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth.users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8af94ce2efafe85394acddc998bb99e870f9d140cd1976e38c70294c57fc9b45"
+}

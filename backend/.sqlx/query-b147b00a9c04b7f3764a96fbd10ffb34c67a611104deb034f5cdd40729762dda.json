@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name AS \"name!\", kind AS \"kind!\", abilities AS \"abilities!\"\n               FROM auth.accounts WHERE email = 'teacher@lms.test'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "abilities!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "abilities"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b147b00a9c04b7f3764a96fbd10ffb34c67a611104deb034f5cdd40729762dda"
+}

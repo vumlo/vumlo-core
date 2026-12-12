@@ -1091,14 +1091,14 @@ async fn non_admins_get_403_on_every_admin_endpoint() {
         }
 
         assert_eq!(count_users(&pool).await, users_before);
-        let role = sqlx::query_scalar!(
-            r#"SELECT role AS "role!" FROM auth.users WHERE id = $1"#,
+        let kind = sqlx::query_scalar!(
+            r#"SELECT kind AS "kind!" FROM auth.users WHERE id = $1"#,
             victim
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(role, "student");
+        assert_eq!(kind, "student");
         http.get("/admin/users").send().await.problem(401);
     })
     .await;

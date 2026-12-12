@@ -211,10 +211,14 @@ async fn a_demoted_admin_loses_the_console_session_at_once() {
         common::seed_user(&pool, "second@x.edu", Role::Admin).await;
         let token = common::login_console(&env.http, "admin@x.edu", PASSWORD).await;
         assert_eq!(env.http.get("/me").console(&token).send().await.status, 200);
-        sqlx::query!("UPDATE auth.users SET role = 'teacher' WHERE email = 'admin@x.edu'")
-            .execute(&pool)
-            .await
-            .unwrap();
+        // Demoted: the person is staff still, but holds no role that defines roles.
+        sqlx::query!(
+            "DELETE FROM auth.user_roles
+             WHERE user_id = (SELECT id FROM auth.users WHERE email = 'admin@x.edu')"
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         assert_eq!(env.http.get("/me").console(&token).send().await.status, 401);
     })
     .await;

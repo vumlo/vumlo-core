@@ -215,6 +215,8 @@ const VIEW_READS: &[(&str, &str)] = &[
     ("org", "roles.role_abilities_of"),
     // The class of a course role is the class of its role in the catalog (ADR-0101, 0065).
     ("teaching", "roles.role_list"),
+    // What a person may do at the institution is what their roles hold in the catalog (0066).
+    ("auth", "roles.role_abilities_of"),
 ];
 
 fn crates_dir() -> PathBuf {

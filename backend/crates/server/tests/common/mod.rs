@@ -32,6 +32,22 @@ pub async fn migrate_modules(pool: &PgPool) {
     }
 }
 
+/// A user of the shape before migration 0066: the institution role is the column `role`. Only the
+/// conversion tests, which migrate to a version below 0066 by hand, write it.
+pub async fn old_user(pool: &PgPool, email: &str, role: &str) -> uuid::Uuid {
+    let id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO auth.users (id, email, name, surname, role) VALUES ($1, $2, 'Test', 'User', $3)",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(role)
+    .execute(pool)
+    .await
+    .expect("insert a user of the old shape");
+    id
+}
+
 /// Polls `check` until it holds, for work that happens on its own task. Fails after ten seconds.
 pub async fn wait_until<F, Fut>(mut check: F)
 where
@@ -349,18 +365,27 @@ pub async fn seed_pending_user(pool: &PgPool, email: &str, role: Role) -> String
     let hash = auth::hash_password(temporary.expose()).await.expect("hash");
     let email = Email::parse(email).expect("email");
     let id = uuid::Uuid::now_v7();
+    let (kind, role_id) = roles::ids::of_role(role);
     let mut tx = pool.begin().await.expect("begin");
     sqlx::query!(
         "INSERT INTO auth.users
-             (id, email, name, surname, role, must_change_password, email_verified_at)
+             (id, email, name, surname, kind, must_change_password, email_verified_at)
          VALUES ($1, $2, 'Test', 'User', $3, true, now())",
         id,
         email.as_str(),
-        role.as_str()
+        kind.as_str()
     )
     .execute(&mut *tx)
     .await
     .expect("insert user");
+    sqlx::query!(
+        "INSERT INTO auth.user_roles (user_id, role_id) SELECT $1, unnest($2::uuid[])",
+        id,
+        role_id.as_slice()
+    )
+    .execute(&mut *tx)
+    .await
+    .expect("give the user their role");
     sqlx::query!(
         "INSERT INTO auth.identities (id, user_id, provider, subject, password_hash)
          VALUES ($1, $2, 'password', $3, $4)",

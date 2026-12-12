@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auth.users (id, email, name, surname, kind)\n         VALUES ($1, $2, 'Test', 'User', 'staff')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2fa61f0211d6d4d53915da47c9ac1e17cc546d6f9e4e803a9193e4361ab3e41"
+}

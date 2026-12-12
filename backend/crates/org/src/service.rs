@@ -457,7 +457,7 @@ async fn check_new_members(
     let roles: HashMap<Uuid, common::Role> = auth::find_users(conn, &others)
         .await?
         .into_iter()
-        .map(|user| (user.id, user.role))
+        .map(|user| (user.id, user.role()))
         .collect();
     let refused: Vec<(usize, MemberProblem)> = user_ids
         .iter()
@@ -1095,7 +1095,7 @@ pub async fn set_unit_role(
     // The lock holds the person's institution role. The caller's grant is not decided by the
     // person's row: it comes from the tree and the caller's own roles, and waiting on the lock
     // changes neither, so it is not checked again.
-    if !unit_role_allowed(user.role) {
+    if !unit_role_allowed(user.role()) {
         return Err(OrgError::RoleNotAllowed);
     }
     let changed = repo::upsert_unit_role(conn, unit_id, user_id, role)

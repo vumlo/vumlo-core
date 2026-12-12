@@ -343,11 +343,11 @@ async fn a_non_admin_is_refused_and_nothing_is_audited() {
         }
 
         assert!(w.rows().await.is_empty());
-        let role = sqlx::query_scalar!("SELECT role FROM auth.users WHERE id = $1", target)
+        let kind = sqlx::query_scalar!("SELECT kind FROM auth.users WHERE id = $1", target)
             .fetch_one(&w.pool)
             .await
             .unwrap();
-        assert_eq!(role, "student");
+        assert_eq!(kind, "student");
     })
     .await;
 }
