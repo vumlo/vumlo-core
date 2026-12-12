@@ -67,6 +67,7 @@ chrono-tz.workspace = true
 openidconnect.workspace = true
 org = { workspace = true, features = ["testing"] }
 reqwest.workspace = true
+roles.workspace = true
 serde_json.workspace = true
 test-support.workspace = true
 uuid.workspace = true

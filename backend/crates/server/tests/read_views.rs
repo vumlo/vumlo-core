@@ -6,9 +6,18 @@
 
 mod common;
 
+use access::{Ability, AbilitySet, UNIT_BASELINE, UnitAbility};
 use common::db_test;
+use roles::ids;
 use sqlx::PgPool;
 use uuid::Uuid;
+
+/// The names of a set, sorted, as `org.unit_grants` holds them (the abilities of the catalog).
+fn names(set: AbilitySet) -> Vec<String> {
+    let mut names: Vec<String> = set.iter().map(|a| a.as_str().to_owned()).collect();
+    names.sort();
+    names
+}
 
 async fn user(pool: &PgPool, email: &str) -> Uuid {
     let id = Uuid::now_v7();
@@ -229,12 +238,12 @@ async fn seed_units(pool: &PgPool) -> Units {
     let c = unit(pool, Some(b), "C").await;
     let s = unit(pool, None, "S").await;
     let pat = user(pool, "pat@example.com").await;
-    for (unit_id, role) in [(a, "viewer"), (b, "manager")] {
+    for (unit_id, role_id) in [(a, ids::UNIT_VIEWER), (b, ids::UNIT_MANAGER)] {
         sqlx::query!(
-            "INSERT INTO org.unit_roles (unit_id, user_id, role) VALUES ($1, $2, $3)",
+            "INSERT INTO org.unit_roles (unit_id, user_id, role_id) VALUES ($1, $2, $3)",
             unit_id,
             pat,
-            role
+            role_id
         )
         .execute(pool)
         .await
@@ -291,41 +300,36 @@ async fn unit_grants_cover_the_subtree_and_unite_the_roles() {
         // An ability only the viewer has: the grant on B and C (viewer of A, manager of B) must hold
         // it, which a rule that took the manager's set alone would miss.
         sqlx::query!(
-            "INSERT INTO org.unit_role_abilities (role, ability) VALUES ('viewer', 'edit_content')"
+            "INSERT INTO roles.role_abilities (role_id, ability) VALUES ($1, 'content.edit')",
+            ids::UNIT_VIEWER
         )
         .execute(&pool)
         .await
         .unwrap();
         // S: Pat is its manager and nothing else covers it.
         sqlx::query!(
-            "INSERT INTO org.unit_roles (unit_id, user_id, role) VALUES ($1, $2, $3)",
+            "INSERT INTO org.unit_roles (unit_id, user_id, role_id) VALUES ($1, $2, $3)",
             u.s,
             u.pat,
-            "manager"
+            ids::UNIT_MANAGER
         )
         .execute(&pool)
         .await
         .unwrap();
-        assert_eq!(
-            abilities(&pool, u.pat, u.a).await,
-            Some(vec!["edit_content".to_owned(), "view_grades".to_owned()])
-        );
-        let manager = vec![
-            "manage_courses".to_owned(),
-            "manage_roster".to_owned(),
-            "manage_units".to_owned(),
-            "view_grades".to_owned(),
-        ];
-        let united = vec![
-            "edit_content".to_owned(),
-            "manage_courses".to_owned(),
-            "manage_roster".to_owned(),
-            "manage_units".to_owned(),
-            "view_grades".to_owned(),
-        ];
+        // What a fresh installation gives each role: the viewer sees grades, the manager more.
+        let viewer = UnitAbility::role_set([UnitAbility::ViewGrades])
+            .union(AbilitySet::of(&[Ability::ContentEdit]));
+        let manager = UnitAbility::role_set([
+            UnitAbility::ViewGrades,
+            UnitAbility::ManageRoster,
+            UnitAbility::ManageCourses,
+            UnitAbility::ManageUnits,
+        ]);
+        assert_eq!(abilities(&pool, u.pat, u.a).await, Some(names(viewer)));
+        let united = names(manager.union(viewer));
         assert_eq!(abilities(&pool, u.pat, u.b).await, Some(united.clone()));
         assert_eq!(abilities(&pool, u.pat, u.c).await, Some(united));
-        assert_eq!(abilities(&pool, u.pat, u.s).await, Some(manager));
+        assert_eq!(abilities(&pool, u.pat, u.s).await, Some(names(manager)));
         let stranger = user(&pool, "sid@example.com").await;
         assert_eq!(abilities(&pool, stranger, u.s).await, None);
     })
@@ -337,13 +341,17 @@ async fn unit_grants_follow_the_ability_switches_at_once() {
     db_test(async |pool| {
         let u = seed_units(&pool).await;
         sqlx::query!(
-            "DELETE FROM org.unit_role_abilities WHERE role = 'viewer' AND ability = 'view_grades'"
+            "DELETE FROM roles.role_abilities WHERE role_id = $1 AND ability = 'grades.view'",
+            ids::UNIT_VIEWER
         )
         .execute(&pool)
         .await
         .unwrap();
-        // A grant with no switches still means view.
-        assert_eq!(abilities(&pool, u.pat, u.a).await, Some(Vec::new()));
+        // A grant with no switches still means view: the baseline stays.
+        assert_eq!(
+            abilities(&pool, u.pat, u.a).await,
+            Some(names(UNIT_BASELINE))
+        );
     })
     .await;
 }

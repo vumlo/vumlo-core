@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO roles.role_abilities (role_id, ability)\n         SELECT $1, ability FROM unnest($2::text[]) AS ability",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f6ae08b7d49c6c6b6a0159c6322d66f0fcd54a78756bbc0b8861c495bc059c39"
+}

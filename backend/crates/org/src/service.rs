@@ -22,6 +22,7 @@ use access::{
 use auth::{self, AuthError};
 use common::{CANDIDATE_LIMIT, CANDIDATE_MIN_CHARS, Page, PageParams, like_pattern};
 use events::{self, AuditEntry, Event, EventsError};
+use roles::RolesError;
 use vumlo_config::InstitutionMode;
 
 #[derive(Debug, thiserror::Error)]
@@ -73,6 +74,8 @@ pub enum OrgError {
     Identity(#[from] AuthError),
     #[error(transparent)]
     Events(#[from] EventsError),
+    #[error(transparent)]
+    Roles(#[from] RolesError),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
     #[error(
@@ -784,11 +787,10 @@ pub async fn remove_subgroup_member(
 // Units (ADR-0094)
 // ---------------------------------------------------------------------------------------------
 
-/// The grant stored abilities make on `unit_id`. A text that is no ability is a decode error
-/// ([`UnitGrant::from_names`]).
-fn grant_of(unit_id: Uuid, abilities: &[String]) -> Result<UnitGrant, OrgError> {
-    UnitGrant::from_names(unit_id, abilities)
-        .map_err(|message| sqlx::Error::Decode(message.into()).into())
+/// The grant stored abilities make on `unit_id`. A name nobody registered grants nothing and is no
+/// error ([`UnitGrant::from_abilities`]).
+fn grant_of(unit_id: Uuid, abilities: &[String]) -> UnitGrant {
+    UnitGrant::from_abilities(unit_id, abilities)
 }
 
 /// The actor's grant on a unit that is known to exist, as `access` reads their roles there.
@@ -797,10 +799,9 @@ async fn grant_on(
     actor: &Actor,
     unit_id: Uuid,
 ) -> Result<Option<UnitGrant>, OrgError> {
-    let held = match repo::unit_abilities(conn, actor.user_id(), unit_id).await? {
-        Some(abilities) => Some(grant_of(unit_id, &abilities)?),
-        None => None,
-    };
+    let held = repo::unit_abilities(conn, actor.user_id(), unit_id)
+        .await?
+        .map(|abilities| grant_of(unit_id, &abilities));
     Ok(access::effective_unit_grant(actor, unit_id, held))
 }
 
@@ -865,7 +866,7 @@ pub async fn list_units(
     access::authorize(actor, Action::ViewOwnUnits)?;
     let mut held = HashMap::new();
     for (unit, abilities) in repo::list_units_of_user(conn, actor.user_id()).await? {
-        held.insert(unit.id, grant_of(unit.id, &abilities)?);
+        held.insert(unit.id, grant_of(unit.id, &abilities));
     }
     // ponytail: reads every unit for everyone, fine for hundreds; a query per role kind if it grows.
     let units = repo::list_units(conn).await?;
@@ -1193,17 +1194,12 @@ pub async fn unit_role_abilities(
 pub async fn role_abilities(
     conn: &mut PgConnection,
 ) -> Result<Vec<(UnitRole, Vec<UnitAbility>)>, OrgError> {
-    let on = repo::list_role_abilities(conn).await?;
-    Ok([UnitRole::Manager, UnitRole::Viewer]
-        .into_iter()
-        .map(|role| {
-            let abilities = UnitAbility::ALL
-                .into_iter()
-                .filter(|ability| on.contains(&(role, *ability)))
-                .collect();
-            (role, abilities)
-        })
-        .collect())
+    let mut all = Vec::new();
+    for role in [UnitRole::Manager, UnitRole::Viewer] {
+        let held = roles::abilities_of(conn, roles::ids::unit_role(role)).await?;
+        all.push((role, UnitAbility::switches_of(held)));
+    }
+    Ok(all)
 }
 
 /// Replaces the switches of a unit role by exactly these, in one statement pair under a table lock.
@@ -1241,8 +1237,13 @@ pub async fn apply_role_abilities(
         .filter(|ability| abilities.contains(ability))
         .map(UnitAbility::as_str)
         .collect();
-    repo::lock_role_abilities(conn).await?;
-    repo::replace_role_abilities(conn, role, &names).await?;
+    roles::lock_abilities(conn).await?;
+    roles::replace_core_abilities(
+        conn,
+        roles::ids::unit_role(role),
+        UnitAbility::role_set(abilities),
+    )
+    .await?;
     Ok(names)
 }
 

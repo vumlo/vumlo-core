@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO org.unit_roles (unit_id, user_id, role) VALUES ($1, $2, $3)\n         ON CONFLICT (unit_id, user_id) DO UPDATE SET role = EXCLUDED.role\n             WHERE org.unit_roles.role IS DISTINCT FROM EXCLUDED.role\n         RETURNING user_id",
+  "query": "INSERT INTO org.unit_roles (unit_id, user_id, role_id) VALUES ($1, $2, $3)\n         ON CONFLICT (unit_id, user_id) DO UPDATE SET role_id = EXCLUDED.role_id\n             WHERE org.unit_roles.role_id IS DISTINCT FROM EXCLUDED.role_id\n         RETURNING user_id",
   "describe": {
     "columns": [
       {
@@ -19,12 +19,12 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "06cff4812c2649643780615d258afdcc850425767dafeb0e49dc9a179a869f30"
+  "hash": "b8cfdc638b4f0598a2fe5b1e98c81ae7ac84238f71f34410ef85e75d61eb258e"
 }
