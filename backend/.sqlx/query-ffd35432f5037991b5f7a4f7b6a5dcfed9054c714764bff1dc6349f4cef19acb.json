@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id AS \"user_id!\", u.name AS \"name!\", u.surname AS \"surname!\",\n                  CASE WHEN $2 THEN u.email END AS \"email?\",\n                  rl.key AS \"role!: CourseRole\", (u.id = c.owner_id) AS \"is_owner!\",\n                  m.source AS \"source!: MemberSource\",\n                  CASE WHEN m.source = 'group' THEN\n                      (SELECT string_agg(s.label, ', ' ORDER BY s.label) FROM (\n                           SELECT DISTINCT CASE WHEN sg.id IS NULL THEN g.name\n                                                ELSE g.name || ' / ' || sg.name END AS label\n                           FROM teaching.group_roster_links l\n                           JOIN teaching.course_groups cg ON cg.id = l.link_id\n                           JOIN org.group_list g ON g.id = cg.group_id\n                           LEFT JOIN org.subgroup_list sg ON sg.id = cg.subgroup_id\n                           WHERE l.course_id = m.course_id AND l.user_id = m.user_id) s)\n                  END AS \"group?\",\n                  false AS \"former!\"\n           FROM teaching.effective_members m\n           JOIN roles.role_list rl ON rl.id = m.role_id\n           JOIN teaching.courses c ON c.id = m.course_id\n           JOIN auth.people u ON u.id = m.user_id\n           WHERE m.course_id = $1\n           ORDER BY CASE rl.key WHEN 'teacher' THEN 0 WHEN 'assistant' THEN 1 ELSE 2 END,\n                    u.surname, u.name, u.id",
+  "query": "SELECT u.id AS \"user_id!\", u.name AS \"name!\", u.surname AS \"surname!\",\n                  CASE WHEN $2 THEN u.email END AS \"email?\",\n                  rl.key AS \"role!: CourseRole\", (u.id = c.owner_id) AS \"is_owner!\",\n                  m.source AS \"source!: MemberSource\",\n                  CASE WHEN m.source = 'group' THEN\n                      (SELECT string_agg(s.label, ', ' ORDER BY s.label) FROM (\n                           SELECT DISTINCT CASE WHEN sg.id IS NULL THEN g.name\n                                                ELSE g.name || ' / ' || sg.name END AS label\n                           FROM teaching.group_roster_links l\n                           JOIN teaching.course_groups cg ON cg.id = l.link_id\n                           JOIN org.group_list g ON g.id = cg.group_id\n                           LEFT JOIN org.subgroup_list sg ON sg.id = cg.subgroup_id\n                           WHERE l.course_id = m.course_id AND l.user_id = m.user_id) s)\n                  END AS \"group?\",\n                  false AS \"former!\"\n           FROM teaching.effective_members m\n           JOIN roles.role_list rl ON rl.id = m.role_id\n           JOIN teaching.courses c ON c.id = m.course_id\n           JOIN auth.people u ON u.id = m.user_id\n           WHERE m.course_id = $1\n           ORDER BY CASE m.role_id WHEN $3 THEN 0 WHEN $4 THEN 1 ELSE 2 END,\n                    u.surname, u.name, u.id",
   "describe": {
     "columns": [
       {
@@ -86,7 +86,9 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Bool"
+        "Bool",
+        "Uuid",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -101,5 +103,5 @@
       null
     ]
   },
-  "hash": "57bfa2a046b6f3eac0fb6d40df7af950d1142afddaa39daaebf5e1b0764ab84e"
+  "hash": "ffd35432f5037991b5f7a4f7b6a5dcfed9054c714764bff1dc6349f4cef19acb"
 }

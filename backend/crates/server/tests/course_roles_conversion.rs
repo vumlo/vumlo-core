@@ -63,15 +63,19 @@ async fn the_memberships_are_converted_and_the_roster_keeps_its_people() {
         let excluded = insert_user(&pool, "x@x.edu", "student").await;
         let both = insert_user(&pool, "b@x.edu", "student").await;
         let disabled = insert_user(&pool, "off@x.edu", "student").await;
-        sqlx::query("UPDATE auth.users SET status = 'disabled' WHERE id = $1")
-            .bind(disabled)
-            .execute(&pool)
-            .await
-            .unwrap();
+        let disabled_assistant = insert_user(&pool, "offa@x.edu", "teacher").await;
+        for user in [disabled, disabled_assistant] {
+            sqlx::query("UPDATE auth.users SET status = 'disabled' WHERE id = $1")
+                .bind(user)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
 
         let course_id = course(&pool, teacher, "Algebra").await;
         member(&pool, course_id, teacher, "teacher").await;
         member(&pool, course_id, assistant, "assistant").await;
+        member(&pool, course_id, disabled_assistant, "assistant").await;
         member(&pool, course_id, direct, "student").await;
         member(&pool, course_id, both, "student").await;
         member(&pool, course_id, disabled, "student").await;
@@ -130,14 +134,16 @@ async fn the_memberships_are_converted_and_the_roster_keeps_its_people() {
             BTreeSet::from([
                 (teacher, ids::COURSE_TEACHER, course_level()),
                 (assistant, ids::COURSE_ASSISTANT, course_level()),
+                (disabled_assistant, ids::COURSE_ASSISTANT, course_level()),
                 (direct, ids::COURSE_STUDENT, course_level()),
                 (both, ids::COURSE_STUDENT, course_level()),
                 (disabled, ids::COURSE_STUDENT, course_level()),
             ])
         );
 
-        // The roster is who it was: the disabled student and the excluded one are off it, and a
-        // student who is both direct and in the group appears once, as direct.
+        // The roster is who it was: the disabled student and the excluded one are off it, a
+        // disabled assistant stays on it, and a student who is both direct and in the group
+        // appears once, as direct.
         let staff = || "staff".to_owned();
         let learner = || "learner".to_owned();
         assert_eq!(
@@ -146,6 +152,12 @@ async fn the_memberships_are_converted_and_the_roster_keeps_its_people() {
                 (teacher, ids::COURSE_TEACHER, staff(), "direct".to_owned()),
                 (
                     assistant,
+                    ids::COURSE_ASSISTANT,
+                    staff(),
+                    "direct".to_owned()
+                ),
+                (
+                    disabled_assistant,
                     ids::COURSE_ASSISTANT,
                     staff(),
                     "direct".to_owned()

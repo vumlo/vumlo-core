@@ -644,10 +644,12 @@ pub async fn list_people(
            JOIN teaching.courses c ON c.id = m.course_id
            JOIN auth.people u ON u.id = m.user_id
            WHERE m.course_id = $1
-           ORDER BY CASE rl.key WHEN 'teacher' THEN 0 WHEN 'assistant' THEN 1 ELSE 2 END,
+           ORDER BY CASE m.role_id WHEN $3 THEN 0 WHEN $4 THEN 1 ELSE 2 END,
                     u.surname, u.name, u.id"#,
         course_id,
-        with_emails
+        with_emails,
+        roles::ids::COURSE_TEACHER,
+        roles::ids::COURSE_ASSISTANT
     )
     .fetch_all(conn)
     .await
