@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.key AS \"key!\" FROM teaching.memberships m\n           JOIN roles.role_list r ON r.id = m.role_id\n           WHERE m.course_id = $1 AND m.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "roles.role_list",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6b600fdb065b5478e93e9cd68d40d97437fafde01ad7408f1c2d68c68e73d1cb"
+}

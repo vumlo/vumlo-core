@@ -337,7 +337,7 @@ pub async fn current_students(
         r#"SELECT u.id AS "id!", u.name AS "name!", u.surname AS "surname!"
            FROM teaching.effective_members m
            JOIN auth.people u ON u.id = m.user_id
-           WHERE m.course_id = $1 AND m.role = 'student'
+           WHERE m.course_id = $1 AND m.class = 'learner'
            ORDER BY u.surname, u.name, u.id"#,
         course_id
     )
@@ -362,7 +362,7 @@ pub async fn students_among(
     sqlx::query_scalar!(
         // A view's columns are inferred as nullable; `user_id` is not null in its definition.
         r#"SELECT user_id AS "user_id!" FROM teaching.effective_members
-           WHERE course_id = $1 AND role = 'student' AND user_id = ANY($2)"#,
+           WHERE course_id = $1 AND class = 'learner' AND user_id = ANY($2)"#,
         course_id,
         ids
     )
@@ -452,7 +452,7 @@ pub async fn is_student_or_has_attempts(
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar!(
         r#"SELECT EXISTS (SELECT 1 FROM teaching.effective_members
-                          WHERE course_id = $1 AND user_id = $3 AND role = 'student')
+                          WHERE course_id = $1 AND user_id = $3 AND class = 'learner')
                OR EXISTS (SELECT 1 FROM assessment.submissions
                           WHERE assignment_id = $2 AND student_id = $3 AND status = 'submitted')
                AS "found!""#,
@@ -478,14 +478,14 @@ pub async fn list_students(
     let rows = sqlx::query!(
         r#"WITH candidates AS (
                SELECT user_id AS "id" FROM teaching.effective_members
-               WHERE course_id = $1 AND role = 'student'
+               WHERE course_id = $1 AND class = 'learner'
              UNION
                SELECT student_id FROM assessment.submissions
                WHERE assignment_id = $2 AND status = 'submitted'
            )
            SELECT u.id AS "student_id!", u.name AS "name!", u.surname AS "surname!",
                   NOT EXISTS (SELECT 1 FROM teaching.effective_members m
-                              WHERE m.course_id = $1 AND m.user_id = u.id AND m.role = 'student')
+                              WHERE m.course_id = $1 AND m.user_id = u.id AND m.class = 'learner')
                       AS "former!",
                   s.id AS "attempt_id?", s.attempt AS "attempt?", s.submitted_at AS "submitted_at?",
                   s.is_late AS "is_late?"

@@ -24,7 +24,7 @@ pub async fn admin_courses(
                   c.owner_id, o.name AS "owner_name!", o.surname AS "owner_surname!",
                   c.term_id, t.name AS "term_name?",
                   (SELECT count(*) FROM teaching.effective_members m
-                   WHERE m.course_id = c.id AND m.role = 'student') AS "student_count!"
+                   WHERE m.course_id = c.id AND m.class = 'learner') AS "student_count!"
            FROM teaching.courses c
            JOIN auth.people o ON o.id = c.owner_id
            LEFT JOIN org.term_list t ON t.id = c.term_id
@@ -92,7 +92,7 @@ pub async fn taught_courses(
         r#"SELECT c.id AS course_id, c.code, c.title
            FROM teaching.effective_members m
            JOIN teaching.courses c ON c.id = m.course_id
-           WHERE m.user_id = $1 AND m.role IN ('teacher', 'assistant')
+           WHERE m.user_id = $1 AND m.class = 'staff'
              AND c.kind = 'regular' AND c.owner_id <> $1
            ORDER BY c.code, c.title, c.id"#,
         user_id
@@ -106,7 +106,7 @@ pub async fn studied_courses(conn: &mut PgConnection, user_id: Uuid) -> Result<i
     sqlx::query_scalar!(
         r#"SELECT count(*) AS "n!" FROM teaching.effective_members m
            JOIN teaching.courses c ON c.id = m.course_id
-           WHERE m.user_id = $1 AND m.role = 'student' AND c.kind = 'regular'
+           WHERE m.user_id = $1 AND m.class = 'learner' AND c.kind = 'regular'
              AND c.status = 'published'"#,
         user_id
     )

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rl.key AS \"role!: CourseRole\", m.source AS \"source!: MemberSource\"\n           FROM teaching.effective_members m\n           JOIN roles.role_list rl ON rl.id = m.role_id\n           WHERE m.course_id = $1 AND m.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role!: CourseRole",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "roles.role_list",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "source!: MemberSource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teaching.effective_members",
+            "name": "source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "0dd753a2adce0e7781feae331ce72d643dfdb78e1c04d09bfa5ba22e7f028a82"
+}

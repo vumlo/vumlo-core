@@ -122,6 +122,16 @@ async fn demoting_a_teacher_removes_their_teacher_memberships_and_audits_each() 
             )
             .await;
         }
+        // An assistant membership is not a teacher's: it stays.
+        let (third, _) = env.course(&owner, &[]).await;
+        env.ok(
+            "PUT",
+            &owner.token,
+            &format!("/courses/{third}/members/{}", co.id),
+            Some(json!({"role": "assistant"})),
+            200,
+        )
+        .await;
         env.ok("GET", &co.token, &format!("/courses/{first}"), None, 200)
             .await;
 
@@ -140,7 +150,10 @@ async fn demoting_a_teacher_removes_their_teacher_memberships_and_audits_each() 
         .fetch_one(&env.pool)
         .await
         .unwrap();
-        assert_eq!(left, 0, "both teacher memberships are gone");
+        assert_eq!(
+            left, 1,
+            "both teacher memberships are gone, the assistant one stays"
+        );
         let audited = audit_meta(&env.pool, "course.member.remove").await;
         assert_eq!(audited.len(), 2);
         for meta in &audited {

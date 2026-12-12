@@ -425,7 +425,7 @@ pub async fn is_student_member(
     sqlx::query_scalar!(
         r#"SELECT EXISTS (
                SELECT 1 FROM teaching.effective_members
-               WHERE course_id = $1 AND user_id = $2 AND role = 'student'
+               WHERE course_id = $1 AND user_id = $2 AND class = 'learner'
            ) AS "member!""#,
         course_id,
         student_id
@@ -442,7 +442,7 @@ pub async fn student_members_among(
     sqlx::query_scalar!(
         r#"SELECT user_id AS "user_id!"
            FROM teaching.effective_members
-           WHERE course_id = $1 AND role = 'student' AND user_id = ANY($2)"#,
+           WHERE course_id = $1 AND class = 'learner' AND user_id = ANY($2)"#,
         course_id,
         student_ids
     )
@@ -457,7 +457,7 @@ pub async fn active_student_ids(
     sqlx::query_scalar!(
         r#"SELECT user_id AS "user_id!"
            FROM teaching.effective_members
-           WHERE course_id = $1 AND role = 'student'
+           WHERE course_id = $1 AND class = 'learner'
            ORDER BY user_id"#,
         course_id
     )
@@ -527,7 +527,7 @@ pub async fn board_students(
         BoardStudentRow,
         r#"WITH candidates AS (
                SELECT user_id AS "id" FROM teaching.effective_members
-               WHERE course_id = $1 AND role = 'student'
+               WHERE course_id = $1 AND class = 'learner'
              UNION
                SELECT g.student_id FROM final_grades.grades g
                JOIN final_grades.periods p ON p.id = g.period_id
@@ -539,7 +539,7 @@ pub async fn board_students(
            SELECT u.id AS "user_id!", u.name AS "name!", u.surname AS "surname!",
                   NOT EXISTS (
                       SELECT 1 FROM teaching.effective_members m
-                      WHERE m.course_id = $1 AND m.user_id = u.id AND m.role = 'student'
+                      WHERE m.course_id = $1 AND m.user_id = u.id AND m.class = 'learner'
                   ) AS "former!"
            FROM candidates c
            JOIN auth.people u ON u.id = c.id
@@ -693,7 +693,7 @@ pub async fn lock_publishable(
         r#"SELECT g.student_id
            FROM final_grades.grades g
            JOIN teaching.effective_members m
-             ON m.course_id = $2 AND m.user_id = g.student_id AND m.role = 'student'
+             ON m.course_id = $2 AND m.user_id = g.student_id AND m.class = 'learner'
            WHERE g.period_id = $1
              AND ($3::uuid[] IS NULL OR g.student_id = ANY($3))
              AND ROW(g.draft_score, g.draft_status, g.draft_comment)
@@ -860,7 +860,7 @@ pub async fn me_published_rows(
                   t.name AS "term_name?",
                   NOT EXISTS (
                       SELECT 1 FROM teaching.effective_members m
-                      WHERE m.course_id = c.id AND m.user_id = $1 AND m.role = 'student'
+                      WHERE m.course_id = c.id AND m.user_id = $1 AND m.class = 'learner'
                   ) AS "former!",
                   p.id AS "period_id!",
                   p.title AS "period_title!",

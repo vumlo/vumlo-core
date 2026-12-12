@@ -1936,7 +1936,7 @@ pub async fn evaluate_item_completion(
                       SELECT 1 FROM teaching.effective_members m
                       WHERE m.course_id = i.course_id
                         AND m.user_id = $2
-                        AND m.role = 'student'
+                        AND m.class = 'learner'
                   ) AS "active_student!"
            FROM content.items i
            LEFT JOIN content.facts f ON f.item_id = i.id AND f.student_id = $2
@@ -2061,7 +2061,7 @@ pub async fn rebuild_item_completions(
                          SELECT 1 FROM teaching.effective_members em
                          WHERE em.course_id = i.course_id
                            AND em.user_id = f.student_id
-                           AND em.role = 'student'
+                           AND em.class = 'learner'
                      )) AS announce_eligible
              FROM content.facts f
              JOIN content.items i ON i.id = f.item_id

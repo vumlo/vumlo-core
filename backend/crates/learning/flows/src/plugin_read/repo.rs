@@ -310,11 +310,12 @@ pub async fn members(
     sqlx::query_as!(
         PluginMember,
         r#"SELECT m.user_id AS "user_id!", p.name AS "name!", p.surname AS "surname!",
-                  m.role AS "role!", m.source AS "source!"
+                  rl.key AS "role!", m.source AS "source!"
            FROM teaching.effective_members m
+           JOIN roles.role_list rl ON rl.id = m.role_id
            JOIN auth.people p ON p.id = m.user_id
            WHERE m.course_id = $1
-             AND ($2::text IS NULL OR m.role = $2)
+             AND ($2::text IS NULL OR rl.key = $2)
              AND ($3::timestamptz IS NULL OR m.user_id > $4)
            ORDER BY m.user_id
            LIMIT $5"#,
@@ -403,8 +404,9 @@ pub async fn mail_audience(
         r#"SELECT p.id AS "user_id!", p.name AS "name!", p.surname AS "surname!", p.email,
                   (p.status = 'active') AS "active!", p.email_verified AS "verified!"
            FROM teaching.effective_members m
+           JOIN roles.role_list rl ON rl.id = m.role_id
            JOIN auth.people p ON p.id = m.user_id
-           WHERE m.course_id = $1 AND m.role = ANY($2)
+           WHERE m.course_id = $1 AND rl.key = ANY($2)
            ORDER BY p.id
            LIMIT $3"#,
         course_id,

@@ -73,21 +73,21 @@ pub async fn staff_counts(
     let rows = sqlx::query!(
         r#"SELECT a.item_id AS "assignment_id!",
                   (SELECT count(*) FROM teaching.effective_members m
-                   WHERE m.course_id = $1 AND m.role = 'student') AS "graded_total!",
+                   WHERE m.course_id = $1 AND m.class = 'learner') AS "graded_total!",
                   (SELECT count(DISTINCT s.student_id) FROM assessment.submission_index s
                    JOIN teaching.effective_members m
-                     ON m.course_id = $1 AND m.user_id = s.student_id AND m.role = 'student'
+                     ON m.course_id = $1 AND m.user_id = s.student_id AND m.class = 'learner'
                    WHERE s.assignment_id = a.item_id AND s.status = 'submitted') AS "submitted!",
                   (SELECT count(DISTINCT s.student_id) FROM assessment.submission_index s
                    JOIN teaching.effective_members m
-                     ON m.course_id = $1 AND m.user_id = s.student_id AND m.role = 'student'
+                     ON m.course_id = $1 AND m.user_id = s.student_id AND m.class = 'learner'
                    LEFT JOIN gradebook.grades g
                      ON g.assignment_id = s.assignment_id AND g.student_id = s.student_id
                    WHERE s.assignment_id = a.item_id AND s.status = 'submitted'
                      AND g.draft_score IS NULL) AS "to_grade!",
                   (SELECT count(*) FROM gradebook.grades g
                    JOIN teaching.effective_members m
-                     ON m.course_id = $1 AND m.user_id = g.student_id AND m.role = 'student'
+                     ON m.course_id = $1 AND m.user_id = g.student_id AND m.class = 'learner'
                    WHERE g.assignment_id = a.item_id
                      AND (g.draft_score, g.draft_feedback)
                          IS DISTINCT FROM (g.published_score, g.published_feedback))
@@ -221,7 +221,7 @@ pub async fn todo_counts(
                        JOIN content.item_list si ON si.id = s.assignment_id
                        JOIN teaching.effective_members m
                          ON m.course_id = si.course_id AND m.user_id = s.student_id
-                        AND m.role = 'student'
+                        AND m.class = 'learner'
                        LEFT JOIN gradebook.grades g
                          ON g.assignment_id = s.assignment_id AND g.student_id = s.student_id
                        WHERE si.course_id = i.course_id AND s.status = 'submitted'
@@ -230,7 +230,7 @@ pub async fn todo_counts(
                    JOIN content.item_list gi ON gi.id = g.assignment_id
                    JOIN teaching.effective_members m
                      ON m.course_id = gi.course_id AND m.user_id = g.student_id
-                    AND m.role = 'student'
+                    AND m.class = 'learner'
                    WHERE gi.course_id = i.course_id
                      AND (g.draft_score, g.draft_feedback)
                          IS DISTINCT FROM (g.published_score, g.published_feedback))

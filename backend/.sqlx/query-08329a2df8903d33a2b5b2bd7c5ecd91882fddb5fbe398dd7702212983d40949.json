@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM teaching.effective_members\n                          WHERE course_id = $1 AND user_id = $3 AND class = 'learner')\n               OR EXISTS (SELECT 1 FROM assessment.submissions\n                          WHERE assignment_id = $2 AND student_id = $3 AND status = 'submitted')\n               AS \"found!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "found!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "08329a2df8903d33a2b5b2bd7c5ecd91882fddb5fbe398dd7702212983d40949"
+}

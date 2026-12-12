@@ -213,6 +213,8 @@ const VIEW_READS: &[(&str, &str)] = &[
     ("teaching", "auth.users"),
     // The grants of a unit role are the abilities of its role in the catalog (ADR-0101, 0064).
     ("org", "roles.role_abilities_of"),
+    // The class of a course role is the class of its role in the catalog (ADR-0101, 0065).
+    ("teaching", "roles.role_list"),
 ];
 
 fn crates_dir() -> PathBuf {

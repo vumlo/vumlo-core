@@ -93,7 +93,7 @@ Each layer is a crate, and a crate may depend only on the ones below it ([ADR-00
 | Crate      | Module / owns (Postgres schema)  | Responsibility |
 |------------|----------------------------------|----------------|
 | `auth`     | `auth.*`                         | users, login identities, sessions, tokens, sign-in, the text of its two mails, handed to `mail`; the view `auth.people` for the layers above (with `email_verified`, ADR-0084) |
-| `roles`    | `roles.*`                        | (ADR-0101) the role catalog: `roles.roles` (a role has a level, a key or a name, `locked`, and for a course role a class) and `roles.role_abilities` (the abilities of a role, as text, so a module's own can sit beside the core's); the views `roles.role_abilities_of` and `roles.role_list` for the layers above; the ids of the built-in roles (`roles::ids`). The unit roles live on it; the course and institution roles follow |
+| `roles`    | `roles.*`                        | (ADR-0101) the role catalog: `roles.roles` (a role has a level, a key or a name, `locked`, and for a course role a class) and `roles.role_abilities` (the abilities of a role, as text, so a module's own can sit beside the core's); the views `roles.role_abilities_of` and `roles.role_list` for the layers above; the ids of the built-in roles (`roles::ids`). The unit roles and the course roles live on it; the institution roles follow |
 | `mail`     | `mail.*`                         | (ADR-0084 to ADR-0087) the queue of outgoing mail with one row per recipient, the worker with its retries and dead letters, the transport (SMTP or files), the opt-outs of plugin mail and their signed one-click route, the limits, the journal the CLI reads; no routes but the opt-out, no `Actor`, no read of `auth` |
 | `org`      | `org.*`                          | the installation record (the institution mode, ADR-0031); the read-only institution profile (ADR-0044); terms, groups (cohorts) and subgroups with their members (ADR-0032); units, unit roles and the abilities of each role (ADR-0094); the views `org.term_list`, `org.group_list`, `org.subgroup_list`, `org.unit_subtree`, `org.unit_grants` |
 | `teaching` | `teaching.*`                     | courses, memberships, publishing, group links, exclusions and the roster view (ADR-0033); course subgroups are planned |
@@ -203,13 +203,16 @@ teaching
                    -- built: a person taken off one course although a linked group would put them on it
   announcements    id, course_id, author_id, title (≤200), body (≤10 000, plain text), created_at, updated_at   -- ADR-0076
                    -- created is published; course_id -> teaching.courses ON DELETE CASCADE
-  memberships      course_id, user_id, role: teacher | assistant | student     -- direct memberships, written by teaching only
+  memberships      course_id, user_id, role_id, role_level = 'course'     -- direct memberships, written by teaching only;
+                   -- (role_id, role_level) -> roles.roles (id, level): the database refuses a role of another level
   group_roster (VIEW) course_id, user_id                -- students reachable through a link; teaching's own building block
-  effective_members (VIEW) course_id, user_id, role, source: direct | group
-                   -- built (ADR-0033, ADR-0037): one row per (course, user). Direct membership first (its role, source
-                   -- 'direct'), else a member of a linked group or subgroup is a 'student' with source 'group', unless
-                   -- excluded. A student row exists only for an active user; a group student must also be an
-                   -- institution student (the view reads auth.users: status, role)
+  effective_members (VIEW) course_id, user_id, role_id, class: learner | staff, source: direct | group
+                   -- built (ADR-0033, ADR-0037, ADR-0101): one row per (course, user). Direct membership first (its role,
+                   -- source 'direct'), else a member of a linked group or subgroup holds the student role of the catalog
+                   -- with source 'group', unless excluded. A learner row exists only for an active user; a group student
+                   -- must also be an institution student (the view reads auth.users: status, role). A reader that means
+                   -- "students" asks `class = 'learner'`, one that means "teachers" `class = 'staff'`; the role itself is
+                   -- read through roles.role_list
   course_subgroups        id, course_id, name           -- lab group 1/2; course-local, flat
   course_subgroup_members course_subgroup_id, user_id
 
@@ -328,7 +331,7 @@ events
 Key points:
 
 - **One `courses` table for courses and templates** ([ADR-0005](docs/decisions/done.md)). Creating from a template or saving as a template is a deep copy. Content is never shared live.
-- **`effective_members` is a view, not a sync job** ([ADR-0006](docs/decisions/done.md)). A student who leaves a group disappears from the course automatically, and their grades stay because grades are keyed by `user_id`. The view is `teaching`'s declared read interface for who takes part in a course, with the columns `course_id`, `user_id`, `role` and `source`: other modules read it and never `teaching.memberships`, `course_groups`, `course_exclusions` or `group_roster`, and nothing outside `org` reads `org.group_members` or `org.subgroup_members` (`crates/server/tests/architecture.rs` checks this). Precedence is direct membership, then exclusion, then group, so one row per (course, user) holds however many links reach a user. A student row exists only for an **active** user, and a student who comes from a group must also hold the institution role `student` (ADR-0037); a teacher who joined directly as a student stays. Someone who left the roster but has grades or attempts in the course is a **former student**: staff still see them, read-only, in the gradebook and in the submissions list (`former: true`), and a former student reads their own published grades. Everything in `teaching` that reads a role (`course_access`, the `ViewCourse` decision, "my courses", the member list, the checks of the membership writes) reads the view; writes of direct memberships go to the table.
+- **`effective_members` is a view, not a sync job** ([ADR-0006](docs/decisions/done.md)). A student who leaves a group disappears from the course automatically, and their grades stay because grades are keyed by `user_id`. The view is `teaching`'s declared read interface for who takes part in a course, with the columns `course_id`, `user_id`, `role_id`, `class` and `source`: other modules read it and never `teaching.memberships`, `course_groups`, `course_exclusions` or `group_roster`, and nothing outside `org` reads `org.group_members` or `org.subgroup_members` (`crates/server/tests/architecture.rs` checks this). Precedence is direct membership, then exclusion, then group, so one row per (course, user) holds however many links reach a user. A student row exists only for an **active** user, and a student who comes from a group must also hold the institution role `student` (ADR-0037); a teacher who joined directly as a student stays. Someone who left the roster but has grades or attempts in the course is a **former student**: staff still see them, read-only, in the gradebook and in the submissions list (`former: true`), and a former student reads their own published grades. Everything in `teaching` that reads a role (`course_access`, the `ViewCourse` decision, "my courses", the member list, the checks of the membership writes) reads the view; writes of direct memberships go to the table.
 - **Every content row carries `course_id`** ([ADR-0020](docs/decisions/done.md)), kept consistent with its parent by composite foreign keys, so a content row reaches its course without joins. Positions are dense integers per sibling sequence (the top-level modules of a course, the sub-modules of a module, the items of a module), unique under deferred constraints; a delete renumbers the siblings that remain, and a reorder sends the whole list.
 - **The gradebook is a separate module, not a separate tree** ([ADR-0015](docs/decisions/done.md), [ADR-0009](docs/decisions/done.md)). Every gradebook column is an assignment in the course tree. "+ column" in the gradebook creates an assignment of type `no_submission` in a chosen module. Column order = course tree order.
 
@@ -379,7 +382,7 @@ There are two levels of roles ([ADR-0004](docs/decisions/done.md)).
 | Create a course                                |    –    |    ✓    |   ✓   |
 | Manage users, roles, groups, terms             |    –    |    –    |   ✓   |
 
-**Course level** (`memberships.role`; the owner is `courses.owner_id`):
+**Course level** (`memberships.role_id`, a role of the catalog; the owner is `courses.owner_id`):
 
 | Action                                                      | student | assistant | teacher | owner | admin |
 |-------------------------------------------------------------|:-------:|:---------:|:-------:|:-----:|:-----:|

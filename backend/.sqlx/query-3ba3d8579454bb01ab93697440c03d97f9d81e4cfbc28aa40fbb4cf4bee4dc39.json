@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO teaching.memberships (course_id, user_id, role_id) VALUES ($1, $2, $3)\n         ON CONFLICT (course_id, user_id) DO UPDATE SET role_id = EXCLUDED.role_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3ba3d8579454bb01ab93697440c03d97f9d81e4cfbc28aa40fbb4cf4bee4dc39"
+}

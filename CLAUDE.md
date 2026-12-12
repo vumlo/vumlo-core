@@ -63,7 +63,7 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
   module's public function and pass the connection.
 - **Reads across layers:** a layer reads the tables of its own layer, and those of a lower layer **only through a view
   that layer declared** (`auth.people`, `org.term_list`, `org.group_list`, `org.subgroup_list`, `org.unit_subtree`, `org.unit_grants`,
-  `events.audit_entries`, and `teaching.effective_members` for the roster). It never names the schema of a higher layer. The four crates
+  `roles.role_abilities_of`, `roles.role_list`, `events.audit_entries`, and `teaching.effective_members` for the roster). It never names the schema of a higher layer. The four crates
   below `learning` are stacked `teaching < content < assessment < gradebook`, and the same rule holds between them:
   a crate lists none above it (Cargo and `architecture.rs` refuse it) and names none of its schemas, and reads those below it only through
   the views they declare (`content.item_list`, `assessment.submission_index`, `assessment.submitted_attempts`,
@@ -103,7 +103,7 @@ behind a Cargo feature, and `server` and `vumlo-cli` name it in exactly one plac
   The resource a check needs travels inside the `Action` variant: when the action needs the resource, load it first,
   then authorize, and report a denied view as "not found".
   A handler may also call it early, before costly work such as hashing, but the service still authorizes first.
-- No role names anywhere except `access` (its `stored` module until PR 1b of ADR-0101): a rule asks for an
+- No role names anywhere except `access` (its `stored` module until PR 1b-3 of ADR-0101): a rule asks for an
   ability. Deny by default.
 - Every action by an `admin`, or through a unit grant (ADR-0094), inside a course that changes data writes to `events.audit_log` in the same transaction (`events::audit_implicit`); reads are not audited.
 

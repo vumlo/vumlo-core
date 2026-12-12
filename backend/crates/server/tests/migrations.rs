@@ -1065,27 +1065,27 @@ async fn the_grade_history_is_append_only() {
 
 // --- migration 12: the effective_members view ---------------------------------------------------
 
-async fn effective_members(pool: &PgPool) -> Vec<(uuid::Uuid, uuid::Uuid, String)> {
+async fn effective_members(pool: &PgPool) -> Vec<(uuid::Uuid, uuid::Uuid, uuid::Uuid)> {
     let mut rows: Vec<_> =
-        sqlx::query!("SELECT course_id, user_id, role FROM teaching.effective_members")
+        sqlx::query!("SELECT course_id, user_id, role_id FROM teaching.effective_members")
             .fetch_all(pool)
             .await
             .unwrap()
             .into_iter()
-            .map(|r| (r.course_id.unwrap(), r.user_id.unwrap(), r.role.unwrap()))
+            .map(|r| (r.course_id.unwrap(), r.user_id.unwrap(), r.role_id.unwrap()))
             .collect();
     rows.sort();
     rows
 }
 
-async fn memberships(pool: &PgPool) -> Vec<(uuid::Uuid, uuid::Uuid, String)> {
+async fn memberships(pool: &PgPool) -> Vec<(uuid::Uuid, uuid::Uuid, uuid::Uuid)> {
     let mut rows: Vec<_> =
-        sqlx::query!("SELECT course_id, user_id, role FROM teaching.memberships")
+        sqlx::query!("SELECT course_id, user_id, role_id FROM teaching.memberships")
             .fetch_all(pool)
             .await
             .unwrap()
             .into_iter()
-            .map(|r| (r.course_id, r.user_id, r.role))
+            .map(|r| (r.course_id, r.user_id, r.role_id))
             .collect();
     rows.sort();
     rows
@@ -1110,25 +1110,26 @@ async fn without_links_effective_members_are_exactly_the_memberships() {
         let other_student = owner(&pool, "o@x.edu").await;
         let course = insert_course(&pool, teacher).await;
         let other_course = insert_course(&pool, teacher).await;
-        let add = |course: uuid::Uuid, user: uuid::Uuid, role: &'static str| {
+        let add = |course: uuid::Uuid, user: uuid::Uuid, role_id: uuid::Uuid| {
             let pool = pool.clone();
             async move {
                 sqlx::query!(
-                    "INSERT INTO teaching.memberships (course_id, user_id, role) VALUES ($1, $2, $3)",
+                    "INSERT INTO teaching.memberships (course_id, user_id, role_id)
+                     VALUES ($1, $2, $3)",
                     course,
                     user,
-                    role
+                    role_id
                 )
                 .execute(&pool)
                 .await
                 .unwrap();
             }
         };
-        add(course, teacher, "teacher").await;
-        add(course, assistant, "assistant").await;
-        add(course, student, "student").await;
-        add(other_course, student, "student").await;
-        add(other_course, other_student, "student").await;
+        add(course, teacher, roles::ids::COURSE_TEACHER).await;
+        add(course, assistant, roles::ids::COURSE_ASSISTANT).await;
+        add(course, student, roles::ids::COURSE_STUDENT).await;
+        add(other_course, student, roles::ids::COURSE_STUDENT).await;
+        add(other_course, other_student, roles::ids::COURSE_STUDENT).await;
 
         let seen = effective_members(&pool).await;
         assert_eq!(seen.len(), 5, "every role, every course");
@@ -1143,9 +1144,10 @@ async fn without_links_effective_members_are_exactly_the_memberships() {
 
         // It follows the table: a role change and a removal show at once.
         sqlx::query!(
-            "UPDATE teaching.memberships SET role = 'assistant' WHERE course_id = $1 AND user_id = $2",
+            "UPDATE teaching.memberships SET role_id = $3 WHERE course_id = $1 AND user_id = $2",
             other_course,
-            other_student
+            other_student,
+            roles::ids::COURSE_ASSISTANT
         )
         .execute(&pool)
         .await
@@ -1161,7 +1163,7 @@ async fn without_links_effective_members_are_exactly_the_memberships() {
         let seen = effective_members(&pool).await;
         assert_eq!(seen.len(), 4);
         assert_eq!(seen, memberships(&pool).await);
-        assert!(seen.contains(&(other_course, other_student, "assistant".to_owned())));
+        assert!(seen.contains(&(other_course, other_student, roles::ids::COURSE_ASSISTANT)));
     })
     .await;
 }
@@ -1486,8 +1488,9 @@ async fn join_subgroup(pool: &PgPool, subgroup: uuid::Uuid, group: uuid::Uuid, u
 async fn roster(pool: &PgPool, course: uuid::Uuid) -> Vec<(uuid::Uuid, String, String)> {
     // A view's columns are inferred as nullable; all three are not null in its definition.
     sqlx::query!(
-        r#"SELECT user_id AS "user_id!", role AS "role!", source AS "source!"
-           FROM teaching.effective_members WHERE course_id = $1 ORDER BY user_id"#,
+        r#"SELECT m.user_id AS "user_id!", r.key AS "role!", m.source AS "source!"
+           FROM teaching.effective_members m JOIN roles.role_list r ON r.id = m.role_id
+           WHERE m.course_id = $1 ORDER BY m.user_id"#,
         course
     )
     .fetch_all(pool)
@@ -1575,8 +1578,8 @@ async fn a_direct_membership_wins_over_an_exclusion_and_an_exclusion_over_a_grou
         // a: a direct assistant and a group student is an assistant. b: excluded. c: nothing special.
         exec(
             &pool,
-            "INSERT INTO teaching.memberships (course_id, user_id, role) VALUES ($1, $2, 'assistant')",
-            &[course, a],
+            "INSERT INTO teaching.memberships (course_id, user_id, role_id) VALUES ($1, $2, $3)",
+            &[course, a, roles::ids::COURSE_ASSISTANT],
         )
         .await
         .unwrap();
@@ -1591,8 +1594,8 @@ async fn a_direct_membership_wins_over_an_exclusion_and_an_exclusion_over_a_grou
         // A direct membership beats an exclusion that is still there.
         exec(
             &pool,
-            "INSERT INTO teaching.memberships (course_id, user_id, role) VALUES ($1, $2, 'student')",
-            &[course, b],
+            "INSERT INTO teaching.memberships (course_id, user_id, role_id) VALUES ($1, $2, $3)",
+            &[course, b, roles::ids::COURSE_STUDENT],
         )
         .await
         .unwrap();

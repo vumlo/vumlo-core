@@ -115,7 +115,9 @@ fn ids(page: &Value) -> Vec<Uuid> {
 
 async fn member_role(pool: &PgPool, course: Uuid, user: Uuid) -> Option<String> {
     sqlx::query_scalar!(
-        "SELECT role FROM teaching.memberships WHERE course_id = $1 AND user_id = $2",
+        r#"SELECT r.key AS "key!" FROM teaching.memberships m
+           JOIN roles.role_list r ON r.id = m.role_id
+           WHERE m.course_id = $1 AND m.user_id = $2"#,
         course,
         user
     )
