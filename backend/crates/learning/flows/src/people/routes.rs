@@ -58,7 +58,7 @@ pub async fn user_facts(
         title: course.title,
     };
     Ok(Json(UserFacts {
-        role: api_role(facts.user.role),
+        role: api_role(facts.user.role()),
         status: api_status(facts.user.status),
         created_at: facts.user.created_at,
         last_login_at: facts.last_login_at,

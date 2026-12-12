@@ -2,9 +2,9 @@ mod account;
 
 use std::fmt;
 
-use access::Audience;
+use access::{AbilitySet, Audience, role_of};
 use chrono::{DateTime, Duration, Utc};
-use common::{Role, text_enum};
+use common::{Kind, Role, text_enum};
 // The value types of an account are shared with `vumlo-cli`, which creates accounts too.
 pub(crate) use account::random_base64url;
 pub use account::{
@@ -93,10 +93,19 @@ pub struct User {
     pub email: String,
     pub name: String,
     pub surname: String,
-    pub role: Role,
+    pub kind: Kind,
+    /// What the person's institution roles give them, as the catalog says now.
+    pub abilities: AbilitySet,
     pub status: UserStatus,
     pub must_change_password: bool,
     pub created_at: DateTime<Utc>,
+}
+
+impl User {
+    /// The institution role the API shows (ADR-0101, until PR 3): derived, not stored.
+    pub fn role(&self) -> Role {
+        role_of(self.kind, self.abilities)
+    }
 }
 
 /// People by institution role, and how many are disabled (ADR-0053).

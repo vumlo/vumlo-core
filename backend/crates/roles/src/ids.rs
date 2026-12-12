@@ -2,6 +2,7 @@
 //! built-in role by a constant and never looks it up by key.
 
 use access::{CourseRole, UnitRole};
+use common::{Kind, Role};
 use uuid::Uuid;
 
 /// The institution's full administrator: every ability but learning.
@@ -13,6 +14,18 @@ pub const UNIT_VIEWER: Uuid = Uuid::from_u128(0x019b0000_0000_7000_8000_00000000
 pub const COURSE_TEACHER: Uuid = Uuid::from_u128(0x019b0000_0000_7000_8000_000000000301);
 pub const COURSE_ASSISTANT: Uuid = Uuid::from_u128(0x019b0000_0000_7000_8000_000000000302);
 pub const COURSE_STUDENT: Uuid = Uuid::from_u128(0x019b0000_0000_7000_8000_000000000303);
+
+/// What a person is and which institution role they hold, for an institution role of the API
+/// (ADR-0101, until PR 3 replaces the API's `role` with `kind` and `roles`): an admin is staff with
+/// the full administrator, a teacher is staff with the teacher of the institution, a student is a
+/// student with no role. The inverse of [`access::role_of`].
+pub const fn of_role(role: Role) -> (Kind, Option<Uuid>) {
+    match role {
+        Role::Admin => (Kind::Staff, Some(FULL_ADMIN)),
+        Role::Teacher => (Kind::Staff, Some(INSTITUTION_TEACHER)),
+        Role::Student => (Kind::Student, None),
+    }
+}
 
 /// The built-in role a unit role is.
 pub const fn unit_role(role: UnitRole) -> Uuid {

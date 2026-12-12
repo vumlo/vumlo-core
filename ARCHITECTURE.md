@@ -92,8 +92,8 @@ Each layer is a crate, and a crate may depend only on the ones below it ([ADR-00
 
 | Crate      | Module / owns (Postgres schema)  | Responsibility |
 |------------|----------------------------------|----------------|
-| `auth`     | `auth.*`                         | users, login identities, sessions, tokens, sign-in, the text of its two mails, handed to `mail`; the view `auth.people` for the layers above (with `email_verified`, ADR-0084) |
-| `roles`    | `roles.*`                        | (ADR-0101) the role catalog: `roles.roles` (a role has a level, a key or a name, `locked`, and for a course role a class) and `roles.role_abilities` (the abilities of a role, as text, so a module's own can sit beside the core's); the views `roles.role_abilities_of` and `roles.role_list` for the layers above; the ids of the built-in roles (`roles::ids`). The unit roles and the course roles live on it; the institution roles follow |
+| `auth`     | `auth.*`                         | users (each has a kind and institution roles from the catalog, ADR-0101), login identities, sessions, tokens, sign-in, the text of its two mails, handed to `mail`; the view `auth.people` for the layers above (with `email_verified`, ADR-0084, and the person's `kind` and `abilities`); `auth.accounts` is its own read of a user with their abilities |
+| `roles`    | `roles.*`                        | (ADR-0101) the role catalog: `roles.roles` (a role has a level, a key or a name, `locked`, and for a course role a class) and `roles.role_abilities` (the abilities of a role, as text, so a module's own can sit beside the core's); the views `roles.role_abilities_of` and `roles.role_list` for the layers above; the ids of the built-in roles (`roles::ids`). The unit, course and institution roles all live on it |
 | `mail`     | `mail.*`                         | (ADR-0084 to ADR-0087) the queue of outgoing mail with one row per recipient, the worker with its retries and dead letters, the transport (SMTP or files), the opt-outs of plugin mail and their signed one-click route, the limits, the journal the CLI reads; no routes but the opt-out, no `Actor`, no read of `auth` |
 | `org`      | `org.*`                          | the installation record (the institution mode, ADR-0031); the read-only institution profile (ADR-0044); terms, groups (cohorts) and subgroups with their members (ADR-0032); units, unit roles and the abilities of each role (ADR-0094); the views `org.term_list`, `org.group_list`, `org.subgroup_list`, `org.unit_subtree`, `org.unit_grants` |
 | `teaching` | `teaching.*`                     | courses, memberships, publishing, group links, exclusions and the roster view (ADR-0033); course subgroups are planned |
@@ -146,9 +146,15 @@ Private files cannot be reached from other modules, and a crate cannot reach the
 ```
 auth
   users            id, email (unique, stored lowercase), name, surname (ADR-0029),
-                   role: admin | teacher | student, status: active | disabled,
+                   kind: student | staff (ADR-0101; caps what the person may hold), status: active | disabled,
                    email_verified_at?, must_change_password, created_at, updated_at
-                   -- the view auth.people (id, name, surname, email, role, status, email_verified) (ADR-0084)
+                   -- the view auth.people (id, name, surname, email, kind, status, email_verified, abilities) (ADR-0084,
+                   -- ADR-0101) is what the layers above read; auth.accounts is every column of users plus `abilities`
+                   -- (the abilities of the person's roles, read through roles.role_abilities_of), for auth's own queries
+  user_roles       user_id, role_id, role_level = 'institution'   -- built (ADR-0101): the institution roles of a person, written by
+                   -- auth only; primary key (user_id, role_id); (role_id, role_level) is a foreign key to roles.roles, so the
+                   -- database refuses a role of another level. A student holds no row today (the kind caps the roles of
+                   -- one: `access::within_kind_cap`, checked by auth when a role is set); `full_admin` and `institution_teacher` are the built-in roles
   identities       id, user_id, provider: password | google, subject, password_hash?
                    unique(provider, subject); a password identity has subject = user id
   last_logins      user_id (PK), at                    -- built (ADR-0053): when the person last signed in; a row of its own because a login locks the user row FOR SHARE
@@ -210,7 +216,7 @@ teaching
                    -- built (ADR-0033, ADR-0037, ADR-0101): one row per (course, user). Direct membership first (its role,
                    -- source 'direct'), else a member of a linked group or subgroup holds the student role of the catalog
                    -- with source 'group', unless excluded. A learner row exists only for an active user; a group student
-                   -- must also be an institution student (the view reads auth.users: status, role). A reader that means
+                   -- must also be an institution student (the view reads auth.users: status, kind). A reader that means
                    -- "students" asks `class = 'learner'`, one that means "teachers" `class = 'staff'`; the role itself is
                    -- read through roles.role_list
   course_subgroups        id, course_id, name           -- lab group 1/2; course-local, flat
@@ -346,7 +352,7 @@ Key points:
 - **Login** `POST /auth/login { email, password, client: web | app }`. `web` sets the `vumlo_session` cookie (HttpOnly, SameSite=Lax, `Secure` from `auth.cookie_secure`); `app` returns the token for `Authorization: Bearer`. A wrong email, a wrong password and a disabled account all give the same 401 and take the same time (a dummy hash is verified for unknown emails).
 - **Tokens** are 32 random bytes in base64url; only their SHA-256 is stored. Passwords use Argon2id (19 MiB, 2 iterations, 1 lane) on a blocking thread, always before a transaction opens.
 - **Lifetimes:** `web` 30 days and `app` 90 days, both sliding; `cli` 90 days and `pat` up to 365 days, absolute. `last_seen_at` and the expiry are written at most once an hour per session.
-- **Extractors:** `Actor` (valid session, active user, no password change pending) rejects with 401 or 403. `PendingActor` also accepts `must_change_password = true` and is used only by logout, `GET /me` and change password. The role is read from the database on every request, so a role change or a disabled account applies at once.
+- **Extractors:** `Actor` (valid session, active user, no password change pending) rejects with 401 or 403. `PendingActor` also accepts `must_change_password = true` and is used only by logout, `GET /me` and change password. The kind and the abilities of the person's institution roles are read from the database on every request (`auth.accounts`), so a role change or a disabled account applies at once; the `Actor` holds them, and the `role` the API shows (`admin | teacher | student`) is derived from them by `access::role_of`.
 - **CSRF:** a cookie-authenticated request that is not GET/HEAD/OPTIONS must carry `Origin` equal to `server.public_origin` or to one of `server.allowed_origins`, and so must a `web` login. Bearer requests are exempt. Anything else is `403`. A request made with the console's cookie must carry exactly `server.admin_origin` instead.
 - **The two doors** ([ADR-0095](docs/decisions/in-progress.md)): a session has an `audience`, `app` (the student app and every bearer token) or `console` (the admin console). `POST /console/login { email, password }`, accepted only from `server.admin_origin` and only for an administrator, sets the `vumlo_console` cookie (HttpOnly, SameSite=Strict, `Secure`, no `Domain`); the session lasts 30 minutes idle (sliding, refreshed after a minute) and 8 hours at most. A token is good only through the channel of its audience (bearer and `vumlo_session` for the app, `vumlo_console` for the console); with both cookies on one host the request's `Origin` decides which is tried first. `Actor` carries the audience, and `access::authorize` gives people, institution settings, reports, terms, groups and unit abilities (and the admin branch of the unit actions) to a console administrator only; what an administrator does inside a course (course oversight, audited) works from either door.
 - **Frontends on another origin** ([ADR-0041](docs/decisions/done.md)): `server.allowed_origins` lists exact origins (`scheme://host[:port]`; no `*`, no patterns; empty by default, and then no CORS header is ever sent). For a listed origin only, the API answers with `Access-Control-Allow-Origin` (its own value) and `Allow-Credentials: true`; methods GET, POST, PUT, PATCH, DELETE; request headers `Authorization`, `Content-Type`, `Idempotency-Key` and `If-None-Match`; exposed headers `Retry-After`, `ETag` and `Idempotency-Replayed`; preflight cached 600 s. The CORS layer (`app::cors`) is the outermost, so a preflight needs no session and meets no CSRF check and no rate limit, and the headers reach the Problem Details errors. **Known limit:** cookies are `SameSite=Lax` and we do not support `SameSite=None`, so cookie authentication across origins works only when the frontend is same-site with the API (`app.uni.edu` to `lms.uni.edu`); a frontend on another site uses bearer tokens (`client: app`). Listing an origin lets its JavaScript act with the user's credentials, so it is a list of trusted frontends.
@@ -375,7 +381,7 @@ The schema of `vumlo.toml` lives in one crate, `backend/crates/config` (package 
 
 There are two levels of roles ([ADR-0004](docs/decisions/done.md)).
 
-**Institution level** (`users.role`):
+**Institution level** (`users.kind` and the roles of `auth.user_roles`, ADR-0101; the table is the answer for today's three names):
 
 | Action                                         | student | teacher | admin |
 |------------------------------------------------|:-------:|:-------:|:-----:|

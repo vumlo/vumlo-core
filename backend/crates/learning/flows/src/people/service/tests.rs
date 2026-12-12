@@ -74,7 +74,7 @@ async fn concurrent_demotions_cannot_remove_every_admin() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!((a_now.role, b_now.role), (Role::Admin, Role::Teacher));
+        assert_eq!((a_now.role(), b_now.role()), (Role::Admin, Role::Teacher));
     })
     .await;
 }

@@ -157,7 +157,8 @@ impl ActorSource for AppState {
         let session = auth::authenticate_request(parts, &self.auth).await?;
         Ok(access::Authenticated {
             user_id: session.user_id,
-            role: session.role,
+            kind: session.kind,
+            abilities: session.abilities,
             session_id: session.session_id,
             audience: session.audience,
             must_change_password: session.must_change_password,

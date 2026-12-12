@@ -1398,11 +1398,13 @@ async fn seed_pre_0061_courses(pool: &PgPool, mode: &str) -> (Uuid, Uuid) {
     let regular_id = Uuid::now_v7();
     let template_id = Uuid::now_v7();
 
-    sqlx::query!(
+    // A runtime query: the schema this test writes is the one before 0066, which the macros no
+    // longer check against.
+    sqlx::query(
         "INSERT INTO auth.users (id, email, name, surname, role)
          VALUES ($1, 'backfill-owner@x.edu', 'Backfill', 'Owner', 'teacher')",
-        owner_id
     )
+    .bind(owner_id)
     .execute(pool)
     .await
     .unwrap();

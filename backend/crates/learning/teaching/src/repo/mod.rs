@@ -21,8 +21,8 @@ pub use announcements::{
 };
 pub use cards::card_courses;
 
-use access::{CourseRole, CourseStatus};
-use common::Role;
+use access::{Ability, AbilitySet, CourseRole, CourseStatus, role_of};
+use common::Kind;
 
 /// A course together with the asking user's membership in it, if any, and the abilities (as text)
 /// of their unit grant on the unit it sits in, if they hold one.
@@ -717,12 +717,11 @@ pub async fn search_candidates(
     pattern: &str,
     limit: i64,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    sqlx::query_as!(
-        Candidate,
+    let rows = sqlx::query!(
         r#"SELECT u.id AS "user_id!", u.name AS "name!", u.surname AS "surname!", u.email AS "email!",
-                  u.role AS "role!: Role"
+                  u.kind AS "kind!: Kind", u.abilities AS "abilities!"
            FROM auth.people u
-           WHERE u.status = 'active' AND u.role <> 'admin'
+           WHERE u.status = 'active' AND NOT $4 = ANY(u.abilities)
              AND NOT EXISTS (SELECT 1 FROM teaching.effective_members m
                              WHERE m.course_id = $1 AND m.user_id = u.id)
              AND u.id <> (SELECT owner_id FROM teaching.courses WHERE id = $1)
@@ -733,10 +732,21 @@ pub async fn search_candidates(
            LIMIT $3"#,
         course_id,
         pattern,
-        limit
+        limit,
+        Ability::RolesDefine.as_str()
     )
     .fetch_all(conn)
-    .await
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| Candidate {
+            user_id: row.user_id,
+            name: row.name,
+            surname: row.surname,
+            email: row.email,
+            role: role_of(row.kind, AbilitySet::from_names(&row.abilities)),
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -8,7 +8,8 @@ use super::model::{
     Group, GroupMember, MemberLine, Subgroup, Term, Unit, UnitCandidate, UnitRoleEntry,
 };
 use access::UnitRole;
-use common::Role;
+use access::{AbilitySet, role_of};
+use common::Kind;
 
 // ---------------------------------------------------------------------------------------------
 // Terms
@@ -445,12 +446,11 @@ pub async fn search_unit_candidates(
     pattern: &str,
     limit: i64,
 ) -> Result<Vec<UnitCandidate>, sqlx::Error> {
-    sqlx::query_as!(
-        UnitCandidate,
+    let rows = sqlx::query!(
         r#"SELECT u.id AS "user_id!", u.name AS "name!", u.surname AS "surname!",
-                  u.email AS "email!", u.role AS "role!: Role"
+                  u.email AS "email!", u.kind AS "kind!: Kind", u.abilities AS "abilities!"
            FROM auth.people u
-           WHERE u.status = 'active' AND u.role IN ('teacher', 'admin')
+           WHERE u.status = 'active' AND u.kind = 'staff'
              AND NOT EXISTS (SELECT 1 FROM org.unit_roles r
                              WHERE r.unit_id = $1 AND r.user_id = u.id)
              AND (u.name ILIKE $2 ESCAPE '\' OR u.surname ILIKE $2 ESCAPE '\'
@@ -463,7 +463,17 @@ pub async fn search_unit_candidates(
         limit
     )
     .fetch_all(conn)
-    .await
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| UnitCandidate {
+            user_id: row.user_id,
+            name: row.name,
+            surname: row.surname,
+            email: row.email,
+            role: role_of(row.kind, AbilitySet::from_names(&row.abilities)),
+        })
+        .collect())
 }
 
 // ---------------------------------------------------------------------------------------------

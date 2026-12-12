@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::bare_db_test;
+use common::{bare_db_test, old_user};
 use roles::ids;
 use sqlx::PgPool;
 use test_support::insert_user;
@@ -55,15 +55,15 @@ async fn roster(pool: &PgPool, course_id: Uuid) -> BTreeSet<(Uuid, Uuid, String,
 async fn the_memberships_are_converted_and_the_roster_keeps_its_people() {
     bare_db_test(async |pool| {
         db::MIGRATOR.run_to(64, &pool).await.unwrap();
-        let admin = insert_user(&pool, "admin@x.edu", "admin").await;
-        let teacher = insert_user(&pool, "t@x.edu", "teacher").await;
-        let assistant = insert_user(&pool, "a@x.edu", "teacher").await;
-        let direct = insert_user(&pool, "d@x.edu", "student").await;
-        let from_group = insert_user(&pool, "g@x.edu", "student").await;
-        let excluded = insert_user(&pool, "x@x.edu", "student").await;
-        let both = insert_user(&pool, "b@x.edu", "student").await;
-        let disabled = insert_user(&pool, "off@x.edu", "student").await;
-        let disabled_assistant = insert_user(&pool, "offa@x.edu", "teacher").await;
+        let admin = old_user(&pool, "admin@x.edu", "admin").await;
+        let teacher = old_user(&pool, "t@x.edu", "teacher").await;
+        let assistant = old_user(&pool, "a@x.edu", "teacher").await;
+        let direct = old_user(&pool, "d@x.edu", "student").await;
+        let from_group = old_user(&pool, "g@x.edu", "student").await;
+        let excluded = old_user(&pool, "x@x.edu", "student").await;
+        let both = old_user(&pool, "b@x.edu", "student").await;
+        let disabled = old_user(&pool, "off@x.edu", "student").await;
+        let disabled_assistant = old_user(&pool, "offa@x.edu", "teacher").await;
         for user in [disabled, disabled_assistant] {
             sqlx::query("UPDATE auth.users SET status = 'disabled' WHERE id = $1")
                 .bind(user)
@@ -191,8 +191,8 @@ async fn the_memberships_are_converted_and_the_roster_keeps_its_people() {
 async fn a_teacher_who_holds_a_student_membership_is_a_learner_there() {
     bare_db_test(async |pool| {
         db::MIGRATOR.run_to(64, &pool).await.unwrap();
-        let owner = insert_user(&pool, "o@x.edu", "teacher").await;
-        let visitor = insert_user(&pool, "v@x.edu", "teacher").await;
+        let owner = old_user(&pool, "o@x.edu", "teacher").await;
+        let visitor = old_user(&pool, "v@x.edu", "teacher").await;
         let own = course(&pool, visitor, "Taught").await;
         let other = course(&pool, owner, "Attended").await;
         member(&pool, own, visitor, "teacher").await;

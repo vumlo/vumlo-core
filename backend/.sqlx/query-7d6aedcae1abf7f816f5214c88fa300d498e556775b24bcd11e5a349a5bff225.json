@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM auth.user_roles\n             WHERE user_id = (SELECT id FROM auth.users WHERE email = 'admin@x.edu')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "7d6aedcae1abf7f816f5214c88fa300d498e556775b24bcd11e5a349a5bff225"
+}

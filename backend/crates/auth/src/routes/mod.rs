@@ -26,6 +26,7 @@ use super::service::{AuthError, LoginThrottle, THROTTLE_CAPACITY};
 use crate::AuthState;
 use common::ApiError;
 use common::Role;
+use roles::RolesError;
 use vumlo_config::Settings;
 
 pub use extract::{CONSOLE_COOKIE_NAME, COOKIE_NAME, authenticate_request};
@@ -223,10 +224,13 @@ impl From<AuthError> for ApiError {
             AuthError::LastAdmin => {
                 Self::Conflict("the last active admin cannot be demoted or disabled")
             }
+            AuthError::RoleOverKindCap => {
+                Self::Conflict("that role gives more than this kind of person may hold")
+            }
             AuthError::UserNotFound | AuthError::SessionNotFound => Self::NotFound,
             AuthError::Hashing => Self::Internal,
             AuthError::Events(e) => e.into(),
-            AuthError::Db(e) => Self::from_db("auth", &e),
+            AuthError::Roles(RolesError::Db(e)) | AuthError::Db(e) => Self::from_db("auth", &e),
         }
     }
 }
@@ -301,12 +305,13 @@ pub(super) fn api_kind(kind: SessionKind) -> api_types::SessionKind {
 }
 
 pub fn api_user(user: User) -> api_types::User {
+    let role = api_role(user.role());
     api_types::User {
         id: user.id,
         email: user.email,
         name: user.name,
         surname: user.surname,
-        role: api_role(user.role),
+        role,
         status: api_status(user.status),
         must_change_password: user.must_change_password,
         created_at: user.created_at,

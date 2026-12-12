@@ -99,3 +99,13 @@ fn each_ability_has_its_level() {
     assert_eq!(Ability::CourseView.level(), Level::Course);
     assert_eq!(Ability::CourseLearn.level(), Level::Course);
 }
+
+#[test]
+fn a_set_made_of_names_ignores_the_ones_nobody_registered() {
+    let names = ["courses.create".to_owned(), "no.such".to_owned()];
+    assert_eq!(
+        AbilitySet::from_names(&names),
+        AbilitySet::of(&[Ability::CoursesCreate])
+    );
+    assert_eq!(AbilitySet::from_names(&[]), AbilitySet::EMPTY);
+}

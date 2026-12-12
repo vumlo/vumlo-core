@@ -1,0 +1,108 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id AS session_id, s.kind AS \"kind: SessionKind\",\n                  s.audience AS \"audience: Audience\",\n                  extract(epoch FROM now() - s.last_seen_at)::float8 AS \"idle_secs!\",\n                  u.id AS \"user_id!\", u.kind AS \"person_kind!: Kind\", u.abilities AS \"abilities!\",\n                  u.must_change_password AS \"must_change_password!\"\n           FROM auth.sessions s\n           JOIN auth.accounts u ON u.id = s.user_id\n           WHERE s.token_hash = $1 AND s.expires_at > now() AND u.status = 'active'\n             AND (s.audience = 'app' OR $2 = ANY(u.abilities))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "session_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth.sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind: SessionKind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.sessions",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "audience: Audience",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.sessions",
+            "name": "audience"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "idle_secs!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "person_kind!: Kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "abilities!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "abilities"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "must_change_password!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "must_change_password"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "46edf64cd8fbefcd3ded440aa94466b1edd1e0c881bd7769b8453a8359c917f3"
+}

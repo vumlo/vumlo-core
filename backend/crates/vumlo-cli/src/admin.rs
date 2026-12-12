@@ -4,6 +4,7 @@ use std::io::{IsTerminal, Read};
 
 use anyhow::{Context, bail};
 use auth::{Email, ModelError, Password, PasswordPolicy, PersonName};
+use common::{Kind, Role};
 use serde_json::json;
 use uuid::Uuid;
 use vumlo_config::Options;
@@ -31,17 +32,19 @@ pub async fn create(options: &Options, args: CreateAdmin) -> anyhow::Result<()> 
         .context("the database is not ready")?;
 
     let existing = sqlx::query!(
-        r#"SELECT id, role AS "role!", status AS "status!"
-           FROM auth.users WHERE email = $1"#,
+        r#"SELECT id AS "id!", kind AS "kind!: Kind", abilities AS "abilities!",
+                  status AS "status!"
+           FROM auth.accounts WHERE email = $1"#,
         email.as_str()
     )
     .fetch_optional(&pool)
     .await?;
     if let Some(user) = existing {
-        if user.role != "admin" {
+        let role = access::role_of(user.kind, access::AbilitySet::from_names(&user.abilities));
+        if role != Role::Admin {
             bail!(
                 "a user with this email already exists with the role {}; nothing was changed",
-                user.role
+                role.as_str()
             );
         }
         println!(
@@ -95,12 +98,13 @@ pub async fn create(options: &Options, args: CreateAdmin) -> anyhow::Result<()> 
     let mut tx = pool.begin().await.context("cannot start a transaction")?;
     db::record_mode(&mut tx, settings.institution.mode).await?;
     let inserted = sqlx::query!(
-        "INSERT INTO auth.users (id, email, name, surname, role, must_change_password, email_verified_at)
-         VALUES ($1, $2, $3, $4, 'admin', false, now())",
+        "INSERT INTO auth.users (id, email, name, surname, kind, must_change_password, email_verified_at)
+         VALUES ($1, $2, $3, $4, $5, false, now())",
         id,
         email.as_str(),
         name.as_str(),
-        surname.as_str()
+        surname.as_str(),
+        Kind::Staff.as_str()
     )
     .execute(&mut *tx)
     .await;
@@ -110,6 +114,13 @@ pub async fn create(options: &Options, args: CreateAdmin) -> anyhow::Result<()> 
         bail!("a user with this email already exists; nothing was changed");
     }
     inserted?;
+    sqlx::query!(
+        "INSERT INTO auth.user_roles (user_id, role_id) VALUES ($1, $2)",
+        id,
+        roles::ids::FULL_ADMIN
+    )
+    .execute(&mut *tx)
+    .await?;
     sqlx::query!(
         "INSERT INTO auth.identities (id, user_id, provider, subject, password_hash)
          VALUES ($1, $2, 'password', $3, $4)",

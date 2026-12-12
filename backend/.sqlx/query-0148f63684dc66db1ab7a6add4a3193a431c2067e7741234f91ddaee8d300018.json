@@ -1,0 +1,107 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id!\", email AS \"email!\", name AS \"name!\", surname AS \"surname!\",\n                  kind AS \"kind!: Kind\", abilities AS \"abilities!\",\n                  status AS \"status!: UserStatus\",\n                  email_verified_at IS NOT NULL AS \"email_verified!\"\n           FROM auth.accounts WHERE email = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "email!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "surname!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "surname"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind!: Kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "abilities!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "abilities"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status!: UserStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auth.accounts",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "email_verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "0148f63684dc66db1ab7a6add4a3193a431c2067e7741234f91ddaee8d300018"
+}

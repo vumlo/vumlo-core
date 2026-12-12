@@ -43,13 +43,13 @@ async fn a_new_address_gets_a_mail_and_can_log_in_only_after_the_link() {
         assert_eq!(response.status, 202);
         assert!(response.body.is_empty());
         let row = sqlx::query!(
-            "SELECT role, status, must_change_password, email_verified_at FROM auth.users
+            "SELECT kind, status, must_change_password, email_verified_at FROM auth.users
              WHERE email = 'maya@lms.test'"
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(row.role, "student");
+        assert_eq!(row.kind, "student");
         assert_eq!(row.status, "active");
         assert!(!row.must_change_password);
         assert!(row.email_verified_at.is_none());
@@ -230,14 +230,21 @@ async fn registration_answers_the_same_for_every_address() {
         assert_eq!(emailed, ["fresh@lms.test", "pending@lms.test"]);
         deliver(&state).await;
         // The existing accounts are untouched: same names, still verified, same role.
-        let teacher =
-            sqlx::query!("SELECT name, role FROM auth.users WHERE email = 'teacher@lms.test'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let teacher = sqlx::query!(
+            r#"SELECT name AS "name!", kind AS "kind!", abilities AS "abilities!"
+               FROM auth.accounts WHERE email = 'teacher@lms.test'"#
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(
-            (teacher.name.as_str(), teacher.role.as_str()),
-            ("Test", "teacher")
+            (teacher.name.as_str(), teacher.kind.as_str()),
+            ("Test", "staff")
+        );
+        assert_eq!(
+            teacher.abilities,
+            ["courses.create"],
+            "the role is the same"
         );
         assert_eq!(
             login(&http, "verified@lms.test", PASSWORD).await.status,

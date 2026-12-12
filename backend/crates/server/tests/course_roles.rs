@@ -254,8 +254,9 @@ async fn an_owner_who_is_an_institution_student_has_no_powers_even_if_the_row_sa
         let owner = env.user("owner@x.edu", Role::Teacher).await;
         let (course, module) = env.course(&owner, &[]).await;
         // A state the rules prevent, forced in the database: policy must still refuse it.
+        // The role of a teacher is still held: an over-cap role, which the resolver masks.
         sqlx::query!(
-            "UPDATE auth.users SET role = 'student' WHERE id = $1",
+            "UPDATE auth.users SET kind = 'student' WHERE id = $1",
             owner.id
         )
         .execute(&env.pool)

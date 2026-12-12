@@ -117,10 +117,14 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
     let courses = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM teaching.courses"#)
         .fetch_one(&pool)
         .await?;
-    let people =
-        sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM auth.users WHERE role <> 'admin'"#)
-            .fetch_one(&pool)
-            .await?;
+    let people = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM auth.users u
+           WHERE NOT EXISTS (SELECT 1 FROM auth.user_roles r
+                             WHERE r.user_id = u.id AND r.role_id = $1)"#,
+        roles::ids::FULL_ADMIN
+    )
+    .fetch_one(&pool)
+    .await?;
     if (courses > 0 || people > 0) && !args.yes {
         bail!(
             "this installation is not empty ({courses} course(s), {people} user(s) who are not \
@@ -159,18 +163,26 @@ pub async fn demo(options: &Options, args: SeedDemo) -> anyhow::Result<()> {
         let email = Email::parse(person.email).context("a demo email")?;
         let name = PersonName::name(person.name).context("a demo name")?;
         let surname = PersonName::surname(person.surname).context("a demo surname")?;
+        let (kind, role_id) = roles::ids::of_role(person.role);
         sqlx::query!(
-            "INSERT INTO auth.users (id, email, name, surname, role, must_change_password, email_verified_at)
+            "INSERT INTO auth.users (id, email, name, surname, kind, must_change_password, email_verified_at)
              VALUES ($1, $2, $3, $4, $5, true, now())",
             id,
             email.as_str(),
             name.as_str(),
             surname.as_str(),
-            person.role.as_str()
+            kind.as_str()
         )
         .execute(&mut *tx)
         .await
         .context("cannot create a demo user (does one of them exist already?)")?;
+        sqlx::query!(
+            "INSERT INTO auth.user_roles (user_id, role_id) SELECT $1, unnest($2::uuid[])",
+            id,
+            role_id.as_slice()
+        )
+        .execute(&mut *tx)
+        .await?;
         sqlx::query!(
             "INSERT INTO auth.identities (id, user_id, provider, subject, password_hash)
              VALUES ($1, $2, 'password', $3, $4)",

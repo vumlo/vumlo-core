@@ -402,12 +402,16 @@ async fn admin_create_makes_an_admin_who_can_log_in_and_audits_it() {
         assert!(out.ok, "{}", out.stderr);
         assert!(!out.stdout.contains(PASSWORD) && !out.stderr.contains(PASSWORD));
 
-        let role: String =
-            sqlx::query_scalar("SELECT role FROM auth.users WHERE email = 'root@school.edu'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(role, "admin");
+        let held: Vec<String> = sqlx::query_scalar(
+            "SELECT r.key FROM auth.user_roles ur
+             JOIN roles.roles r ON r.id = ur.role_id
+             JOIN auth.users u ON u.id = ur.user_id
+             WHERE u.email = 'root@school.edu'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(held, ["full_admin"]);
         assert_eq!(
             audit(&pool).await,
             [("user.create".into(), "cli".into(), true, "user".into())]
@@ -659,8 +663,8 @@ async fn set_password_refuses_a_teacher_and_an_unknown_email_the_same_way() {
         let env = Env::new(&pool);
         create_root(&env).await;
         sqlx::query(
-            "INSERT INTO auth.users (id, email, name, surname, role, email_verified_at)
-             VALUES ($1, 'teacher@school.edu', 'T', 'T', 'teacher', now())",
+            "INSERT INTO auth.users (id, email, name, surname, kind, email_verified_at)
+             VALUES ($1, 'teacher@school.edu', 'T', 'T', 'staff', now())",
         )
         .bind(uuid::Uuid::now_v7())
         .execute(&pool)

@@ -8,8 +8,8 @@ mod actor;
 mod builtin;
 mod extract;
 mod plugin;
-pub mod stored;
-#[cfg(feature = "testing")]
+mod role;
+#[cfg(any(test, feature = "testing"))]
 mod test_support;
 mod unit;
 
@@ -25,6 +25,7 @@ pub use plugin::{
     authorize_plugin, authorize_plugin_course, authorize_plugin_route, plugin_course_filter,
     plugin_user,
 };
+pub use role::{role_of, within_kind_cap};
 pub use unit::{UnitAbility, UnitGrant, UnitRole, unit_role_allowed};
 
 use common::{ApiError, Kind, Role, text_enum};
@@ -330,14 +331,13 @@ impl CourseStatus {
 /// May `institution` role holders have `course` role (ADR-0004)? Admins hold no course role:
 /// they act as implicit owners.
 pub fn course_role_allowed(institution: Role, course: CourseRole) -> bool {
-    let (kind, abilities) = stored::institution(institution);
-    !abilities.has(Ability::RolesDefine)
-        && (kind == Kind::Staff || course.abilities().is_subset(STUDENT_ALLOWED))
+    institution != Role::Admin
+        && (institution != Role::Student || course.abilities().is_subset(STUDENT_ALLOWED))
 }
 
 /// May a user with this institution role be a member of a group? Only students (ADR-0032).
 pub fn group_role_allowed(institution: Role) -> bool {
-    stored::institution(institution).0 == Kind::Student
+    institution == Role::Student
 }
 
 /// True when the actor acts in any course as its implicit owner, without a membership. Such
@@ -510,9 +510,7 @@ pub fn authorize(actor: &Actor, action: Action) -> Result<(), AccessError> {
     };
     let allowed = match action {
         Action::ManageOwnAccount => true,
-        Action::Module { roles, .. } => {
-            roles.contains(&stored::role_of(actor.kind(), actor.abilities()))
-        }
+        Action::Module { roles, .. } => roles.contains(&role_of(actor.kind(), actor.abilities())),
         Action::ManageUsers => institution.has(Ability::PeopleManage),
         Action::ViewInstitutionSettings => institution.has(Ability::SettingsView),
         Action::ManageAppDownloads => institution.has(Ability::AppDownloadsManage),

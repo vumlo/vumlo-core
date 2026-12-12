@@ -188,6 +188,15 @@ impl AbilitySet {
         Self(bits)
     }
 
+    /// The set the named abilities make, as the catalog stores them. A name nobody registered
+    /// holds nothing: it is ignored, not an error.
+    pub fn from_names(names: &[String]) -> Self {
+        names
+            .iter()
+            .filter_map(|name| name.parse::<Ability>().ok())
+            .fold(Self::EMPTY, |set, ability| set.union(Self::of(&[ability])))
+    }
+
     pub const fn has(self, ability: Ability) -> bool {
         self.0 & (1 << ability as u32) != 0
     }

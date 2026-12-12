@@ -3,9 +3,9 @@
 
 use uuid::Uuid;
 
-use common::{Kind, Role, text_enum};
+use common::{Role, text_enum};
 
-use crate::{Ability, AbilitySet, UNIT_BASELINE, stored};
+use crate::{Ability, AbilitySet, UNIT_BASELINE};
 
 /// A person's role on a unit; it covers the unit and every unit below it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,13 +123,7 @@ impl UnitGrant {
     pub fn from_abilities(unit_id: Uuid, names: &[String]) -> Self {
         Self {
             unit_id,
-            abilities: names
-                .iter()
-                .filter_map(|name| name.parse::<Ability>().ok())
-                .filter(|ability| UNIT_CARRIED.has(*ability))
-                .fold(AbilitySet::EMPTY, |set, ability| {
-                    set.union(AbilitySet::of(&[ability]))
-                }),
+            abilities: AbilitySet::from_names(names).filter(|ability| UNIT_CARRIED.has(ability)),
         }
     }
 
@@ -146,7 +140,7 @@ impl UnitGrant {
 
 /// May a user with this institution role hold a unit role? Staff; a student never.
 pub fn unit_role_allowed(institution: Role) -> bool {
-    stored::institution(institution).0 == Kind::Staff
+    institution != Role::Student
 }
 
 #[cfg(test)]

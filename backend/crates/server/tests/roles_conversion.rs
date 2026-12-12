@@ -7,7 +7,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use access::{AbilitySet, UNIT_BASELINE, UnitAbility};
-use common::{bare_db_test, db_test};
+use common::{bare_db_test, db_test, old_user};
 use roles::ids;
 use sqlx::PgPool;
 use test_support::insert_user;
@@ -47,9 +47,9 @@ async fn role_abilities(pool: &PgPool, role_id: Uuid) -> Vec<String> {
 async fn the_unit_roles_are_converted_with_the_switches_they_had() {
     bare_db_test(async |pool| {
         db::MIGRATOR.run_to(62, &pool).await.unwrap();
-        insert_user(&pool, "admin@x.edu", "admin").await;
-        let teacher_a = insert_user(&pool, "a@x.edu", "teacher").await;
-        let teacher_b = insert_user(&pool, "b@x.edu", "teacher").await;
+        old_user(&pool, "admin@x.edu", "admin").await;
+        let teacher_a = old_user(&pool, "a@x.edu", "teacher").await;
+        let teacher_b = old_user(&pool, "b@x.edu", "teacher").await;
         let parent = unit(&pool, None, "Parent").await;
         let child = unit(&pool, Some(parent), "Child").await;
 

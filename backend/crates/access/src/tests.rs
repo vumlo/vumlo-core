@@ -5,7 +5,7 @@ use super::*;
 /// An actor of the console: the rules below are tested as the administrator of the console sees
 /// them. The app's administrator is [`app_actor`] and has its own tests at the end.
 fn actor(role: Role) -> Actor {
-    let (kind, abilities) = stored::institution(role);
+    let (kind, abilities) = test_support::institution_of(role);
     Actor::new(
         Uuid::now_v7(),
         kind,
@@ -16,7 +16,7 @@ fn actor(role: Role) -> Actor {
 }
 
 fn app_actor(role: Role) -> Actor {
-    let (kind, abilities) = stored::institution(role);
+    let (kind, abilities) = test_support::institution_of(role);
     Actor::new(
         Uuid::now_v7(),
         kind,
