@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ability FROM roles.role_abilities WHERE role_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "roles.role_abilities",
+            "name": "ability"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6654e179416a8d721d2770355c1dab968916d0d1e6dc6d60cc54d0e517814402"
+}

@@ -61,6 +61,7 @@ backend/       # Cargo workspace; run every cargo command here
     plugins/       # external plugins: installs, signed events sent to them, the plugin API (ADR-0066)
     org/           # terms, groups, subgroups, units and unit roles, the installation record
     auth/          # users, sessions, sign-in, account value types, the text of its two mails (it composes them and sends none: ADR-0084)
+    roles/         # the role catalog: roles on three levels and their abilities, the ids of the built-in roles (ADR-0101)
     mail/          # the mail layer: the queue, the worker, opt-outs, the transport (ADR-0084)
     files/         # stored bytes and their description (ADR-0069)
     events/        # audit writes, the outbox and its worker
@@ -87,11 +88,12 @@ docs/decisions/
 
 ## Crates and modules
 
-Each layer is a crate, and a crate may depend only on the ones below it ([ADR-0065](docs/decisions/done.md)): `server` → `learning` → `gradebook` → `assessment` → `content` → `teaching` → `org` → `auth` → `mail` → `files` → `events` → `access` → `common` (`mail` is [ADR-0084](docs/decisions/done.md)). Cargo enforces the direction; nothing below can name something above. `mail` reads no table of `auth`: whoever sits above it resolves a person to an address and hands it down. Two more layers sit beside `learning`, both below `server` and `vumlo-cli` and neither visible to the chain ([ADR-0066](docs/decisions/done.md)): `plugins` (installs, delivery of events to external plugins, the plugin API) and the optional `modules/*` (built on `module-api`, which depends only on `common`, `access` and `events`). A module is mounted at `/api/v1/modules/{id}`, owns the schema `mod_<id>`, and is listed by `GET /api/v1/meta`; a plugin is an external HTTP service the core does not trust.
+Each layer is a crate, and a crate may depend only on the ones below it ([ADR-0065](docs/decisions/done.md)): `server` → `learning` → `gradebook` → `assessment` → `content` → `teaching` → `org` → `auth` → `roles` → `mail` → `files` → `events` → `access` → `common` (`mail` is [ADR-0084](docs/decisions/done.md); `roles`, the role catalog, is [ADR-0101](docs/decisions/in-progress.md)). Cargo enforces the direction; nothing below can name something above. `mail` reads no table of `auth`: whoever sits above it resolves a person to an address and hands it down. Two more layers sit beside `learning`, both below `server` and `vumlo-cli` and neither visible to the chain ([ADR-0066](docs/decisions/done.md)): `plugins` (installs, delivery of events to external plugins, the plugin API) and the optional `modules/*` (built on `module-api`, which depends only on `common`, `access` and `events`). A module is mounted at `/api/v1/modules/{id}`, owns the schema `mod_<id>`, and is listed by `GET /api/v1/meta`; a plugin is an external HTTP service the core does not trust.
 
 | Crate      | Module / owns (Postgres schema)  | Responsibility |
 |------------|----------------------------------|----------------|
 | `auth`     | `auth.*`                         | users, login identities, sessions, tokens, sign-in, the text of its two mails, handed to `mail`; the view `auth.people` for the layers above (with `email_verified`, ADR-0084) |
+| `roles`    | `roles.*`                        | (ADR-0101) the role catalog: `roles.roles` (a role has a level, a key or a name, `locked`, and for a course role a class) and `roles.role_abilities` (the abilities of a role, as text, so a module's own can sit beside the core's); the views `roles.role_abilities_of` and `roles.role_list` for the layers above; the ids of the built-in roles (`roles::ids`). The unit roles live on it; the course and institution roles follow |
 | `mail`     | `mail.*`                         | (ADR-0084 to ADR-0087) the queue of outgoing mail with one row per recipient, the worker with its retries and dead letters, the transport (SMTP or files), the opt-outs of plugin mail and their signed one-click route, the limits, the journal the CLI reads; no routes but the opt-out, no `Actor`, no read of `auth` |
 | `org`      | `org.*`                          | the installation record (the institution mode, ADR-0031); the read-only institution profile (ADR-0044); terms, groups (cohorts) and subgroups with their members (ADR-0032); units, unit roles and the abilities of each role (ADR-0094); the views `org.term_list`, `org.group_list`, `org.subgroup_list`, `org.unit_subtree`, `org.unit_grants` |
 | `teaching` | `teaching.*`                     | courses, memberships, publishing, group links, exclusions and the roster view (ADR-0033); course subgroups are planned |
@@ -113,7 +115,7 @@ Rules ([ADR-0001](docs/decisions/done.md), [ADR-0065](docs/decisions/done.md)):
 4. Inside a module the layers are `routes` (HTTP) → `service` (business rules + `access`) → `repo` (SQL). HTTP types do not leak into `service`.
 5. Every permission check goes through `access`. There are no ad-hoc role checks in handlers.
 
-`backend/crates/server/tests/architecture.rs` checks the parts Cargo cannot see: which schemas a unit writes and reads, who reads `Actor::role`, who calls `auth::apply_user_update`, and where the `testing` feature is enabled.
+`backend/crates/server/tests/architecture.rs` checks the parts Cargo cannot see: which schemas a unit writes and reads, who reads the kind and abilities of an `Actor`, who calls `auth::apply_user_update`, and where the `testing` feature is enabled.
 
 ### Module layout ([ADR-0016](docs/decisions/done.md), [ADR-0065](docs/decisions/done.md))
 
@@ -168,13 +170,23 @@ org                                                -- built: ADR-0031, ADR-0032
                                                        -- a subgroup member is a group member, and leaves with them
   units            id, parent_id?, name, created_at     -- built (ADR-0094): a tree; name trimmed, 1-100, unique among siblings;
                                                        -- parent_id has no cascade: a unit with subunits is not deleted
-  unit_roles       unit_id, user_id, role: manager | viewer   -- primary key (unit_id, user_id); teachers and admins only (by the
-                                                       -- service); a role covers the unit and every unit below it
-  unit_role_abilities  role, ability                   -- the switches an admin sets: view_grades | edit_content | grade |
-                                                       -- manage_roster | manage_courses | manage_units; seeded with the defaults
+  unit_roles       unit_id, user_id, role_id, role_level = 'unit'   -- primary key (unit_id, user_id); (role_id, role_level) is a
+                                                       -- foreign key to roles.roles, so the role is one of level `unit`
+                                                       -- (ADR-0101); teachers and admins only (by the service); a role
+                                                       -- covers the unit and every unit below it
+                   -- the switches an admin sets (view_grades | edit_content | grade | manage_roster | manage_courses |
+                   -- manage_units) are the abilities of the role `manager` or `viewer` in roles.role_abilities; the API still
+                   -- speaks the six names, and every unit role holds the baseline `units.view` and `course.view`
   unit_subtree     (view) root_id, unit_id             -- every unit with itself and each unit below it; recursive, with CYCLE detection
-  unit_grants      (view) user_id, unit_id, abilities  -- one row per person and unit their roles cover, the union of the abilities;
-                                                       -- computed on read, nothing caches it
+  unit_grants      (view) user_id, unit_id, abilities  -- one row per person and unit their roles cover, the union of the abilities
+                                                       -- (the names of the catalog: grades.view, not view_grades), read from
+                                                       -- roles.role_abilities_of; computed on read, nothing caches it
+
+roles                                              -- built (ADR-0101), written by the crate `roles` only
+  roles            id, level: institution | unit | course, key?, name?, locked, class?: learner | staff
+                   -- built-in roles have a key and a fixed id; unique (level, key) and (id, level); only a course role has a class
+  role_abilities   role_id, ability (text, no CHECK)   -- primary key (role_id, ability); a name no one registered is ignored by readers
+                   -- role_abilities_of (view) role_id, level, class, ability;  role_list (view) id, level, key, class
 
 teaching
   courses          id, kind: regular | template, title, term_id?,

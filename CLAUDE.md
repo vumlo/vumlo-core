@@ -25,6 +25,7 @@ Each layer is a crate, and a crate depends only on the ones below it. Cargo enfo
       -> teaching   courses, the roster and its group links, announcements
       -> org        terms, groups, subgroups, units and unit roles, the installation record
       -> auth       users, sessions, sign-in, account value types, the text of its mails (it queues them in mail)
+      -> roles      the role catalog: roles and their abilities, below auth (ADR-0101)
       -> mail       outgoing mail: the queue, the worker, opt-outs, the transport; cannot read auth (ADR-0084)
       -> files      stored bytes and their description: the files table and the storage backend (ADR-0069)
       -> events     audit writes, the outbox and its worker

@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::model::{
     Group, GroupMember, MemberLine, Subgroup, Term, Unit, UnitCandidate, UnitRoleEntry,
 };
-use access::{UnitAbility, UnitRole};
+use access::UnitRole;
 use common::Role;
 
 // ---------------------------------------------------------------------------------------------
@@ -346,15 +346,22 @@ pub async fn delete_unit(conn: &mut PgConnection, id: Uuid) -> Result<u64, sqlx:
 // Unit roles and their abilities
 // ---------------------------------------------------------------------------------------------
 
+/// The built-in unit role a stored role id is. Today every role of the level `unit` is built in; an
+/// id this code does not know would be a role someone defined, which a listing must not hide.
+fn unit_role_of(role_id: Uuid) -> Result<UnitRole, sqlx::Error> {
+    roles::ids::unit_role_of(role_id).ok_or_else(|| {
+        sqlx::Error::Decode(format!("unit role {role_id} is not a built-in role").into())
+    })
+}
+
 /// The roles held on this unit itself (not the ones inherited from above), by surname.
 pub async fn list_unit_roles(
     conn: &mut PgConnection,
     unit_id: Uuid,
 ) -> Result<Vec<UnitRoleEntry>, sqlx::Error> {
-    sqlx::query_as!(
-        UnitRoleEntry,
+    let rows = sqlx::query!(
         r#"SELECT r.user_id, p.name AS "name!", p.surname AS "surname!", p.email AS "email!",
-                  r.role AS "role: UnitRole"
+                  r.role_id
            FROM org.unit_roles r
            JOIN auth.people p ON p.id = r.user_id
            WHERE r.unit_id = $1
@@ -362,7 +369,18 @@ pub async fn list_unit_roles(
         unit_id
     )
     .fetch_all(conn)
-    .await
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(UnitRoleEntry {
+                user_id: row.user_id,
+                name: row.name,
+                surname: row.surname,
+                email: row.email,
+                role: unit_role_of(row.role_id)?,
+            })
+        })
+        .collect()
 }
 
 /// Gives the person the role. `false` when they held exactly this role already (nothing written).
@@ -373,13 +391,13 @@ pub async fn upsert_unit_role(
     role: UnitRole,
 ) -> Result<bool, sqlx::Error> {
     let written = sqlx::query_scalar!(
-        "INSERT INTO org.unit_roles (unit_id, user_id, role) VALUES ($1, $2, $3)
-         ON CONFLICT (unit_id, user_id) DO UPDATE SET role = EXCLUDED.role
-             WHERE org.unit_roles.role IS DISTINCT FROM EXCLUDED.role
+        "INSERT INTO org.unit_roles (unit_id, user_id, role_id) VALUES ($1, $2, $3)
+         ON CONFLICT (unit_id, user_id) DO UPDATE SET role_id = EXCLUDED.role_id
+             WHERE org.unit_roles.role_id IS DISTINCT FROM EXCLUDED.role_id
          RETURNING user_id",
         unit_id,
         user_id,
-        role.as_str()
+        roles::ids::unit_role(role)
     )
     .fetch_optional(conn)
     .await?;
@@ -393,13 +411,14 @@ pub async fn delete_unit_role(
     user_id: Uuid,
 ) -> Result<Option<UnitRole>, sqlx::Error> {
     sqlx::query_scalar!(
-        r#"DELETE FROM org.unit_roles WHERE unit_id = $1 AND user_id = $2
-           RETURNING role AS "role: UnitRole""#,
+        "DELETE FROM org.unit_roles WHERE unit_id = $1 AND user_id = $2 RETURNING role_id",
         unit_id,
         user_id
     )
     .fetch_optional(conn)
-    .await
+    .await?
+    .map(unit_role_of)
+    .transpose()
 }
 
 /// Takes away every unit role of the person; the units and the roles that were held.
@@ -408,16 +427,14 @@ pub async fn delete_roles_of_user(
     user_id: Uuid,
 ) -> Result<Vec<(Uuid, UnitRole)>, sqlx::Error> {
     let rows = sqlx::query!(
-        r#"DELETE FROM org.unit_roles WHERE user_id = $1
-           RETURNING unit_id, role AS "role: UnitRole""#,
+        "DELETE FROM org.unit_roles WHERE user_id = $1 RETURNING unit_id, role_id",
         user_id
     )
     .fetch_all(conn)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.unit_id, row.role))
-        .collect())
+    rows.into_iter()
+        .map(|row| Ok((row.unit_id, unit_role_of(row.role_id)?)))
+        .collect()
 }
 
 /// Active teachers and admins without a role on the unit whose name, surname, "name surname" or
@@ -447,54 +464,6 @@ pub async fn search_unit_candidates(
     )
     .fetch_all(conn)
     .await
-}
-
-/// Every (role, ability) pair that is switched on.
-pub async fn list_role_abilities(
-    conn: &mut PgConnection,
-) -> Result<Vec<(UnitRole, UnitAbility)>, sqlx::Error> {
-    let rows = sqlx::query!(
-        r#"SELECT role AS "role: UnitRole", ability AS "ability: UnitAbility"
-           FROM org.unit_role_abilities"#
-    )
-    .fetch_all(conn)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.role, row.ability))
-        .collect())
-}
-
-/// Blocks other writers of the abilities until the transaction ends (readers still pass), so two
-/// replacements of one role are applied one after the other and not merged.
-pub async fn lock_role_abilities(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query!("LOCK TABLE org.unit_role_abilities IN SHARE ROW EXCLUSIVE MODE")
-        .execute(conn)
-        .await?;
-    Ok(())
-}
-
-/// Replaces the abilities of the role by exactly these. Only called after [`lock_role_abilities`].
-pub async fn replace_role_abilities(
-    conn: &mut PgConnection,
-    role: UnitRole,
-    abilities: &[&str],
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "DELETE FROM org.unit_role_abilities WHERE role = $1",
-        role.as_str()
-    )
-    .execute(&mut *conn)
-    .await?;
-    sqlx::query!(
-        "INSERT INTO org.unit_role_abilities (role, ability)
-         SELECT $1, ability FROM unnest($2::text[]) AS ability",
-        role.as_str(),
-        abilities as &[&str]
-    )
-    .execute(conn)
-    .await?;
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------

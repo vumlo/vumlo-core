@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ability FROM roles.role_abilities",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "roles.role_abilities",
+            "name": "ability"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3bf0b781c592849d30b682133fd4b07606f3e8b9b45893fc908934d3c1bbe4c9"
+}

@@ -16,6 +16,7 @@ members = [
     "crates/module-api",
     "crates/org",
     "crates/plugins",
+    "crates/roles",
     "crates/server",
     "crates/test-support",
     "crates/vumlo-cli",
@@ -85,7 +86,8 @@ module-api = { path = "crates/module-api" }
 org = { path = "crates/org" }
 plugins = { path = "crates/plugins" }
 progress = { path = "crates/learning/progress" }
-server = { path = "crates/server" }
+roles = { path = "crates/roles" }
+server ={ path = "crates/server" }
 teaching = { path = "crates/learning/teaching" }
 test-support = { path = "crates/test-support" }
 vumlo-config = { path = "crates/config" }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM roles.role_abilities WHERE role_id = $1 AND ability = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c007064c4543db6382673a6c218d9ebb86d00785a31b5f13e1fcdd3aee23fb65"
+}

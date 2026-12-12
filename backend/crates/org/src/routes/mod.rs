@@ -19,6 +19,7 @@ use super::service::OrgError;
 use crate::OrgState;
 use common::ApiError;
 use common::{self, PageParams};
+use roles::RolesError;
 
 pub fn router<S>() -> OpenApiRouter<S>
 where
@@ -123,7 +124,7 @@ impl From<OrgError> for ApiError {
             },
             OrgError::Identity(e) => e.into(),
             OrgError::Events(e) => e.into(),
-            OrgError::Db(e) => Self::from_db("org", &e),
+            OrgError::Roles(RolesError::Db(e)) | OrgError::Db(e) => Self::from_db("org", &e),
             OrgError::ModeChanged { .. } => {
                 tracing::error!(error = %error, "org: installation record error");
                 Self::Internal

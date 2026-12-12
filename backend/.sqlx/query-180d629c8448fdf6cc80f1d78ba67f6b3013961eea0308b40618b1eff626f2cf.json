@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"n!\" FROM org.unit_role_abilities WHERE role = 'viewer'",
+  "query": "SELECT count(*) AS \"count!\" FROM roles.roles",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "n!",
+        "name": "count!",
         "type_info": "Int8",
         "origin": "Expression"
       }
@@ -17,5 +17,5 @@
       null
     ]
   },
-  "hash": "c025b0c9061791fae381739a30e0572e6928a91e98682f9ac2c1fc415bba35b6"
+  "hash": "180d629c8448fdf6cc80f1d78ba67f6b3013961eea0308b40618b1eff626f2cf"
 }
