@@ -14,7 +14,7 @@ Every item below is done the same way: an ADR line (`docs/decisions/`), a spec (
 | 4 | Progress: completion policies (ADR-0099) | Done in `vumlo-core` (0.8.0) and synced in `vumlo-plugins`. Spec: `docs/superpowers/specs/2026-12-02-progress-completion-design.md` |
 | 5 | New modules: final grades, question bank, notifications, calendar, forums | Final grades (ADR-0100) Done in `vumlo-core` (0.8.0) and synced in `vumlo-plugins`; spec: `docs/superpowers/specs/2026-12-07-final-grades-design.md`. Question bank, notifications, calendar, and forums not started |
 | 6 | Interop: Moodle XML/GIFT, QTI, LTI 1.3, SCORM, H5P | Not started |
-| 7 | More setup choices for the admin when a Vumlo is created (installer and admin settings) | Not started; brainstorm after item 2 |
+| 7 | More setup choices for the admin when a Vumlo is created (installer and admin settings) | The install part is done (ADR-0096: mail, file storage, proxy, start over). The brainstorm of 2026-12-11 found that what is missing is administration by more than one kind of person, which rests on roles: roles as data (ADR-0101, spec `docs/superpowers/specs/2026-12-11-roles-design.md`, approved), then agents (personal tokens, MCP), a plugin contract for any language, groups in units, lists of people |
 
 Also done, outside the numbered items: the admin console as an app of its own (ADR-0095, #67 to #69), the installer's first-run setup (ADR-0096, design and plan #70) and release 0.7.0 (#71).
 

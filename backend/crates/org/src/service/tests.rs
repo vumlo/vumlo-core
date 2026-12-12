@@ -723,15 +723,20 @@ async fn switching_an_ability_off_changes_the_grant_at_once() {
             .await
             .unwrap();
         let before = unit_grant(&mut conn, &quinn_actor, t.b).await.unwrap();
-        assert!(before.unwrap().has(UnitAbility::ViewGrades));
+        assert!(
+            before
+                .unwrap()
+                .switches()
+                .contains(&UnitAbility::ViewGrades)
+        );
 
         set_unit_role_abilities(&mut conn, &t.admin, UnitRole::Viewer, vec![])
             .await
             .unwrap();
         let after = unit_grant(&mut conn, &quinn_actor, t.b).await.unwrap();
         let after = after.expect("a role with no switches still means view");
-        assert!(!after.has(UnitAbility::ViewGrades));
-        assert!(after.abilities().is_empty());
+        assert!(!after.switches().contains(&UnitAbility::ViewGrades));
+        assert!(after.switches().is_empty());
 
         // Replacing, not adding: the set comes back as sent, in order, without duplicates.
         set_unit_role_abilities(

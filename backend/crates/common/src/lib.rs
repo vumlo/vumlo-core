@@ -2,6 +2,7 @@
 
 mod content_disposition;
 mod error;
+mod kind;
 mod pagination;
 mod role;
 mod search;
@@ -9,6 +10,7 @@ mod text_enum;
 
 pub use content_disposition::content_disposition;
 pub use error::{ApiError, PassThrough, ValidJson, ValidQuery, problem_details};
+pub use kind::Kind;
 pub use pagination::{InvalidCursor, Page, PageParams};
 pub use role::Role;
 pub use search::{CANDIDATE_LIMIT, CANDIDATE_MIN_CHARS, like_pattern};

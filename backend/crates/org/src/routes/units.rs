@@ -49,7 +49,7 @@ fn api_summary((unit, grant): (model::Unit, UnitGrant)) -> UnitSummary {
         id: unit.id,
         parent_id: unit.parent_id,
         name: unit.name,
-        abilities: grant.abilities().into_iter().map(api_ability).collect(),
+        abilities: grant.switches().into_iter().map(api_ability).collect(),
     }
 }
 
