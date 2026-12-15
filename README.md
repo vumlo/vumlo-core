@@ -1,10 +1,25 @@
 <p align="center"><img src="brand/vumlo-logo.png" alt="Vumlo" width="360"></p>
 
-# Vumlo
+<p align="center">
+  <b>A self-hosted learning platform for one school or university.</b><br>
+  Teachers build courses and grade work, students hand it in. It runs on your server, and your data stays there.
+</p>
 
-**A self-hosted learning platform for one school or university.** Teachers build courses and grade work, students
-hand it in and see their grades, administrators run people, groups and the audit log. You install it on your own
-server, and your data stays there.
+<p align="center">
+  <a href="https://github.com/Vumlo/vumlo-core/actions/workflows/ci.yml"><img src="https://github.com/Vumlo/vumlo-core/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Vumlo/vumlo-core/releases/latest"><img src="https://img.shields.io/github/v/release/Vumlo/vumlo-core" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Rust-axum-b7410e" alt="Rust, axum">
+  <img src="https://img.shields.io/badge/Next.js-16-000000" alt="Next.js 16">
+  <img src="https://img.shields.io/badge/PostgreSQL-18-336791" alt="PostgreSQL 18">
+  <img src="https://img.shields.io/badge/status-before%201.0-orange" alt="Before 1.0">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <b><a href="https://vumlo-demo.partum55.me">Try it</a></b> &nbsp;|&nbsp; <a href="https://vumlo.partum55.me">Website</a>
+  &nbsp;|&nbsp; <a href="docs/install.md">Install guide</a> · <a href="docs/desktop.md">Desktop app</a>
+  &nbsp;|&nbsp; <a href="ARCHITECTURE.md">Architecture</a> · <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 <p align="center">
   <img src="docs/img/student-course.png" alt="A student's course: sections with lectures, files and assignments, and what is due next" width="860">
@@ -13,6 +28,48 @@ server, and your data stays there.
 **[Try it in your browser](https://vumlo-demo.partum55.me)**: pick a student, a teacher or an administrator of a made-up
 university. Nothing to sign up for, and what you do stays in your browser. The same page offers the desktop app as a
 download (demo data, unsigned installers).
+
+## Install
+
+You need a Linux server with Docker and the Compose plugin (2.24 or newer), Node 20 or newer for the installer, and
+several GB of RAM (or swap) for the one-time Rust build. For a real installation also a domain name and an SMTP relay for
+sign-up and password-reset mail.
+
+```sh
+npx create-vumlo
+```
+
+It downloads the newest release and checks it against the release's `SHA256SUMS`, asks for the name of your institution,
+its short name, its colour, its address, who may sign up, which parts you want (web app, desktop app, optional modules,
+plugins) and a few other things, and writes `vumlo.toml` and `.env` with a generated database password. Then it prints the
+handful of commands that build and start Vumlo. The guide to what follows, with TLS, mail, upgrades and backups, is
+[docs/install.md](docs/install.md). Without Node, or on a plain Linux server without Docker, the same guide has the
+manual steps: download the archive from the [releases](https://github.com/Vumlo/vumlo-core/releases), verify it, unpack it.
+
+### Update
+
+Inside the installation, get the new release:
+
+```sh
+npx create-vumlo update
+```
+
+Read the **Upgrade notes** of the new release in `CHANGELOG.md`, then apply it:
+
+```sh
+deploy/update.sh --docker
+```
+
+The update replaces the code in place, backs up the files it replaces into `backups/`, and never touches
+`vumlo.toml`, `.env`, `backups/` or `plugins/`.
+
+### Demo data
+
+To look around an installation before you add real people:
+
+```sh
+./vumlo seed --demo
+```
 
 ## What it does
 
@@ -58,30 +115,7 @@ it is told about events (a submission arrived, a grade was published) and may re
 page in a tab of an assignment. An example is in [examples/hello-plugin](examples/hello-plugin); the design is
 [ADR-0066](docs/decisions/done.md).
 
-## Install
-
-You need a Linux server with Docker and the Compose plugin (2.24 or newer), Node 20 or newer for the installer, and
-several GB of RAM (or swap) for the one-time Rust build. For a real installation also a domain name and an SMTP relay for
-sign-up and password-reset mail.
-
-```sh
-npx create-vumlo
-```
-
-It downloads the newest release and checks it against the release's `SHA256SUMS`, asks for the name of your institution,
-its short name, its colour, its address, who may sign up, which parts you want (web app, desktop app, optional modules,
-plugins) and a few other things, and writes `vumlo.toml` and `.env` with a generated database password. Then it prints the
-handful of commands that build and start Vumlo. The guide to what follows, with TLS, mail, upgrades and backups, is
-[docs/install.md](docs/install.md). Without Node, or on a plain Linux server without Docker, the same guide has the
-manual steps: download the archive from the [releases](https://github.com/Vumlo/vumlo-core/releases), verify it, unpack it.
-
-To update, run `npx create-vumlo update` inside the installation, read the **Upgrade notes** of the new release in
-`CHANGELOG.md`, and run `deploy/update.sh --docker`. The update replaces the code in place, backs up the files it
-replaces into `backups/`, and never touches `vumlo.toml`, `.env`, `backups/` or `plugins/`.
-
-To look around an installation before you add real people: `./vumlo seed --demo`.
-
-## How it is built
+## How it works
 
 A Rust API and a background worker on PostgreSQL 18, a Next.js web app, `vumlo-cli` for the administrator (it installs,
 configures and checks), and an optional Tauri desktop app. No Redis and no message broker: queues and scheduled jobs live
@@ -89,7 +123,12 @@ in PostgreSQL. Files go to a directory on the server or an S3-compatible bucket.
 The interface is in English and Ukrainian. The design and the reasons behind it are in
 [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/decisions](docs/decisions).
 
-## What is not here yet
+## Development
+
+[docs/development.md](docs/development.md) has the setup, and [CLAUDE.md](CLAUDE.md) holds the rules for changes. Releases
+are described in [RELEASING.md](RELEASING.md).
+
+## Status
 
 Vumlo is before 1.0: a new minor version may change the configuration, the API or the migrations, and every release lists
 what you must do in its **Upgrade notes** ([CHANGELOG.md](CHANGELOG.md)). It does one thing well, the teaching loop of
@@ -99,11 +138,6 @@ through LDAP or SAML, no messages between people, no badges or certificates and 
 A backup covers the whole installation (`vumlo db backup`); a course cannot be exported or imported on its own, and there
 is no import from another system. Some of these could be built as plugins; none is promised.
 
-## Development
-
-[docs/development.md](docs/development.md) has the setup, and [CLAUDE.md](CLAUDE.md) holds the rules for changes. Releases
-are described in [RELEASING.md](RELEASING.md).
-
-## Licence
+## License
 
 [MIT](LICENSE).

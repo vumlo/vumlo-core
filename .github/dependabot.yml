@@ -1,0 +1,6 @@
+# Only GitHub Actions: crate and npm versions change through an ADR (CLAUDE.md §1, ADR-0014).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
